@@ -20,10 +20,21 @@ All tooling runs inside the Nix dev shell: prefix with `nix develop -c`.
 ## Database and RLS rules
 
 - Never use apt Postgres or `~/<db>-data`; only the project-local `./.pgdata` via `scripts/dev-db.sh`.
-- Two roles: `openflow_owner` (owns DBs, runs migrations) and `openflow_app` (runtime, NOBYPASSRLS, never owns tables). Never run the app as the owner or a superuser.
-- Every org-scoped table has `org_id uuid NOT NULL REFERENCES orgs(id)`, RLS `ENABLE` + `FORCE`, policy `org_isolation` using `current_setting('app.org_id', true)::uuid` for USING and WITH CHECK. Index every FK.
+- Roles: `openflow_owner` (owns DBs, runs migrations), `openflow_app` (runtime, NOBYPASSRLS, never owns tables) and `openflow_auth` (NOLOGIN BYPASSRLS, owns only the SECURITY DEFINER auth functions). Never run the app as the owner or a superuser.
+- FORCE RLS applies to the table owner too: a SECURITY DEFINER function that must see rows across orgs is owned by `openflow_auth`, never `openflow_owner`, with `SET search_path = public, pg_temp` and schema-qualified tables.
+- Every org-scoped table has `org_id uuid NOT NULL REFERENCES orgs(id)`, RLS `ENABLE` + `FORCE`, policy `org_isolation` using `NULLIF(current_setting('app.org_id', true), '')::uuid` for USING and WITH CHECK. Index every FK.
+- FK checks bypass RLS: every reference from an org-scoped table to another org-scoped table is a composite FK `(org_id, x_id) REFERENCES x(org_id, id)` (the parent has `UNIQUE (org_id, id)`). Add a cross-org insert test per new FK.
+- Every new org-scoped table needs an entry in `tests/test_rls.py` (`ORG_SCOPED_TABLES`, `INSERT_FOR_OTHER_ORG`); the tests fail if the map and the DB disagree.
 - Primary keys `uuid DEFAULT uuidv7()`, `timestamptz` UTC, `text` not `varchar`, no ENUM types (use `CHECK`).
 - Parameterized SQL only.
+
+## Backend rules
+
+- Inject the DB session only via `core.db.DbSession` (`Depends(get_session, scope="function")`); a bare `Depends(get_session)` commits after the response is sent. `tests/test_route_coverage.py` enforces it.
+- Every route declares `require("<key>")`, `authenticated()` or `public_route()`. The coverage test expands routers with `fastapi.routing.iter_route_contexts` (FastAPI 0.165 stores included routers lazily in `app.routes`); keep it asserting that known `/api` routes are discovered.
+- Check-then-act on shared in-process state (rate limiter, caches) must not await between the check and the update.
+- Every service write records `core.audit.record` in the same transaction (exceptions: `sessions.last_seen_at` heartbeat, failed logins; see ADR 0004).
+- Compose services get explicit `environment:` lists (`${VAR:?}`), never a shared `env_file` carrying other services' secrets.
 
 ## Conventions
 
