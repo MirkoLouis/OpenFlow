@@ -68,3 +68,12 @@ async def test_post_without_cookie_skips_origin_check(client_no_origin: httpx.As
     """Without a session cookie there is no ambient credential to protect."""
     response = await client_no_origin.post("/api/auth/logout")
     assert response.status_code == 204
+
+
+async def test_similarly_named_cookie_does_not_trigger_check(
+    client_no_origin: httpx.AsyncClient,
+) -> None:
+    """A cookie that merely ends with the session cookie name is not the session cookie."""
+    client_no_origin.cookies.set(f"x{SESSION_COOKIE}", "value")
+    response = await client_no_origin.post("/api/auth/logout")
+    assert response.status_code == 204

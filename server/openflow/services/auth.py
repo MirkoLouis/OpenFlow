@@ -2,7 +2,6 @@
 
 import secrets
 from dataclasses import dataclass
-from functools import lru_cache
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -30,16 +29,15 @@ class LoginResult:
     me: MeResponse
 
 
-@lru_cache
-def dummy_password_hash() -> str:
-    """An argon2 hash computed once, verified against when the email is unknown (uniform timing)."""
-    return hash_password(secrets.token_urlsafe(16))
+# Computed once at import (not in the first unknown-email request); verified against when the
+# email is unknown so that response timing matches a real user.
+DUMMY_PASSWORD_HASH = hash_password(secrets.token_urlsafe(16))
 
 
 def verify_or_dummy(password_hash: str | None, password: str) -> bool:
     """Verify against the user's hash, or against the dummy hash (always False) when unknown."""
     if password_hash is None:
-        verify_password(dummy_password_hash(), password)
+        verify_password(DUMMY_PASSWORD_HASH, password)
         return False
     return verify_password(password_hash, password)
 
@@ -72,15 +70,20 @@ async def login(
 ) -> LoginResult:
     """Check credentials (rate limited, uniform failure), open a session and audit it."""
     keys = failure_keys(email, client_ip)
-    # Checked before verifying, so a blocked caller learns nothing about the password.
-    if limiter.is_blocked(keys):
-        raise TooManyRequests("Too many failed attempts, try again later", code="too_many_attempts")
+    # Check and reserve in one synchronous step before any await, so concurrent attempts
+    # cannot all pass the check; a blocked caller learns nothing about the password.
+    if not limiter.try_acquire(keys):
+        raise TooManyRequests(
+            "Too many failed attempts, try again later",
+            code="too_many_attempts",
+            retry_after_seconds=limiter.retry_after(keys),
+        )
     candidate = await users_repository.find_login_candidate(session, email)
     password_ok = await run_in_threadpool(
         verify_or_dummy, None if candidate is None else candidate.password_hash, password
     )
     if candidate is None or not password_ok or not candidate.is_active:
-        limiter.record_failure(keys)
+        # The reservation made by try_acquire stands as the recorded failure.
         raise Unauthorized("Invalid email or password", code="invalid_credentials")
     limiter.reset(keys)
     token = secrets.token_urlsafe(TOKEN_BYTES)

@@ -1,5 +1,6 @@
 """Login, logout, /me, session storage, rate limiting and role listing endpoints."""
 
+import asyncio
 import hashlib
 from datetime import UTC, datetime, timedelta
 
@@ -159,6 +160,16 @@ async def test_rate_limit_after_five_failures(client: httpx.AsyncClient, org_a: 
     blocked = await login(client, org_a)
     assert blocked.status_code == 429
     assert blocked.json()["error"]["code"] == "too_many_attempts"
+    assert 1 <= int(blocked.headers["retry-after"]) <= 300
+
+
+async def test_concurrent_failures_cannot_bypass_rate_limit(
+    client: httpx.AsyncClient, org_a: SeededUser
+) -> None:
+    """A burst of parallel wrong guesses admits at most max_attempts before 429s."""
+    responses = await asyncio.gather(*(login(client, org_a, "wrong password") for _ in range(10)))
+    statuses = sorted(response.status_code for response in responses)
+    assert statuses == [401] * 5 + [429] * 5
 
 
 async def test_successful_login_resets_failures(
@@ -231,3 +242,33 @@ async def test_org_a_user_cannot_see_org_b_roles(
     )
     assert len(org_b_role_ids) == 6
     assert {role["id"] for role in roles}.isdisjoint(org_b_role_ids)
+
+
+async def test_clear_cookie_attributes_match_set_cookie(
+    client: httpx.AsyncClient, org_a: SeededUser
+) -> None:
+    """The logout Set-Cookie uses the same path, HttpOnly and SameSite as login's."""
+    login_cookie = (await login(client, org_a)).headers["set-cookie"].lower()
+    logout_cookie = (await client.post("/api/auth/logout")).headers["set-cookie"].lower()
+    for attribute in ("path=/", "httponly", "samesite=lax"):
+        assert attribute in login_cookie
+        assert attribute in logout_cookie
+
+
+async def test_logout_with_expired_cookie_keeps_row_and_clears_cookie(
+    client: httpx.AsyncClient, org_a: SeededUser, owner_session: AsyncSession
+) -> None:
+    """An expired session cannot be resolved: 204, cookie cleared, row untouched."""
+    await login(client, org_a)
+    await set_org_context(owner_session, org_a.org_id)
+    await owner_session.execute(
+        text("UPDATE sessions SET expires_at = :past"),
+        {"past": datetime.now(UTC) - timedelta(minutes=1)},
+    )
+    await owner_session.commit()
+    response = await client.post("/api/auth/logout")
+    assert response.status_code == 204
+    assert "max-age=0" in response.headers["set-cookie"].lower()
+    await set_org_context(owner_session, org_a.org_id)
+    rows = (await owner_session.execute(text("SELECT count(*) FROM sessions"))).scalar_one()
+    assert rows == 1

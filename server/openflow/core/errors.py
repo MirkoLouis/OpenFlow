@@ -32,10 +32,17 @@ class AppError(Exception):
     """Base class for expected errors, carrying a stable code and HTTP status."""
 
     def __init__(
-        self, code: str, message: str, status: int, details: dict[str, Any] | None = None
+        self,
+        code: str,
+        message: str,
+        status: int,
+        details: dict[str, Any] | None = None,
+        *,
+        headers: dict[str, str] | None = None,
     ) -> None:
-        """Store the machine readable code, human message, HTTP status and details."""
+        """Store the machine readable code, human message, HTTP status, details, headers."""
         super().__init__(message)
+        self.headers = headers
         self.code = code
         self.message = message
         self.status = status
@@ -101,9 +108,11 @@ class TooManyRequests(AppError):
         details: dict[str, Any] | None = None,
         *,
         code: str = "too_many_requests",
+        retry_after_seconds: int | None = None,
     ) -> None:
-        """Create the error; code may be narrowed (e.g. too_many_attempts)."""
-        super().__init__(code, message, 429, details)
+        """Create the error; code may be narrowed; optionally advertise Retry-After."""
+        headers = None if retry_after_seconds is None else {"Retry-After": str(retry_after_seconds)}
+        super().__init__(code, message, 429, details, headers=headers)
 
 
 class ValidationFailed(AppError):
@@ -127,7 +136,13 @@ def error_response(
 async def handle_app_error(_request: Request, exc: Exception) -> JSONResponse:
     """Render an AppError using its own code, message, status and details."""
     app_error = cast(AppError, exc)
-    return error_response(app_error.status, app_error.code, app_error.message, app_error.details)
+    response = error_response(
+        app_error.status, app_error.code, app_error.message, app_error.details
+    )
+    # Extra headers such as Retry-After.
+    if app_error.headers:
+        response.headers.update(app_error.headers)
+    return response
 
 
 async def handle_http_exception(_request: Request, exc: Exception) -> JSONResponse:

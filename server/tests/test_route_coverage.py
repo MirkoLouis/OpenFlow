@@ -8,6 +8,7 @@ from fastapi.routing import APIRoute
 
 from openflow.core.config import Settings
 from openflow.core.db import get_session
+from openflow.core.permissions import REGISTRY
 from openflow.main import create_app
 
 # __openflow_permission__ is a registry key or the "authenticated" pseudo-check (login only).
@@ -29,6 +30,16 @@ def route_has_marker(route: APIRoute) -> bool:
         for sub_dependant in walk_dependants(route.dependant)
         for attribute in MARKER_ATTRIBUTES
     )
+
+
+def test_permission_markers_are_registry_keys_or_authenticated(test_settings: Settings) -> None:
+    """A permission marker must be a real registry key or the "authenticated" pseudo-check."""
+    markers = [
+        getattr(sub_dependant.call, "__openflow_permission__", None)
+        for route in api_routes(test_settings)
+        for sub_dependant in walk_dependants(route.dependant)
+    ]
+    assert [m for m in markers if m and m != "authenticated" and m not in REGISTRY] == []
 
 
 def api_routes(settings: Settings) -> list[APIRoute]:
