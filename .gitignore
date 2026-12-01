@@ -1,0 +1,9 @@
+.pgdata/
+.venv/
+node_modules/
+web/dist/
+result*
+.env
+__pycache__/
+.superpowers/
+.claude/settings.local.json
