@@ -286,6 +286,16 @@ async def test_other_org_application_404(
     assert (response.status_code, error_code(response)) == (404, "not_found")
 
 
+async def test_view_scope_checked_before_version(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """An evaluator off the Tech job's team gets out_of_scope, not a version or stage leak."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "applied", tech=True)
+    client = await login_as("evaluator")
+    response = await move(client, application_id, "app_review", version=99)
+    assert (response.status_code, error_code(response)) == (403, "out_of_scope")
+
+
 async def test_stale_version_409(
     login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
 ) -> None:

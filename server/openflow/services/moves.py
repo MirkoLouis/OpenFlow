@@ -18,6 +18,7 @@ from openflow.repositories import transitions as transitions_repository
 from openflow.schemas.moves import MoveResult
 from openflow.services import pipelines, scope
 
+VIEW_PERMISSION = "application.view"
 MOVE_PERMISSION = "application.move"
 REJECT_PERMISSION = "application.reject"
 WITHDRAW_PERMISSION = "application.withdraw_on_behalf"
@@ -142,6 +143,8 @@ async def move_application(
     application = await applications_repository.get_application_for_update(session, application_id)
     if application is None:
         raise NotFound("Application not found")
+    # The route only demands the view key: enforce its scope before revealing anything.
+    await scope.assert_application_in_scope(session, principal, VIEW_PERMISSION, application_id)
     if application.version != expected_version:
         raise Conflict(
             "The application was changed by someone else",
