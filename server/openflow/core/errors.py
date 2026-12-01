@@ -71,9 +71,15 @@ class Unauthorized(AppError):
 class Conflict(AppError):
     """The request conflicts with the current state of the resource."""
 
-    def __init__(self, message: str = "Conflict", details: dict[str, Any] | None = None) -> None:
-        """Create the error with its fixed code and status."""
-        super().__init__("conflict", message, 409, details)
+    def __init__(
+        self,
+        message: str = "Conflict",
+        details: dict[str, Any] | None = None,
+        *,
+        code: str = "conflict",
+    ) -> None:
+        """Create the error; code may be narrowed (e.g. last_owner, slug_taken)."""
+        super().__init__(code, message, 409, details)
 
 
 class ValidationFailed(AppError):

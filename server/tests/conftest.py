@@ -10,11 +10,11 @@ import pytest
 import pytest_asyncio
 from alembic.config import Config
 from sqlalchemy import make_url, text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from alembic import command
 from openflow.core.config import Settings
-from openflow.core.db import engine_for
+from openflow.core.db import engine_for, session_factory_for
 from openflow.main import create_app
 
 TEST_DATABASE_NAME = "openflow_test"
@@ -118,3 +118,19 @@ async def client(test_settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
     ) as http_client:
         yield http_client
     await app.state.engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def owner_session(owner_engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
+    """Session as the owner role; the open transaction is rolled back after the test."""
+    async with session_factory_for(owner_engine)() as session:
+        yield session
+        await session.rollback()
+
+
+@pytest.fixture
+def cli_database_env(monkeypatch: pytest.MonkeyPatch, test_settings: Settings) -> None:
+    """Point the CLI at the guarded test owner database via MIGRATION_DATABASE_URL."""
+    monkeypatch.setenv(
+        "MIGRATION_DATABASE_URL", require_test_database(test_settings.migration_database_url)
+    )

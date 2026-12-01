@@ -31,3 +31,91 @@ async def load_grants(session: AsyncSession, user_id: UUID) -> list[tuple[str, s
         {"user_id": user_id},
     )
     return [(row.permission_key, row.scope) for row in result]
+
+
+async def insert_role(
+    session: AsyncSession,
+    *,
+    org_id: UUID,
+    key: str,
+    name: str,
+    preset_key: str | None,
+    is_locked: bool,
+) -> UUID:
+    """Insert a role and return its id (the tenant context must already be set)."""
+    result = await session.execute(
+        text(
+            "INSERT INTO roles (org_id, key, name, preset_key, is_locked) "
+            "VALUES (:org_id, :key, :name, :preset_key, :is_locked) RETURNING id"
+        ),
+        {
+            "org_id": org_id,
+            "key": key,
+            "name": name,
+            "preset_key": preset_key,
+            "is_locked": is_locked,
+        },
+    )
+    return result.scalar_one()
+
+
+async def insert_grants(
+    session: AsyncSession, *, org_id: UUID, role_id: UUID, grants: dict[str, str]
+) -> None:
+    """Insert one role_grants row per (permission_key, scope) in a single statement batch."""
+    # Nothing to insert for a role without grants.
+    if not grants:
+        return
+    await session.execute(
+        text(
+            "INSERT INTO role_grants (role_id, org_id, permission_key, scope) "
+            "VALUES (:role_id, :org_id, :permission_key, :scope)"
+        ),
+        [
+            {"role_id": role_id, "org_id": org_id, "permission_key": key, "scope": scope}
+            for key, scope in grants.items()
+        ],
+    )
+
+
+async def assign_role(session: AsyncSession, *, org_id: UUID, user_id: UUID, role_id: UUID) -> None:
+    """Give the user the role (both must belong to the org in the tenant context)."""
+    await session.execute(
+        text(
+            "INSERT INTO user_roles (user_id, role_id, org_id) VALUES (:user_id, :role_id, :org_id)"
+        ),
+        {"user_id": user_id, "role_id": role_id, "org_id": org_id},
+    )
+
+
+async def count_active_holders(session: AsyncSession, *, org_id: UUID, role_key: str) -> int:
+    """Number of active users of the org holding the role (tenant context must be set)."""
+    result = await session.execute(
+        text(
+            "SELECT count(DISTINCT users.id) FROM user_roles "
+            "JOIN roles ON roles.id = user_roles.role_id AND roles.org_id = user_roles.org_id "
+            "JOIN users ON users.id = user_roles.user_id AND users.org_id = user_roles.org_id "
+            "WHERE user_roles.org_id = :org_id AND roles.key = :role_key AND users.is_active"
+        ),
+        {"org_id": org_id, "role_key": role_key},
+    )
+    return result.scalar_one()
+
+
+async def any_role_grants_permission(
+    session: AsyncSession, *, user_id: UUID, role_keys: list[str], permission_key: str
+) -> bool:
+    """Whether one of the named roles (in the user's org) grants the permission at any scope."""
+    result = await session.execute(
+        text(
+            "SELECT EXISTS ("
+            "SELECT 1 FROM users "
+            "JOIN roles ON roles.org_id = users.org_id "
+            "AND roles.key = ANY(CAST(:role_keys AS text[])) "
+            "JOIN role_grants ON role_grants.role_id = roles.id "
+            "AND role_grants.org_id = roles.org_id "
+            "WHERE users.id = :user_id AND role_grants.permission_key = :permission_key)"
+        ),
+        {"user_id": user_id, "role_keys": role_keys, "permission_key": permission_key},
+    )
+    return result.scalar_one()

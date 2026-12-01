@@ -1,0 +1,74 @@
+"""Command line interface: bootstrap tasks that run as the migration (owner) role."""
+
+import asyncio
+import os
+from typing import Annotated
+
+import typer
+
+from openflow.core.db import engine_for, session_factory_for
+from openflow.core.errors import AppError
+from openflow.services.orgs import create_org
+
+app = typer.Typer(help="OpenFlow administration commands.", no_args_is_help=True)
+
+
+@app.callback()
+def main() -> None:
+    """Keep `create-org` a named subcommand even while it is the only one."""
+
+
+def fail(message: str) -> typer.Exit:
+    """Print the message to stderr and return an Exit(1) for the caller to raise."""
+    typer.echo(message, err=True)
+    return typer.Exit(code=1)
+
+
+def migration_database_url() -> str:
+    """Read MIGRATION_DATABASE_URL directly (the CLI must not need app-only settings)."""
+    url = os.environ.get("MIGRATION_DATABASE_URL")
+    if not url:
+        raise fail("Error: MIGRATION_DATABASE_URL is not set")
+    return url
+
+
+async def create_org_in_database(
+    url: str, name: str, slug: str, owner_email: str, owner_name: str, password: str
+) -> str:
+    """Create the org in one transaction and return its id."""
+    engine = engine_for(url)
+    try:
+        async with session_factory_for(engine)() as session, session.begin():
+            created = await create_org(
+                session,
+                name=name,
+                slug=slug,
+                owner_email=owner_email,
+                owner_password=password,
+                owner_display_name=owner_name,
+            )
+            return str(created.org_id)
+    finally:
+        await engine.dispose()
+
+
+@app.command("create-org")
+def create_org_command(
+    name: Annotated[str, typer.Option(help="Organization display name.")],
+    slug: Annotated[str, typer.Option(help="URL-safe unique slug, e.g. acme-hr.")],
+    owner_email: Annotated[str, typer.Option(help="Email of the first owner user.")],
+    owner_name: Annotated[
+        str | None, typer.Option(help="Owner display name (default: email local part).")
+    ] = None,
+) -> None:
+    """Create an organization with its preset roles and an owner user."""
+    url = migration_database_url()
+    password = typer.prompt("Owner password", hide_input=True, confirmation_prompt=True)
+    display_name = owner_name or owner_email.partition("@")[0]
+    try:
+        org_id = asyncio.run(
+            create_org_in_database(url, name, slug, owner_email, display_name, password)
+        )
+    except AppError as error:
+        raise fail(f"Error: {error.message}") from error
+    typer.echo(org_id)
