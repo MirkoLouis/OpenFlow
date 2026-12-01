@@ -65,7 +65,7 @@ def _load_forms(
         # Parse errors become problems instead of aborting the other seeds
         try:
             doc = FormDefinitionDoc.model_validate(_read_json(path, base))
-        except (ValueError, ValidationError) as error:
+        except (OSError, ValueError, ValidationError) as error:
             problems.append(f"{slug}: form file {path.name}: {_first_line(error)}")
             continue
         if doc.key != path.stem:
@@ -109,12 +109,20 @@ def load_seed_pipelines(
 ) -> list[SeedPipeline]:
     """Load and validate every seed; raise one SeedError listing all problems."""
     base = seeds_dir.resolve()
+    # A missing seeds directory is a seed problem, not a raw OSError
+    if not base.is_dir():
+        raise SeedError([f"seeds directory not found: {seeds_dir}"])
     roles = role_keys if role_keys is not None else _default_role_keys()
     problems: list[str] = []
     seeds: list[SeedPipeline] = []
     # Each subdirectory is one seed
-    for seed_dir in sorted(p for p in base.iterdir() if p.is_dir() and p.name != "__pycache__"):
+    seed_dirs = sorted(p for p in base.iterdir() if p.is_dir() and p.name != "__pycache__")
+    # An empty directory would silently seed nothing
+    if not seed_dirs:
+        raise SeedError([f"no seed pipelines found in {seeds_dir}"])
+    for seed_dir in seed_dirs:
         seed = _load_seed(seed_dir, base, roles, problems)
+        # Unparseable seeds already recorded their problem
         if seed is not None:
             seeds.append(seed)
     if problems:
