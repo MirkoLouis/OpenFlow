@@ -107,6 +107,18 @@ async def insert_form_definition(
     return result.scalar_one()
 
 
+async def list_builtin_version_ids(session: AsyncSession) -> dict[str, UUID]:
+    """Built-in template name -> id of its newest version, for the current org."""
+    result = await session.execute(
+        text(
+            "SELECT DISTINCT ON (t.id) t.name, v.id FROM pipeline_templates t "
+            "JOIN pipeline_versions v ON v.org_id = t.org_id AND v.template_id = t.id "
+            "WHERE t.is_builtin ORDER BY t.id, v.version DESC"
+        )
+    )
+    return {row.name: row.id for row in result}
+
+
 async def find_version_org(session: AsyncSession, version_id: UUID) -> UUID | None:
     """Org id of the version if RLS makes it visible, else None (cheap visibility probe)."""
     result = await session.execute(

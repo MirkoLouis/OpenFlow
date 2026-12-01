@@ -8,9 +8,11 @@ from fastapi import APIRouter, Depends, Response
 from openflow.core.authz import Principal, require
 from openflow.core.db import DbSession
 from openflow.schemas.applications import ApplicationCreate, ApplicationOut
+from openflow.schemas.board import ApplicationDetailOut
 from openflow.schemas.moves import MoveRequest, MoveResult
 from openflow.schemas.submissions import SubmissionCreate, SubmissionOut
 from openflow.services import applications as applications_service
+from openflow.services import board as board_service
 from openflow.services import moves as moves_service
 from openflow.services import submissions as submissions_service
 
@@ -25,6 +27,16 @@ async def create_application(
 ) -> ApplicationOut:
     """Apply a candidate to an open job (the job's pipeline version is pinned)."""
     return await applications_service.create_application(session, principal, body)
+
+
+@router.get("/{application_id}")
+async def get_application(
+    application_id: UUID,
+    session: DbSession,
+    principal: Annotated[Principal, Depends(require("application.view"))],
+) -> ApplicationDetailOut:
+    """One application with its history, allowed moves and current stage form."""
+    return await board_service.get_application_detail(session, principal, application_id)
 
 
 @router.post("/{application_id}/moves")

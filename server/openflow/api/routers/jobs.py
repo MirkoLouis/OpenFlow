@@ -7,7 +7,9 @@ from fastapi import APIRouter, Depends
 
 from openflow.core.authz import Principal, require
 from openflow.core.db import DbSession
+from openflow.schemas.board import BoardOut
 from openflow.schemas.jobs import JobCreate, JobDetailOut, JobOut, JobUpdate, TeamIn, TeamOut
+from openflow.services import board as board_service
 from openflow.services import jobs as jobs_service
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -39,6 +41,16 @@ async def get_job(
 ) -> JobDetailOut:
     """One job with its team."""
     return await jobs_service.get_job(session, principal, job_id)
+
+
+@router.get("/{job_id}/board")
+async def get_job_board(
+    job_id: UUID,
+    session: DbSession,
+    principal: Annotated[Principal, Depends(require("application.view"))],
+) -> BoardOut:
+    """The job's pipeline columns with the applications inside the caller's scope."""
+    return await board_service.get_board(session, principal, job_id)
 
 
 @router.patch("/{job_id}")
