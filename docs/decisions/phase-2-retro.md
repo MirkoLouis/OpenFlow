@@ -64,7 +64,9 @@ let another org read a cached version.
 - Composite `(org_id, x_id)` FKs for every org-scoped reference including
   users (ruling 2); the plan was silent, project rules require it.
 - The `owner` role is not exempt from a stage's `allowed_roles`; the match
-  is strict on role keys.
+  is strict on role keys. Side effect: an owner-only user cannot move or
+  submit at stages whose `allowed_roles` exclude `owner` (DepEd
+  `initial_eval`, Tech `interview_loop`); they need another role there.
 - `form_definitions` has a `title text NOT NULL` column and
   `published_by`/`created_by` are nullable for CLI installs without an
   actor (rulings 6, 7).

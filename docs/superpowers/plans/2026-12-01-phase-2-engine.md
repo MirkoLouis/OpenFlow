@@ -68,7 +68,7 @@ backend. The frontend reuses React Hook Form for the custom renderer.
 ```
 server/openflow/engine/{__init__,definition,validate,gates,forms,paths}.py
 server/openflow/engine/seeds.py                         # load + validate seed JSON
-server/seeds/{deped_teacher_1,tech_software_engineer}/{pipeline.json,forms/*.json}
+server/openflow/seeds/{deped_teacher_1,tech_software_engineer}/{pipeline.json,forms/*.json}
 server/alembic/versions/0002_engine.py
 server/openflow/models/{pipeline,job,candidate,application,submission}.py
 server/openflow/repositories/{pipelines,jobs,candidates,applications,transitions,submissions}.py
@@ -249,8 +249,10 @@ def test_invalid_json_schema_reported(): ...
 
 ### Task 4: Seed pipelines
 
+Note: seeds live under `server/openflow/seeds/` (not `server/seeds/`) so the wheel and image package them.
+
 **Files:**
-- Create: `server/seeds/deped_teacher_1/pipeline.json`, `server/seeds/deped_teacher_1/forms/{deped_qs_eval,deped_assessment,deped_ranking}.json`, `server/seeds/tech_software_engineer/pipeline.json`, `server/seeds/tech_software_engineer/forms/{app_review,recruiter_screen,tech_screen,interview_scorecard,debrief}.json`, `server/openflow/engine/seeds.py`, `server/tests/engine/test_seeds.py`
+- Create: `server/openflow/seeds/deped_teacher_1/pipeline.json`, `server/openflow/seeds/deped_teacher_1/forms/{deped_qs_eval,deped_assessment,deped_ranking}.json`, `server/openflow/seeds/tech_software_engineer/pipeline.json`, `server/openflow/seeds/tech_software_engineer/forms/{app_review,recruiter_screen,tech_screen,interview_scorecard,debrief}.json`, `server/openflow/engine/seeds.py`, `server/tests/engine/test_seeds.py`
 
 **Interfaces:**
 - Consumes: Tasks 1–3, and `PRESET_ROLES` keys (Phase 1).
