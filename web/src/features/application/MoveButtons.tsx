@@ -142,8 +142,9 @@ export function MoveButtons({ application }: { application: ApplicationDetail })
                 <div role="alert" className="rounded bg-red-50 p-3 text-sm text-red-800">
                     <p>This move is blocked by the stage gate:</p>
                     <ul className="list-disc pl-5">
-                        {reasons.map((gateReason) => (
-                            <li key={gateReason}>{gateReason}</li>
+                        {reasons.map((gateReason, index) => (
+                            // Index key: reasons can repeat, so the text is not unique.
+                            <li key={index}>{gateReason}</li>
                         ))}
                     </ul>
                     {canOverride && attempted && !needsReason && (

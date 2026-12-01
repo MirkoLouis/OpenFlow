@@ -5,8 +5,11 @@ import type { Job } from "../jobs/queries";
 
 // Mirrors server ApplicationDetailOut (server/openflow/schemas/board.py).
 export interface HistoryEntry {
+    id: string;
     from_stage: string | null;
+    from_stage_name: string | null;
     to_stage: string;
+    to_stage_name: string;
     actor: { id: string; display_name: string } | null;
     reason: string | null;
     gate_overridden: boolean;
@@ -37,6 +40,7 @@ export interface ApplicationDetail {
     id: string;
     version: number;
     current_stage_key: string;
+    current_stage_name: string;
     job: Job;
     candidate: Candidate;
     history: HistoryEntry[];
@@ -108,7 +112,8 @@ export function useMoveApplication(application: ApplicationDetail) {
     });
 }
 
-// Saves the current user's submission for a stage form; refreshes the submissions list.
+// Saves the current user's submission for a stage form; refreshes the submissions list and the
+// application (its allowed_moves[].gate_ok hint depends on the submissions).
 export function useSubmitForm(applicationId: string, stageKey: string) {
     const queryClient = useQueryClient();
     return useMutation({
@@ -118,6 +123,9 @@ export function useSubmitForm(applicationId: string, stageKey: string) {
                 data,
             }),
         onSuccess: () =>
-            queryClient.invalidateQueries({ queryKey: submissionsQueryKey(applicationId) }),
+            Promise.all([
+                queryClient.invalidateQueries({ queryKey: submissionsQueryKey(applicationId) }),
+                queryClient.invalidateQueries({ queryKey: applicationQueryKey(applicationId) }),
+            ]),
     });
 }

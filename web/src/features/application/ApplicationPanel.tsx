@@ -33,7 +33,7 @@ export function ApplicationPanel() {
                     {candidate.email && <p className="text-sm text-slate-600">{candidate.email}</p>}
                     {candidate.phone && <p className="text-sm text-slate-600">{candidate.phone}</p>}
                     <p className="mt-1 text-sm text-slate-600">
-                        Stage: {application.current_stage_key}
+                        Stage: {application.current_stage_name}
                     </p>
                 </div>
                 <Link to={`/jobs/${jobId}`} className="text-sm text-slate-600 underline">
@@ -49,7 +49,12 @@ export function ApplicationPanel() {
             {application.current_form && (
                 <section className="space-y-2">
                     <h3 className="text-sm font-semibold text-slate-700">Stage form</h3>
-                    <StageForm application={application} form={application.current_form} />
+                    {/* Keyed by stage so the save state ("Saved.") resets when the stage changes. */}
+                    <StageForm
+                        key={application.current_stage_key}
+                        application={application}
+                        form={application.current_form}
+                    />
                 </section>
             )}
 

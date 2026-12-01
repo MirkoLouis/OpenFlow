@@ -13,11 +13,11 @@ export function History({ entries }: { entries: HistoryEntry[] }) {
     return (
         <ul aria-label="Stage history" className="space-y-2">
             {[...entries].reverse().map((entry) => (
-                <li key={entry.at + entry.to_stage} className="rounded bg-slate-50 p-2 text-sm">
+                <li key={entry.id} className="rounded bg-slate-50 p-2 text-sm">
                     <p className="font-medium text-slate-900">
-                        {entry.from_stage
-                            ? `${entry.from_stage} → ${entry.to_stage}`
-                            : entry.to_stage}
+                        {entry.from_stage_name
+                            ? `${entry.from_stage_name} → ${entry.to_stage_name}`
+                            : entry.to_stage_name}
                         {entry.gate_overridden && (
                             <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900">
                                 Gate overridden

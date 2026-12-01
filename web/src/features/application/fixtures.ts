@@ -20,6 +20,7 @@ export const applicationFixture = {
     id: "app-1",
     version: 3,
     current_stage_key: "screening",
+    current_stage_name: "Screening",
     job: jobFixture,
     candidate: {
         id: "cand-1",
@@ -31,16 +32,22 @@ export const applicationFixture = {
     },
     history: [
         {
+            id: "t-1",
             from_stage: null,
+            from_stage_name: null,
             to_stage: "applied",
+            to_stage_name: "Applied",
             actor: { id: "u-1", display_name: "Rita Recruiter" },
             reason: null,
             gate_overridden: false,
             at: "2026-11-02T10:00:00Z",
         },
         {
+            id: "t-2",
             from_stage: "applied",
+            from_stage_name: "Applied",
             to_stage: "screening",
+            to_stage_name: "Screening",
             actor: { id: "u-1", display_name: "Rita Recruiter" },
             reason: "Looks promising",
             gate_overridden: true,

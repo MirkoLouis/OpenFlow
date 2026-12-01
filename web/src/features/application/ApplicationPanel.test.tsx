@@ -45,6 +45,9 @@ describe("ApplicationPanel", () => {
         expect(within(history).getAllByRole("listitem")).toHaveLength(2);
         expect(history).toHaveTextContent("Gate overridden");
         expect(history).toHaveTextContent("Looks promising");
+        // Stage names, not raw keys, are shown.
+        expect(history).toHaveTextContent("Applied → Screening");
+        expect(screen.getByText("Stage: Screening")).toBeInTheDocument();
         // The own submission is the editable form, prefilled.
         await waitFor(() => expect(screen.getAllByLabelText("Notes")[0]).toHaveValue("Own notes"));
         // The other evaluator's submission is read-only.
@@ -75,6 +78,52 @@ describe("ApplicationPanel", () => {
             stage_key: "screening",
             data: { score: 3 },
         });
+    });
+
+    it("refetches the application after a save so gate hints are fresh", async () => {
+        const spy = mockFetchRoutes({
+            "GET /api/auth/me": { status: 200, body: meFixture(["evaluation.submit"]) },
+            "GET /api/applications/app-1": { status: 200, body: applicationFixture },
+            "GET /api/applications/app-1/submissions": { status: 200, body: [] },
+            "POST /api/applications/app-1/submissions": { status: 201, body: ownSubmission },
+        });
+        renderWithProviders(routes, PATH);
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole("radio", { name: "3" }));
+        await user.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => {
+            const detailCalls = spy.mock.calls.filter(
+                ([url, init]) =>
+                    String(url) === "/api/applications/app-1" && (init?.method ?? "GET") === "GET",
+            );
+            expect(detailCalls).toHaveLength(2);
+        });
+    });
+
+    it("clears the Saved status when the stage changes", async () => {
+        mockFetchRoutes({
+            "GET /api/auth/me": { status: 200, body: meFixture(["evaluation.submit"]) },
+            "GET /api/applications/app-1": [
+                { status: 200, body: applicationFixture },
+                {
+                    status: 200,
+                    body: {
+                        ...applicationFixture,
+                        current_stage_key: "interview",
+                        current_stage_name: "Interview",
+                    },
+                },
+            ],
+            "GET /api/applications/app-1/submissions": { status: 200, body: [] },
+            "POST /api/applications/app-1/submissions": { status: 201, body: ownSubmission },
+        });
+        renderWithProviders(routes, PATH);
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole("radio", { name: "3" }));
+        await user.click(screen.getByRole("button", { name: "Save" }));
+        // The refetch after the save reports a new stage: its form starts without "Saved.".
+        expect(await screen.findByText("Stage: Interview")).toBeInTheDocument();
+        expect(screen.queryByText("Saved.")).not.toBeInTheDocument();
     });
 
     it("shows a retryable error, not an empty form, when submissions fail to load", async () => {
