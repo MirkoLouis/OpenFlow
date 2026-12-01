@@ -166,3 +166,23 @@ def test_forward_targets_by_list_order():
     assert forward_targets(d, "st_b") == {"st_c", "hired"}
     assert forward_targets(d, "st_c") == {"hired"}
     assert forward_targets(d, "applied") == {"st_a", "st_b", "st_c", "hired"}
+
+
+def test_unknown_stage_has_no_allowed_targets():
+    # Pins current behaviour: an unknown stage has no targets (not even the exits)
+    assert allowed_targets(valid_pipeline(), "ghost") == set()
+
+
+def test_unknown_stage_forward_targets_only_hired():
+    assert forward_targets(valid_pipeline(), "ghost") == {"hired"}
+
+
+def test_stage_reachable_only_via_applied_transitions():
+    # `ranking` has no incoming stage transition; only applied points at it
+    d = definition_with(
+        stage("screen", transitions=["hired"]),
+        stage("ranking", transitions=["hired"]),
+        applied=["screen", "ranking"],
+    )
+    assert validate_definition(d, set(), set()) == []
+    assert allowed_targets(d, "applied") == {"screen", "ranking", "not_selected", "withdrawn"}

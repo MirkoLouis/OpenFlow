@@ -136,3 +136,20 @@ def test_parse_path():
     for bad in ("", "a..b", ".a", "a."):
         with pytest.raises(ValueError):
             parse_path(bad)
+
+
+def test_aggregate_needs_exactly_one_operator():
+    base = {"agg": "avg", "form": "f", "field": "score"}
+    # Missing operator
+    with pytest.raises(ValidationError):
+        GATE.validate_python(base)
+    # Doubled operator
+    with pytest.raises(ValidationError):
+        GATE.validate_python({**base, "gte": 3, "lte": 5})
+
+
+def test_agg_without_form_or_field_raises():
+    with pytest.raises(ValidationError):
+        GATE.validate_python({"agg": "avg", "field": "score", "gte": 3})
+    with pytest.raises(ValidationError):
+        GATE.validate_python({"agg": "avg", "form": "f", "gte": 3})

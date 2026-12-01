@@ -22,7 +22,8 @@ Milestone = Literal[
     "withdrawn",
 ]
 
-# Comparison operators a leaf or aggregate condition may carry (exactly one)
+# Comparison operators a leaf or aggregate condition may carry (exactly one).
+# "in_" is the attribute name (`in` is a Python keyword); the JSON key and messages say "in".
 COMPARISON_OPS = ("eq", "ne", "gt", "gte", "lt", "lte", "in_")
 
 
@@ -75,7 +76,8 @@ OnEnterAction = Annotated[
 class FormFieldCondition(StrictModel):
     """Shared shape of leaf and aggregate conditions: a form, a field path and one operator."""
 
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    # extra="forbid" is inherited from StrictModel; populate_by_name lets `in_` be set by name
+    model_config = ConfigDict(populate_by_name=True)
 
     form: str
     field: str
@@ -91,7 +93,9 @@ class FormFieldCondition(StrictModel):
     @model_validator(mode="after")
     def check_single_operator_and_path(self) -> FormFieldCondition:
         """Require exactly one operator (None is a legal operand) and a well-formed path."""
+        # Operators present in the payload (explicit None counts)
         used = [op for op in COMPARISON_OPS if op in self.model_fields_set]
+        # Zero or several operators are ambiguous
         if len(used) != 1:
             raise ValueError(
                 f"Exactly one operator of eq, ne, gt, gte, lt, lte, in is required; got {len(used)}"
@@ -139,6 +143,7 @@ def gate_tag(value: Any) -> str | None:
         for tag in ("all", "any", "not", "agg"):
             if tag in keys:
                 return tag
+        # A bare form key means a leaf condition
         return "leaf" if "form" in keys else None
     # Already-built model instances map back by class
     tags: dict[type[Any], str] = {
