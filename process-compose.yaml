@@ -1,0 +1,44 @@
+# Dev process orchestration: run with `nix develop -c process-compose up`
+version: "0.5"
+
+processes:
+  # Project-local Postgres in the foreground
+  db:
+    command: scripts/dev-db.sh foreground
+    readiness_probe:
+      exec:
+        command: pg_isready -h 127.0.0.1 -p 54329
+      initial_delay_seconds: 1
+      period_seconds: 2
+      failure_threshold: 30
+
+  # Roles, databases, extensions (idempotent)
+  db-bootstrap:
+    command: scripts/dev-db.sh bootstrap
+    depends_on:
+      db:
+        condition: process_healthy
+
+  # Schema migrations as the owner role
+  migrate:
+    command: cd server && uv run alembic upgrade head
+    depends_on:
+      db-bootstrap:
+        condition: process_completed_successfully
+
+  # FastAPI app; starts once migrations have run
+  api:
+    command: cd server && uv run uvicorn openflow.main:create_app --factory --reload --port 8000
+    environment:
+      - ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+      - COOKIE_SECURE=false
+    depends_on:
+      migrate:
+        condition: process_completed_successfully
+
+  # Vite dev server on :5173, proxying /api to the API
+  web:
+    command: cd web && npm install --no-audit --no-fund && npm run dev
+    depends_on:
+      api:
+        condition: process_started

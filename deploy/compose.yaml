@@ -1,0 +1,58 @@
+# OpenFlow single-host deployment. Load the image first: docker load < result
+# Run from deploy/: cp .env.example .env && docker compose up -d
+name: openflow
+
+services:
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      OPENFLOW_OWNER_PASSWORD: ${OPENFLOW_OWNER_PASSWORD:?set OPENFLOW_OWNER_PASSWORD in .env}
+      OPENFLOW_APP_PASSWORD: ${OPENFLOW_APP_PASSWORD:?set OPENFLOW_APP_PASSWORD in .env}
+      # Same encoding as the dev cluster (see scripts/dev-db.sh)
+      POSTGRES_INITDB_ARGS: >-
+        -E UTF8 --locale=C.UTF-8 --locale-provider=builtin --builtin-locale=C.UTF-8
+    volumes:
+      - openflow-db:/var/lib/postgresql
+      # Only the wrapper is auto-run by the image; it passes the passwords to bootstrap.sql
+      - ./00-bootstrap.sh:/docker-entrypoint-initdb.d/00-bootstrap.sh:ro
+      - ../db/bootstrap.sql:/openflow/bootstrap.sql:ro
+    healthcheck:
+      # TCP on 127.0.0.1 is only served by the final server (not the init-time one), and
+      # the openflow database only exists after bootstrap ran
+      test: ["CMD-SHELL", "psql -h 127.0.0.1 -U postgres -d openflow -tAc 'SELECT 1' | grep -q 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  server:
+    image: openflow:${OPENFLOW_VERSION:?set OPENFLOW_VERSION in .env (must match server/pyproject.toml)}
+    restart: unless-stopped
+    # Explicit list: the server never sees the database superuser or role-creation passwords
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:?set MIGRATION_DATABASE_URL in .env}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:?set SESSION_TTL_HOURS in .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:?set COOKIE_SECURE in .env}
+      LOG_LEVEL: ${LOG_LEVEL:?set LOG_LEVEL in .env}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set ALLOWED_ORIGINS in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    healthcheck:
+      # The image has no curl; the venv python is on PATH
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+volumes:
+  openflow-db:

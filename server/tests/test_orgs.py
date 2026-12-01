@@ -1,0 +1,329 @@
+"""Org creation: preset roles, owner user, audit row, atomicity, validation and the CLI."""
+
+import uuid
+from uuid import UUID
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+from typer.testing import CliRunner
+
+from openflow.cli import app
+from openflow.core.db import set_org_context
+from openflow.core.errors import Conflict, ValidationFailed
+from openflow.core.permissions import REGISTRY
+from openflow.core.security import hash_password, verify_password
+from openflow.services import orgs as orgs_service
+from openflow.services.orgs import CreatedOrg, create_org
+from openflow.services.roles import PRESET_ROLES
+
+PRESET_KEYS = {"owner", "hr_admin", "recruiter", "hiring_manager", "evaluator", "viewer"}
+COUNTED_TABLES = ("orgs", "users", "roles", "role_grants", "user_roles", "audit_log")
+
+
+async def make_org(
+    session: AsyncSession,
+    slug: str = "org-a",
+    email: str = "a@x.test",
+    name: str = "Org A",
+) -> CreatedOrg:
+    """Create an org through the service with fixed valid defaults."""
+    return await create_org(
+        session,
+        name=name,
+        slug=slug,
+        owner_email=email,
+        owner_password="correct horse",
+        owner_display_name="A",
+    )
+
+
+async def role_keys(session: AsyncSession, org_id: UUID) -> set[str]:
+    """Role keys of the org (sets the tenant context first)."""
+    await set_org_context(session, org_id)
+    result = await session.execute(text("SELECT key FROM roles"))
+    return {row.key for row in result}
+
+
+async def grants_of(session: AsyncSession, org_id: UUID, role_key: str) -> dict[str, str]:
+    """permission_key -> scope for one role of the org."""
+    await set_org_context(session, org_id)
+    result = await session.execute(
+        text(
+            "SELECT g.permission_key, g.scope FROM role_grants g "
+            "JOIN roles r ON r.id = g.role_id WHERE r.key = :key"
+        ),
+        {"key": role_key},
+    )
+    return {row.permission_key: row.scope for row in result}
+
+
+async def count_rows(session: AsyncSession, org_id: UUID, table: str) -> int:
+    """Row count of a fixed allowlisted table within the org context."""
+    assert table in COUNTED_TABLES
+    await set_org_context(session, org_id)
+    result = await session.execute(text(f"SELECT count(*) FROM {table}"))
+    return result.scalar_one()
+
+
+async def test_create_org_seeds_six_presets(owner_session: AsyncSession) -> None:
+    created = await make_org(owner_session)
+    assert await role_keys(owner_session, created.org_id) == PRESET_KEYS
+
+
+async def test_owner_role_locked_and_has_every_permission(owner_session: AsyncSession) -> None:
+    created = await make_org(owner_session)
+    grants = await grants_of(owner_session, created.org_id, "owner")
+    assert grants == {key: "all" for key in REGISTRY}
+    result = await owner_session.execute(text("SELECT key, is_locked, preset_key FROM roles"))
+    locked = {row.key: (row.is_locked, row.preset_key) for row in result}
+    assert locked["owner"] == (True, "owner")
+    assert all(not is_locked for key, (is_locked, _) in locked.items() if key != "owner")
+
+
+async def test_owner_user_has_owner_role_and_argon2_hash(owner_session: AsyncSession) -> None:
+    created = await make_org(owner_session, email="Owner@X.test")
+    result = await owner_session.execute(
+        text(
+            "SELECT u.email, u.password_hash, u.is_active, r.key FROM users u "
+            "JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id "
+            "WHERE u.id = :id"
+        ),
+        {"id": created.owner_user_id},
+    )
+    row = result.one()
+    assert row.key == "owner" and row.is_active
+    assert row.email == "Owner@X.test"  # citext keeps the case, compares insensitively
+    assert row.password_hash.startswith("$argon2id$")
+    assert verify_password(row.password_hash, "correct horse")
+
+
+async def test_stored_permission_keys_are_all_registered(owner_session: AsyncSession) -> None:
+    """Every permission key persisted in role_grants exists in the registry."""
+    created = await make_org(owner_session)
+    await set_org_context(owner_session, created.org_id)
+    result = await owner_session.execute(text("SELECT DISTINCT permission_key FROM role_grants"))
+    stored = {row.permission_key for row in result}
+    assert stored
+    assert stored <= REGISTRY.keys()
+
+
+async def test_evaluator_grants_match_spec(owner_session: AsyncSession) -> None:
+    created = await make_org(owner_session)
+    grants = await grants_of(owner_session, created.org_id, "evaluator")
+    assert grants == {
+        "job.view": "assigned",
+        "candidate.view": "assigned",
+        "application.view": "assigned",
+        "evaluation.submit": "assigned",
+        "evaluation.view_own": "own",
+    }
+
+
+async def test_hr_admin_excludes_only_org_settings_and_backup(owner_session: AsyncSession) -> None:
+    created = await make_org(owner_session)
+    grants = await grants_of(owner_session, created.org_id, "hr_admin")
+    assert set(grants) == set(REGISTRY) - {"org.settings", "backup.run"}
+    assert set(grants.values()) == {"all"}
+
+
+async def test_recruiter_grants(owner_session: AsyncSession) -> None:
+    created = await make_org(owner_session)
+    grants = await grants_of(owner_session, created.org_id, "recruiter")
+    assert "candidate.view_sensitive" in grants
+    assert "application.override_gate" not in grants
+    assert {"evaluation.view_own", "evaluation.view_others"} <= set(grants)
+    assert "evaluation.submit" not in grants
+    assert "role.manage" not in grants and "user.invite" not in grants
+    assert set(grants.values()) == {"all"}
+
+
+async def test_hiring_manager_grants(owner_session: AsyncSession) -> None:
+    created = await make_org(owner_session)
+    grants = await grants_of(owner_session, created.org_id, "hiring_manager")
+    assert set(grants) == {
+        "job.view",
+        "candidate.view",
+        "application.view",
+        "application.move",
+        "application.reject",
+        "evaluation.submit",
+        "evaluation.view_own",
+        "evaluation.view_others",
+        "document.view",
+        "report.view",
+    }
+    assert set(grants.values()) == {"assigned"}
+
+
+async def test_viewer_has_every_view_key(owner_session: AsyncSession) -> None:
+    created = await make_org(owner_session)
+    grants = await grants_of(owner_session, created.org_id, "viewer")
+    expected = {key for key in REGISTRY if key.partition(".")[2].startswith("view")}
+    assert set(grants) == expected
+    assert {"audit_log.view", "report.view", "pipeline.view"} <= expected
+    assert set(grants.values()) == {"all"}
+
+
+def test_preset_definitions_are_closed_under_dependencies() -> None:
+    assert set(PRESET_ROLES) == PRESET_KEYS
+    # Every granted key's dependencies are granted too, in every preset.
+    for preset in PRESET_ROLES.values():
+        for key in preset.grants:
+            assert set(REGISTRY[key].depends_on) <= set(preset.grants), key
+    assert PRESET_ROLES["owner"].locked
+    assert not any(preset.locked for key, preset in PRESET_ROLES.items() if key != "owner")
+
+
+async def test_preset_grants_include_dependencies_in_database(owner_session: AsyncSession) -> None:
+    created = await make_org(owner_session)
+    for role_key in PRESET_KEYS:
+        grants = await grants_of(owner_session, created.org_id, role_key)
+        for key in grants:
+            assert set(REGISTRY[key].depends_on) <= set(grants), (role_key, key)
+
+
+async def test_create_org_writes_audit_row(owner_session: AsyncSession) -> None:
+    created = await make_org(owner_session)
+    result = await owner_session.execute(text("SELECT * FROM audit_log"))
+    row = result.one()
+    assert row.action == "org.create"
+    assert row.entity_type == "org"
+    assert row.entity_id == created.org_id
+    assert row.org_id == created.org_id
+    assert row.actor_id == created.owner_user_id
+    assert row.data == {"slug": "org-a", "name": "Org A"}
+    assert "correct horse" not in str(row.data)
+
+
+async def test_create_org_duplicate_is_atomic(
+    owner_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = await make_org(owner_session)
+    before = {
+        table: await count_rows(owner_session, first.org_id, table) for table in COUNTED_TABLES
+    }
+    # Pin the second org id so its (RLS-hidden) rows can be counted afterwards.
+    second_id = uuid.uuid4()
+    monkeypatch.setattr(orgs_service, "new_org_id", lambda: second_id)
+    with pytest.raises(Conflict) as raised:
+        await make_org(owner_session, slug="org-a", email="b@x.test")
+    assert raised.value.code == "slug_taken"
+    # Nothing of the failed attempt remains, and the first org is untouched.
+    for table in COUNTED_TABLES:
+        assert await count_rows(owner_session, second_id, table) == 0, table
+        assert await count_rows(owner_session, first.org_id, table) == before[table], table
+
+
+async def test_create_org_duplicate_email_other_slug(
+    owner_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = await make_org(owner_session)
+    second_id = uuid.uuid4()
+    monkeypatch.setattr(orgs_service, "new_org_id", lambda: second_id)
+    with pytest.raises(Conflict) as raised:
+        await make_org(owner_session, slug="org-b", email="A@X.test")
+    assert raised.value.code == "email_taken"
+    assert raised.value.status == 409
+    assert await count_rows(owner_session, first.org_id, "users") == 1
+    assert await count_rows(owner_session, second_id, "orgs") == 0
+    monkeypatch.undo()
+    # The session stays usable after the savepoint rollback.
+    third = await make_org(owner_session, slug="org-c", email="c@x.test")
+    assert await role_keys(owner_session, third.org_id) == PRESET_KEYS
+
+
+@pytest.mark.parametrize(
+    ("overrides", "fragment"),
+    [
+        ({"slug": "Bad Slug"}, "slug"),
+        ({"slug": "-bad"}, "slug"),
+        ({"slug": "a" * 64}, "slug"),
+        ({"slug": ""}, "slug"),
+        ({"name": "   "}, "name"),
+        ({"email": "no-at-sign"}, "email"),
+        ({"password": "short"}, "password"),
+    ],
+)
+async def test_create_org_validates_input(
+    owner_session: AsyncSession, overrides: dict[str, str], fragment: str
+) -> None:
+    arguments = {
+        "name": "Org A",
+        "slug": "org-a",
+        "email": "a@x.test",
+        "password": "correct horse",
+    } | overrides
+    with pytest.raises(ValidationFailed) as raised:
+        await create_org(
+            owner_session,
+            name=arguments["name"],
+            slug=arguments["slug"],
+            owner_email=arguments["email"],
+            owner_password=arguments["password"],
+            owner_display_name="A",
+        )
+    assert fragment in raised.value.message.lower()
+
+
+def test_password_hash_roundtrip_and_bad_hash() -> None:
+    hashed = hash_password("secret-pass")
+    assert hashed.startswith("$argon2id$")
+    assert verify_password(hashed, "secret-pass")
+    assert not verify_password(hashed, "other")
+    assert not verify_password("not-a-hash", "secret-pass")
+
+
+def test_cli_create_org(cli_database_env: None) -> None:
+    result = CliRunner().invoke(
+        app,
+        ["create-org", "--name", "CLI Org", "--slug", "cli-org", "--owner-email", "cli@x.test"],
+        input="pw-long-enough\npw-long-enough\n",
+    )
+    assert result.exit_code == 0, result.output
+    # The last output line is the new org id.
+    assert UUID(result.stdout.strip().splitlines()[-1]).version == 7
+
+
+def test_cli_create_org_duplicate_exits_one(cli_database_env: None) -> None:
+    arguments = ["create-org", "--name", "X", "--slug", "dup", "--owner-email", "dup@x.test"]
+    runner = CliRunner()
+    first = runner.invoke(app, arguments, input="pw-long-enough\npw-long-enough\n")
+    assert first.exit_code == 0, first.output
+    second = runner.invoke(
+        app,
+        [*arguments[:-1], "other@x.test"],
+        input="pw-long-enough\npw-long-enough\n",
+    )
+    assert second.exit_code == 1
+    assert "slug" in second.stderr.lower()
+    assert "Traceback" not in second.output
+
+
+def test_cli_requires_migration_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MIGRATION_DATABASE_URL", raising=False)
+    result = CliRunner().invoke(
+        app,
+        ["create-org", "--name", "X", "--slug", "x", "--owner-email", "x@x.test"],
+        input="pw-long-enough\npw-long-enough\n",
+    )
+    assert result.exit_code == 1
+    assert "MIGRATION_DATABASE_URL" in result.stderr
+
+
+def test_cli_unreachable_database_exits_one_without_traceback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unexpected failure (database down) is one stderr line and exit 1."""
+    monkeypatch.setenv(
+        "MIGRATION_DATABASE_URL", "postgresql+psycopg://u:p@127.0.0.1:1/openflow_test"
+    )
+    result = CliRunner().invoke(
+        app,
+        ["create-org", "--name", "X", "--slug", "x", "--owner-email", "x@x.test"],
+        input="pw-long-enough\npw-long-enough\n",
+    )
+    assert result.exit_code == 1
+    assert result.stderr.startswith("Error:")
+    assert len(result.stderr.strip().splitlines()) == 1
+    assert "Traceback" not in result.output
