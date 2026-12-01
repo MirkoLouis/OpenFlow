@@ -144,6 +144,13 @@ def test_score_schema_must_be_exact() -> None:
     assert any("score" in p for p in check_form_definition(form))
 
 
+def test_unresolvable_ref_reported() -> None:
+    form = make_form()
+    form.json_schema["properties"]["born"] = {"$ref": "#/$defs/nope"}
+    problems = check_form_definition(form)
+    assert any("#/$defs/nope" in p and "cannot be resolved" in p for p in problems)
+
+
 def test_score_allows_extra_title() -> None:
     form = make_form()
     form.json_schema["properties"]["score"]["title"] = "Score"

@@ -5,6 +5,9 @@ from typing import Any, Literal, cast
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError
+from referencing import Registry, Resource
+from referencing.exceptions import Unresolvable
+from referencing.jsonschema import DRAFT202012
 
 from openflow.engine.definition import StrictModel
 
@@ -88,6 +91,37 @@ def _check_ui_field(schema: dict[str, Any], key: str, field: UiField, problems: 
         )
 
 
+def _collect_refs(node: Any) -> list[str]:
+    """Collect every string `$ref` value found anywhere in a schema."""
+    refs: list[str] = []
+    if isinstance(node, dict):
+        for key, value in cast(dict[str, Any], node).items():
+            # A $ref keyword holds a string; recurse into everything else
+            if key == "$ref" and isinstance(value, str):
+                refs.append(value)
+                continue
+            refs.extend(_collect_refs(value))
+    elif isinstance(node, list):
+        for item in cast(list[Any], node):
+            refs.extend(_collect_refs(item))
+    return refs
+
+
+def _unresolvable_refs(schema: dict[str, Any]) -> list[str]:
+    """Problems for each $ref that does not resolve inside the schema itself."""
+    resource = Resource.from_contents(schema, default_specification=DRAFT202012)
+    registry = Registry[Any]().with_resource("", resource)
+    resolver = registry.resolver()
+    problems: list[str] = []
+    for ref in _collect_refs(schema):
+        # Unresolvable refs would crash every submission at validation time
+        try:
+            resolver.lookup(ref)
+        except Unresolvable:
+            problems.append(f"$ref '{ref}' cannot be resolved within the schema")
+    return problems
+
+
 def check_form_definition(doc: FormDefinitionDoc) -> list[str]:
     """Return publish-time problems with a form definition (empty means valid)."""
     # An invalid schema makes every other check meaningless
@@ -96,7 +130,7 @@ def check_form_definition(doc: FormDefinitionDoc) -> list[str]:
     except SchemaError as error:
         return [f"invalid JSON Schema: {error.message}"]
 
-    problems: list[str] = []
+    problems: list[str] = _unresolvable_refs(doc.json_schema)
     for key, field in doc.ui_schema.items():
         _check_ui_field(doc.json_schema, key, field, problems)
 
