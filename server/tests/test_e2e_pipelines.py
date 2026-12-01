@@ -5,11 +5,15 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from typer.testing import CliRunner
 
 from openflow.cli import app
+from openflow.core.errors import Conflict
+from openflow.services.demo import seed_demo
+from openflow.services.orgs import create_org
 from tests.conftest import LoginAs, OrgUsers, SeededJobs
 
 QUALIFIED_CRITERIA = {
@@ -237,8 +241,25 @@ async def test_tech_low_scores_blocked_then_rejected(
     assert rejected.status_code == 200, rejected.text
 
 
-async def count_rows(owner_engine: AsyncEngine, slug: str, table: str) -> int:
-    """Rows of an org-scoped table for the org with the slug (owner session, tenant bound)."""
+# Tables count_rows may read; the name is interpolated, so only these literals are accepted.
+COUNTABLE_TABLES = frozenset(
+    {"candidates", "applications", "jobs", "job_team", "stage_transitions", "users"}
+)
+
+
+async def count_rows(
+    owner_engine: AsyncEngine,
+    slug: str,
+    table: str,
+    where: str = "true",
+    **params: object,
+) -> int:
+    """Rows of an org-scoped table for the org with the slug (owner session, tenant bound).
+
+    `table` must be in COUNTABLE_TABLES; `where` is fixed SQL text whose values arrive as
+    bind parameters (`:name` with keyword arguments), never interpolated.
+    """
+    assert table in COUNTABLE_TABLES, table
     async with owner_engine.begin() as connection:
         org_id = (
             # orgs is RLS-hidden without a tenant, so find the org through its owner's login.
@@ -249,8 +270,9 @@ async def count_rows(owner_engine: AsyncEngine, slug: str, table: str) -> int:
         await connection.execute(
             text("SELECT set_config('app.org_id', :o, true)"), {"o": str(org_id)}
         )
-        # The table name comes from this test's literals, never from input.
-        result = await connection.execute(text(f"SELECT count(*) FROM {table}"))
+        result = await connection.execute(
+            text(f"SELECT count(*) FROM {table} WHERE {where}"), params
+        )
         return result.scalar_one()
 
 
@@ -270,11 +292,26 @@ async def test_seed_demo_runs_once(
         assert await count_rows(owner_engine, slug, "applications") == 12
         assert await count_rows(owner_engine, slug, "jobs") == 2
         hired = await count_rows(
-            owner_engine, slug, "applications WHERE current_stage_key = 'hired'"
+            owner_engine, slug, "applications", "current_stage_key = :stage", stage="hired"
         )
         assert hired >= 1
         # Real transitions: more than the single initial row per application.
         assert await count_rows(owner_engine, slug, "stage_transitions") > 12
+        # Team split: evaluator and hiring manager on the DepEd job, nobody on the Tech job.
+        team_of = "job_id IN (SELECT id FROM jobs WHERE title LIKE :prefix)"
+        assert await count_rows(owner_engine, slug, "job_team") == 2
+        assert await count_rows(owner_engine, slug, "job_team", team_of, prefix="Tech%") == 0
+        deped_members = await count_rows(
+            owner_engine,
+            slug,
+            "job_team",
+            team_of
+            + " AND user_id IN (SELECT id FROM users WHERE email IN (:evaluator, :manager))",
+            prefix="DepEd%",
+            evaluator=f"evaluator@{slug}.test",
+            manager=f"hiring_manager@{slug}.test",
+        )
+        assert deped_members == 2
     # The printed password logs the generated users in.
     login = await client.post(
         "/api/auth/login", json={"email": "recruiter@demo-a.test", "password": password}
@@ -284,3 +321,21 @@ async def test_seed_demo_runs_once(
     assert second.exit_code == 1
     assert "demo-a" in second.stderr
     assert "Traceback" not in second.output
+
+
+async def test_seed_demo_maps_a_taken_demo_email_to_demo_exists(
+    owner_session: AsyncSession,
+) -> None:
+    """A demo email already registered under another slug gives the same demo_exists error."""
+    await create_org(
+        owner_session,
+        name="Squatter",
+        slug="squatter",
+        owner_email="owner@demo-a.test",
+        owner_password="correct horse",
+        owner_display_name="S",
+    )
+    with pytest.raises(Conflict) as raised:
+        await seed_demo(owner_session)
+    assert raised.value.code == "demo_exists"
+    assert "demo-a" in raised.value.message

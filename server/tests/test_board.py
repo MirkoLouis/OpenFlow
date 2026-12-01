@@ -5,8 +5,9 @@ from uuid import UUID, uuid4
 import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from structlog.testing import capture_logs
 
-from tests.conftest import LoginAs, SeededJobs, seed_application
+from tests.conftest import LoginAs, OrgUsers, SeededJobs, seed_application, set_grant_scope
 
 DEPED_STAGE_KEYS = [
     "applied",
@@ -177,3 +178,59 @@ async def test_application_detail_scope_and_visibility(
     recruiter = await login_as("recruiter")
     hidden = await recruiter.get(f"/api/applications/{other_id}")
     assert hidden.status_code == 404
+
+
+async def test_board_cards_narrow_by_application_scope(
+    login_as: LoginAs, jobs_a: SeededJobs, org_users: OrgUsers, owner_engine: AsyncEngine
+) -> None:
+    """With application.view = own the board lists only the applications the caller created."""
+    await set_grant_scope(owner_engine, jobs_a.org_id, "recruiter", "application.view", "own")
+    recruiter_id = org_users[("a", "recruiter")].user_id
+    mine, _ = await seed_application(owner_engine, jobs_a, "applied")
+    await seed_application(owner_engine, jobs_a, "initial_eval")
+    # `own` needs the job to be the recruiter's too; only one of the two applications is.
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text("SELECT set_config('app.org_id', :o, true)"), {"o": str(jobs_a.org_id)}
+        )
+        await connection.execute(
+            text("UPDATE jobs SET created_by = :u WHERE id = :j"),
+            {"u": recruiter_id, "j": jobs_a.deped_job_id},
+        )
+        await connection.execute(
+            text("UPDATE applications SET created_by = :u WHERE id = :a"),
+            {"u": recruiter_id, "a": mine},
+        )
+    board_url = f"/api/jobs/{jobs_a.deped_job_id}/board"
+    body = (await (await login_as("recruiter")).get(board_url)).json()
+    cards = [card for column in body["columns"] for card in column["applications"]]
+    assert [card["id"] for card in cards] == [str(mine)]
+    # An all-scope role still sees both.
+    admin_body = (await (await login_as("hr_admin")).get(board_url)).json()
+    assert sum(len(column["applications"]) for column in admin_body["columns"]) == 2
+
+
+async def test_board_logs_and_skips_cards_with_unknown_stage(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """A card on a stage the definition lacks is logged as an error and left out (no 500)."""
+    good, _ = await seed_application(owner_engine, jobs_a, "initial_eval")
+    bad, _ = await seed_application(owner_engine, jobs_a, "applied", tech=False)
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text("SELECT set_config('app.org_id', :o, true)"), {"o": str(jobs_a.org_id)}
+        )
+        await connection.execute(
+            text("UPDATE applications SET current_stage_key = 'ghost_stage' WHERE id = :a"),
+            {"a": bad},
+        )
+    client = await login_as("recruiter")
+    with capture_logs() as logs:
+        response = await client.get(f"/api/jobs/{jobs_a.deped_job_id}/board")
+    assert response.status_code == 200, response.text
+    cards = [card["id"] for column in response.json()["columns"] for card in column["applications"]]
+    assert cards == [str(good)]
+    unknown = [entry for entry in logs if entry["event"] == "board_card_unknown_stage"]
+    assert len(unknown) == 1
+    assert (unknown[0]["log_level"], unknown[0]["stage_key"]) == ("error", "ghost_stage")
+    assert unknown[0]["application_id"] == str(bad)

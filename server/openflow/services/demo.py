@@ -36,6 +36,8 @@ OWNER_ROLE = "owner"
 START_STAGE = "applied"
 REJECT_STAGE = "not_selected"
 HIRED_STAGE = "hired"
+# create_org conflicts that mean "the demo data is already there".
+DEMO_CONFLICT_CODES = frozenset({"slug_taken", "email_taken"})
 
 
 @dataclass(frozen=True)
@@ -207,7 +209,7 @@ async def seed_demo_org(session: AsyncSession, slug: str, password: str) -> list
 
 
 async def seed_demo(session: AsyncSession) -> DemoSummary:
-    """Seed every demo org in the caller's transaction; a taken slug aborts with Conflict."""
+    """Seed every demo org in the caller's transaction; an existing demo aborts with Conflict."""
     password = new_demo_password()
     emails: list[str] = []
     # Both orgs share one password and one transaction, so a clash leaves nothing behind.
@@ -215,10 +217,12 @@ async def seed_demo(session: AsyncSession) -> DemoSummary:
         try:
             emails.extend(await seed_demo_org(session, slug, password))
         except Conflict as error:
-            if error.code != "slug_taken":
+            # Both a taken slug and a taken demo email mean the demo data is already there.
+            if error.code not in DEMO_CONFLICT_CODES:
                 raise
             raise Conflict(
-                f"Demo organization {slug} already exists; seed-demo only runs once",
+                f"Demo organization {slug} already exists or its users' email addresses are "
+                "taken; seed-demo only runs once",
                 code="demo_exists",
             ) from error
     return DemoSummary(password=password, emails=emails)

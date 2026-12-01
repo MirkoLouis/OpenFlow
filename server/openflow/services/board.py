@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
+import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from openflow.core.authz import Principal
@@ -29,6 +30,8 @@ from openflow.services.applications import START_STAGE_KEY, SYSTEM_STAGE_NAMES, 
 from openflow.services.candidates import to_candidate_out
 from openflow.services.moves import current_gate, find_stage, load_gate_submissions
 from openflow.services.pipelines import LoadedVersion, get_version
+
+logger = structlog.get_logger(__name__)
 
 VIEW_PERMISSION = "application.view"
 SECONDS_PER_DAY = 86400
@@ -79,7 +82,15 @@ async def get_board(session: AsyncSession, principal: Principal, job_id: UUID) -
     # One card per application, filed under its current stage.
     for application_id, name, stage_key, version, entered_at in rows:
         column = by_key.get(stage_key)
+        # A stage the pinned definition does not know is a data problem: log it loudly and
+        # leave the card out, so one bad row cannot break the whole board.
         if column is None:
+            logger.error(
+                "board_card_unknown_stage",
+                application_id=str(application_id),
+                stage_key=stage_key,
+                job_id=str(job_id),
+            )
             continue
         column.applications.append(
             BoardCard(
