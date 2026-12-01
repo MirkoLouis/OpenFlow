@@ -37,5 +37,6 @@ code is held to the same security and quality standards as hand-written code.
 | Date | Session | Work |
 |---|---|---|
 | 2026-12-01 | https://claude.ai/code/session_011MzDBrWcvp6ufGeBQqFJTq | Phase 1 foundation (PR #1) and this AI disclosure (PR #2) |
+| 2026-12-01 | https://claude.ai/code/session_011MzDBrWcvp6ufGeBQqFJTq | Phase 2 engine: subagent-driven implementation of the phase 2 plan (engine, migration, API, frontend, ADRs), per-task reviews, fix waves, Playwright manual check |
 
 Format based on https://ai-disclosure.trueberryless.org/.
