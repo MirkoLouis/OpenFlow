@@ -77,6 +77,32 @@ describe("ApplicationPanel", () => {
         });
     });
 
+    it("shows a retryable error, not an empty form, when submissions fail to load", async () => {
+        mockFetchRoutes({
+            "GET /api/auth/me": { status: 200, body: meFixture(["evaluation.submit"]) },
+            "GET /api/applications/app-1": { status: 200, body: applicationFixture },
+            "GET /api/applications/app-1/submissions": { status: 500, body: {} },
+        });
+        renderWithProviders(routes, PATH);
+        expect(await screen.findByText("Could not load your evaluation.")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    });
+
+    it("shows an empty form when submissions are forbidden (no view_own)", async () => {
+        mockFetchRoutes({
+            "GET /api/auth/me": { status: 200, body: meFixture(["evaluation.submit"]) },
+            "GET /api/applications/app-1": { status: 200, body: applicationFixture },
+            "GET /api/applications/app-1/submissions": {
+                status: 403,
+                body: errorBody("missing_permission"),
+            },
+        });
+        renderWithProviders(routes, PATH);
+        expect(await screen.findByRole("button", { name: "Save" })).toBeInTheDocument();
+        expect(screen.queryByText("Could not load your evaluation.")).not.toBeInTheDocument();
+    });
+
     it("renders the error state", async () => {
         mockFetchRoutes({
             "GET /api/auth/me": { status: 200, body: meFixture() },

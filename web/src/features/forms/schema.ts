@@ -1,3 +1,5 @@
+import { asRecord } from "../../lib/asRecord";
+
 // Turns a form document (JSON Schema 2020-12 plus ui_schema) into an ordered field list.
 
 export const WIDGETS = [
@@ -24,12 +26,6 @@ export interface FormField {
     options: string[];
     // Whole numbers only (number widget over an integer schema).
     integer: boolean;
-}
-
-// Narrows an unknown value to a plain object.
-function asRecord(value: unknown): SchemaNode | undefined {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-    return value as SchemaNode;
 }
 
 // Follows a local "#/a/b" $ref from the schema root; other nodes are returned unchanged.

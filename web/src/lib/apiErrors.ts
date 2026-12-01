@@ -1,10 +1,5 @@
 import { ApiError } from "./apiClient";
-
-// Narrows an unknown value to a plain object.
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-    return value as Record<string, unknown>;
-}
+import { asRecord } from "./asRecord";
 
 // True when the error is an ApiError with the given code.
 export function hasErrorCode(error: unknown, code: string): boolean {

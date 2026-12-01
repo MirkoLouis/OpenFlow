@@ -1,5 +1,6 @@
 import { useMemo } from "react";
-import { errorMessage, fieldErrors } from "../../lib/apiErrors";
+import { QueryStatus } from "../../components/QueryStatus";
+import { errorMessage, fieldErrors, hasErrorCode } from "../../lib/apiErrors";
 import { useMe } from "../auth/useMe";
 import { FormRenderer } from "../forms/FormRenderer";
 import { useSubmissions, useSubmitForm, type ApplicationDetail, type CurrentForm } from "./queries";
@@ -26,7 +27,13 @@ export function StageForm({
         );
     }
 
-    // A failed list (e.g. no view permission) only means nothing to prefill or show.
+    // Only a missing view permission means "no submissions"; any other failure must not show an
+    // empty form, since saving it would overwrite the stored submission.
+    const noViewPermission = hasErrorCode(submissionsQuery.error, "missing_permission");
+    if (submissionsQuery.isError && !noViewPermission) {
+        return <QueryStatus query={submissionsQuery} what="your evaluation" />;
+    }
+
     const stageSubmissions = (submissionsQuery.data ?? []).filter(
         (item) => item.stage_key === application.current_stage_key,
     );
