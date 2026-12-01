@@ -169,6 +169,7 @@ async def handle_unexpected_error(request: Request, exc: Exception) -> JSONRespo
     response = error_response(500, "internal_error", "Internal server error")
     # This handler runs outside RequestIdMiddleware, so attach the id from the scope state.
     request_id = request.scope.get("state", {}).get(REQUEST_ID_STATE_KEY)
+    # A request that failed before the middleware ran has no id to echo.
     if request_id:
         response.headers[REQUEST_ID_HEADER] = request_id
     return response

@@ -35,6 +35,7 @@ async def test_method_not_allowed_uses_error_shape(client: httpx.AsyncClient) ->
 
 async def test_hostile_request_id_is_replaced(client: httpx.AsyncClient) -> None:
     """An id with disallowed characters or excess length is replaced by a fresh UUID."""
+    # Each hostile value must come back replaced, never echoed.
     for hostile in ["bad id with spaces", "x" * 129, "semi;colon"]:
         response = await client.get("/api/health", headers={"X-Request-ID": hostile})
         returned = response.headers["X-Request-ID"]

@@ -27,7 +27,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         await app.state.engine.dispose()
 
-    app = FastAPI(title="OpenFlow", lifespan=lifespan)
+    # Built-in docs and schema are disabled: no public API docs, no unauthenticated schema.
+    app = FastAPI(
+        title="OpenFlow", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+    )
     app.state.settings = settings
     app.state.engine = engine_for(settings.database_url)
     app.state.session_factory = session_factory_for(app.state.engine)

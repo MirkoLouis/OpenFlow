@@ -63,3 +63,6 @@ if application code forgets a filter, and unset context must fail closed.
 - Composite FKs need a `UNIQUE (org_id, id)` on each referenced table.
 - A compromise of `openflow_owner` credentials defeats RLS (see ADR 0005
   for where those credentials live).
+- Audit scope: the per-request `sessions.last_seen_at` heartbeat UPDATE is
+  deliberately not audited (it is not a business event), and failed logins
+  are not audited either (the login rate limiter covers them).

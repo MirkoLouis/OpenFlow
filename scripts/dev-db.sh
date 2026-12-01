@@ -15,13 +15,15 @@ init_cluster() {
     if [ -f "$PGDATA/PG_VERSION" ]; then
         return 0
     fi
-    local pwfile
-    pwfile="$(mktemp)"
-    printf '%s' "$PGSUPERPASS" >"$pwfile"
+    # Global so the EXIT trap can still see it; removed even when initdb fails (set -e).
+    PWFILE="$(mktemp)"
+    trap 'rm -f "$PWFILE"' EXIT
+    printf '%s' "$PGSUPERPASS" >"$PWFILE"
     # Pin UTF8 + C.UTF-8 (builtin provider) so the cluster never depends on host LANG
-    initdb -D "$PGDATA" --username=postgres --auth=scram-sha-256 --pwfile="$pwfile" \
+    initdb -D "$PGDATA" --username=postgres --auth=scram-sha-256 --pwfile="$PWFILE" \
         -E UTF8 --locale=C.UTF-8 --locale-provider=builtin --builtin-locale=C.UTF-8 >/dev/null
-    rm -f "$pwfile"
+    # Clear now as well: db_foreground replaces the shell with exec, so EXIT would not fire.
+    rm -f "$PWFILE"
 }
 
 # Apply the idempotent bootstrap as the superuser over the unix socket
@@ -41,7 +43,7 @@ db_start() {
     init_cluster
     if ! pg_ctl -D "$PGDATA" status >/dev/null 2>&1; then
         pg_ctl -D "$PGDATA" -w -l "$PGDATA/server.log" \
-            -o "-k $PGDATA -p $PGPORT -c listen_addresses=127.0.0.1" start >/dev/null
+            -o "-k '$PGDATA' -p $PGPORT -c listen_addresses=127.0.0.1" start >/dev/null
     fi
     apply_bootstrap
 }

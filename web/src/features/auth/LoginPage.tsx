@@ -19,7 +19,8 @@ function describeLoginError(error: unknown): string {
     if (error instanceof ApiError && error.code === "invalid_credentials") {
         return "Wrong email or password.";
     }
-    if (error instanceof ApiError && error.code === "too_many_attempts") {
+    // Any 429 is rate limiting, whatever code the server attaches.
+    if (error instanceof ApiError && error.status === 429) {
         return "Too many attempts. Try again later.";
     }
     return "Something went wrong. Please try again.";
@@ -68,11 +69,14 @@ export function LoginPage() {
                         type="email"
                         autoComplete="username"
                         aria-invalid={errors.email ? true : undefined}
+                        aria-describedby={errors.email ? "email-error" : undefined}
                         className="mt-1 w-full rounded border border-slate-300 px-3 py-2"
                         {...register("email")}
                     />
                     {errors.email && (
-                        <p className="mt-1 text-sm text-red-700">{errors.email.message}</p>
+                        <p id="email-error" className="mt-1 text-sm text-red-700">
+                            {errors.email.message}
+                        </p>
                     )}
                 </div>
 
@@ -85,11 +89,14 @@ export function LoginPage() {
                         type="password"
                         autoComplete="current-password"
                         aria-invalid={errors.password ? true : undefined}
+                        aria-describedby={errors.password ? "password-error" : undefined}
                         className="mt-1 w-full rounded border border-slate-300 px-3 py-2"
                         {...register("password")}
                     />
                     {errors.password && (
-                        <p className="mt-1 text-sm text-red-700">{errors.password.message}</p>
+                        <p id="password-error" className="mt-1 text-sm text-red-700">
+                            {errors.password.message}
+                        </p>
                     )}
                 </div>
 

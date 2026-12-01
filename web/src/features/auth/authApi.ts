@@ -35,7 +35,13 @@ export async function login(email: string, password: string): Promise<Me> {
     return parseMe(await apiClient.post<unknown>("/api/auth/login", { email, password }));
 }
 
-// Ends the session; the server clears the cookie.
+// Ends the session; the server clears the cookie. A 401 means the session is already gone,
+// which is the state logout wants, so it counts as success.
 export async function logout(): Promise<void> {
-    await apiClient.post<void>("/api/auth/logout");
+    try {
+        await apiClient.post<void>("/api/auth/logout");
+    } catch (error) {
+        if (error instanceof ApiError && error.status === 401) return;
+        throw error;
+    }
 }

@@ -15,8 +15,8 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    database_url: str
-    migration_database_url: str
+    database_url: str = Field(min_length=1)
+    migration_database_url: str = Field(min_length=1)
     session_ttl_hours: int = Field(default=12, gt=0)
     cookie_secure: bool = True
     log_level: LogLevel = "INFO"

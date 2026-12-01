@@ -51,4 +51,20 @@ describe("AppShell", () => {
         expect(queryClient.getQueryData(["me"])).toBeUndefined();
         expect((spy.mock.calls[1] as unknown[] | undefined)?.[0]).toBe("/api/auth/logout");
     });
+
+    it("logout with an already expired session (401) behaves like success", async () => {
+        mockFetch(
+            { status: 200, body: meBody },
+            {
+                status: 401,
+                body: { error: { code: "not_authenticated", message: "no", details: null } },
+            },
+        );
+        const { router, queryClient } = renderShell();
+        await userEvent.setup().click(await screen.findByRole("button", { name: "Logout" }));
+        expect(await screen.findByText("Login page")).toBeInTheDocument();
+        expect(router.state.location.pathname).toBe("/login");
+        expect(queryClient.getQueryData(["me"])).toBeUndefined();
+        expect(screen.queryByText("Logout failed. Please try again.")).not.toBeInTheDocument();
+    });
 });

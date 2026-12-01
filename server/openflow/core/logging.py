@@ -62,6 +62,7 @@ class RequestIdMiddleware:
 
         async def send_with_request_id(message: Message) -> None:
             """Add the request id header to the response start message."""
+            # Only the response start message carries headers.
             if message["type"] == "http.response.start":
                 MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
             await send(message)

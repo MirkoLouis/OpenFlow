@@ -98,6 +98,16 @@ async def test_owner_user_has_owner_role_and_argon2_hash(owner_session: AsyncSes
     assert verify_password(row.password_hash, "correct horse")
 
 
+async def test_stored_permission_keys_are_all_registered(owner_session: AsyncSession) -> None:
+    """Every permission key persisted in role_grants exists in the registry."""
+    created = await make_org(owner_session)
+    await set_org_context(owner_session, created.org_id)
+    result = await owner_session.execute(text("SELECT DISTINCT permission_key FROM role_grants"))
+    stored = {row.permission_key for row in result}
+    assert stored
+    assert stored <= REGISTRY.keys()
+
+
 async def test_evaluator_grants_match_spec(owner_session: AsyncSession) -> None:
     created = await make_org(owner_session)
     grants = await grants_of(owner_session, created.org_id, "evaluator")
@@ -299,3 +309,21 @@ def test_cli_requires_migration_database_url(monkeypatch: pytest.MonkeyPatch) ->
     )
     assert result.exit_code == 1
     assert "MIGRATION_DATABASE_URL" in result.stderr
+
+
+def test_cli_unreachable_database_exits_one_without_traceback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unexpected failure (database down) is one stderr line and exit 1."""
+    monkeypatch.setenv(
+        "MIGRATION_DATABASE_URL", "postgresql+psycopg://u:p@127.0.0.1:1/openflow_test"
+    )
+    result = CliRunner().invoke(
+        app,
+        ["create-org", "--name", "X", "--slug", "x", "--owner-email", "x@x.test"],
+        input="pw-long-enough\npw-long-enough\n",
+    )
+    assert result.exit_code == 1
+    assert result.stderr.startswith("Error:")
+    assert len(result.stderr.strip().splitlines()) == 1
+    assert "Traceback" not in result.output

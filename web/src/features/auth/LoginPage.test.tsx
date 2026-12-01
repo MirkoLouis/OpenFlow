@@ -48,6 +48,10 @@ describe("LoginPage", () => {
         renderLogin();
         await submitCredentials("not-an-email", "secret");
         expect(await screen.findByText("Enter a valid email address.")).toBeInTheDocument();
+        // The error is announced with its input through aria-describedby.
+        expect(screen.getByLabelText("Email")).toHaveAccessibleDescription(
+            "Enter a valid email address.",
+        );
         expect(spy).not.toHaveBeenCalled();
     });
 
@@ -55,6 +59,18 @@ describe("LoginPage", () => {
         mockFetch({
             status: 429,
             body: { error: { code: "too_many_attempts", message: "slow down", details: null } },
+        });
+        renderLogin();
+        await submitCredentials("a@b.test", "secret");
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+            "Too many attempts. Try again later.",
+        );
+    });
+
+    it("LoginPage shows the rate limit message for any 429 code", async () => {
+        mockFetch({
+            status: 429,
+            body: { error: { code: "rate_limited", message: "slow down", details: null } },
         });
         renderLogin();
         await submitCredentials("a@b.test", "secret");

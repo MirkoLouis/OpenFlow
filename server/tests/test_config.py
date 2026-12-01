@@ -47,3 +47,23 @@ def test_settings_defaults_and_origin_parsing(monkeypatch: pytest.MonkeyPatch) -
     assert settings.log_level == "INFO"
     assert settings.allowed_origins == ["http://a.example", "http://b.example"]
     assert settings.web_dist_dir is None
+
+
+def test_settings_fail_fast_without_migration_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Missing MIGRATION_DATABASE_URL must raise at construction time."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://a@h/d")
+    monkeypatch.setenv("ALLOWED_ORIGINS", "http://a.example")
+    monkeypatch.delenv("MIGRATION_DATABASE_URL", raising=False)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
+
+
+@pytest.mark.parametrize("name", ["DATABASE_URL", "MIGRATION_DATABASE_URL"])
+def test_settings_reject_empty_database_urls(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """An empty database URL is as invalid as a missing one."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://a@h/d")
+    monkeypatch.setenv("MIGRATION_DATABASE_URL", "postgresql+psycopg://b@h/d")
+    monkeypatch.setenv("ALLOWED_ORIGINS", "http://a.example")
+    monkeypatch.setenv(name, "")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)  # pyright: ignore[reportCallIssue]

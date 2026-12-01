@@ -24,6 +24,12 @@ def fail(message: str) -> typer.Exit:
     return typer.Exit(code=1)
 
 
+def first_line(error: Exception) -> str:
+    """The first non-empty line of the error text, so the output stays a single line."""
+    lines = [line.strip() for line in str(error).splitlines() if line.strip()]
+    return lines[0] if lines else "unexpected failure"
+
+
 def migration_database_url() -> str:
     """Read MIGRATION_DATABASE_URL directly (the CLI must not need app-only settings)."""
     url = os.environ.get("MIGRATION_DATABASE_URL")
@@ -71,4 +77,7 @@ def create_org_command(
         )
     except AppError as error:
         raise fail(f"Error: {error.message}") from error
+    except Exception as error:
+        # Anything else (e.g. database unreachable): one line, no traceback.
+        raise fail(f"Error: {type(error).__name__}: {first_line(error)}") from error
     typer.echo(org_id)

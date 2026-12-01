@@ -214,6 +214,132 @@ async def test_delete_other_org_affects_zero_rows(
     assert result.rowcount == 0
 
 
+# Tenant column per table (orgs is keyed on its own id); fixed allowlist, never from input.
+TENANT_COLUMN = {table: ("id" if table == "orgs" else "org_id") for table in ORG_SCOPED_TABLES}
+# The app role may only read and append audit_log, so UPDATE and DELETE are permission errors.
+APPEND_ONLY_TABLES = {"audit_log"}
+WRITABLE_TABLES = [table for table in ORG_SCOPED_TABLES if table not in APPEND_ONLY_TABLES]
+
+# One INSERT per table that carries org B's identifiers; run under org A's context.
+# orgs is keyed on id, so a fresh org id (not A's) stands in for "another org's row".
+INSERT_FOR_OTHER_ORG = {
+    "orgs": "INSERT INTO orgs (id, name, slug) VALUES (:new_org, 'x', 'x-other')",
+    "users": (
+        "INSERT INTO users (org_id, email, display_name, password_hash) "
+        "VALUES (:b, 'x@example.com', 'X', 'hash')"
+    ),
+    "roles": "INSERT INTO roles (org_id, key, name) VALUES (:b, 'x', 'x')",
+    "role_grants": (
+        "INSERT INTO role_grants (role_id, org_id, permission_key, scope) "
+        "VALUES (:role_b, :b, 'job.edit', 'all')"
+    ),
+    "user_roles": "INSERT INTO user_roles (user_id, role_id, org_id) VALUES (:user_b, :role_b, :b)",
+    "sessions": (
+        "INSERT INTO sessions (org_id, user_id, token_hash, expires_at) "
+        "VALUES (:b, :user_b, 'other-org-token', now() + interval '1 hour')"
+    ),
+    "audit_log": (
+        "INSERT INTO audit_log (org_id, actor_id, action, entity_type) "
+        "VALUES (:b, :user_b, 'x', 'org')"
+    ),
+}
+
+
+def other_org_params(orgs: TwoOrgs) -> dict[str, object]:
+    """Bind values for the per-table statements; new_org is an id that is not org A's."""
+    return {
+        "a": orgs.a,
+        "b": orgs.b,
+        "user_b": orgs.user_b,
+        "role_b": orgs.role_b,
+        "new_org": UUID(int=orgs.b.int ^ 1),
+    }
+
+
+async def test_insert_map_covers_every_org_scoped_table() -> None:
+    """The fixed statement map must not silently miss a table."""
+    assert set(INSERT_FOR_OTHER_ORG) == set(ORG_SCOPED_TABLES)
+
+
+@pytest.mark.parametrize("table", ORG_SCOPED_TABLES)
+async def test_insert_for_other_org_rejected_on_every_table(
+    app_conn: AsyncConnection, two_orgs: TwoOrgs, table: str
+) -> None:
+    """WITH CHECK rejects an INSERT carrying another org's id, on every table."""
+    await set_context(app_conn, two_orgs.a)
+    # The statement text comes from the fixed INSERT_FOR_OTHER_ORG map above.
+    with pytest.raises(DBAPIError, match="row-level security"):
+        await app_conn.execute(text(INSERT_FOR_OTHER_ORG[table]), other_org_params(two_orgs))
+
+
+@pytest.mark.parametrize("table", WRITABLE_TABLES)
+async def test_update_other_org_row_affects_zero_rows_on_every_table(
+    app_conn: AsyncConnection, two_orgs: TwoOrgs, table: str
+) -> None:
+    """UPDATE of org B's row under org A's context matches nothing (including orgs)."""
+    await set_context(app_conn, two_orgs.a)
+    column = TENANT_COLUMN[table]
+    # Table and column come from the fixed allowlists above, not from input.
+    result = await app_conn.execute(
+        text(f"UPDATE {table} SET {column} = {column} WHERE {column} = :b"), {"b": two_orgs.b}
+    )
+    assert result.rowcount == 0
+
+
+@pytest.mark.parametrize("table", [t for t in WRITABLE_TABLES if t != "orgs"])
+async def test_update_cannot_move_own_row_to_other_org_on_every_table(
+    app_conn: AsyncConnection, two_orgs: TwoOrgs, table: str
+) -> None:
+    """WITH CHECK blocks rewriting org_id of org A's row to org B, on every tenant table."""
+    await set_context(app_conn, two_orgs.a)
+    with pytest.raises(DBAPIError, match="row-level security"):
+        # Table name comes from the fixed allowlist above.
+        await app_conn.execute(
+            text(f"UPDATE {table} SET org_id = :b WHERE org_id = :a"),
+            {"a": two_orgs.a, "b": two_orgs.b},
+        )
+
+
+async def test_orgs_own_row_updatable_but_not_the_other(
+    app_conn: AsyncConnection, two_orgs: TwoOrgs
+) -> None:
+    """For orgs: renaming org A succeeds, renaming org B affects zero rows."""
+    await set_context(app_conn, two_orgs.a)
+    own = await app_conn.execute(
+        text("UPDATE orgs SET name = 'renamed' WHERE id = :a"), {"a": two_orgs.a}
+    )
+    other = await app_conn.execute(
+        text("UPDATE orgs SET name = 'hacked' WHERE id = :b"), {"b": two_orgs.b}
+    )
+    assert (own.rowcount, other.rowcount) == (1, 0)
+
+
+@pytest.mark.parametrize("table", WRITABLE_TABLES)
+async def test_delete_other_org_row_affects_zero_rows_on_every_table(
+    app_conn: AsyncConnection, two_orgs: TwoOrgs, table: str
+) -> None:
+    """DELETE of org B's row under org A's context removes nothing, on every table."""
+    await set_context(app_conn, two_orgs.a)
+    column = TENANT_COLUMN[table]
+    # Table and column come from the fixed allowlists above, not from input.
+    result = await app_conn.execute(
+        text(f"DELETE FROM {table} WHERE {column} = :b"), {"b": two_orgs.b}
+    )
+    assert result.rowcount == 0
+
+
+@pytest.mark.parametrize(
+    "statement", ["UPDATE audit_log SET action = 'x'", "DELETE FROM audit_log"]
+)
+async def test_audit_log_other_org_writes_are_permission_denied(
+    app_conn: AsyncConnection, two_orgs: TwoOrgs, statement: str
+) -> None:
+    """audit_log is append-only for the app role, even against another org's row."""
+    await set_context(app_conn, two_orgs.a)
+    with pytest.raises(DBAPIError, match="permission denied"):
+        await app_conn.execute(text(f"{statement} WHERE org_id = :b"), {"b": two_orgs.b})
+
+
 async def test_no_context_sees_nothing(app_conn: AsyncConnection, two_orgs: TwoOrgs) -> None:
     """Without app.org_id every org-scoped table is empty (fail closed)."""
     for table in ORG_SCOPED_TABLES:

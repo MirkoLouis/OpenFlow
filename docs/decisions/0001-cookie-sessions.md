@@ -17,7 +17,7 @@ need a client-side refresh flow.
 - Cookie attributes: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure`
   controlled by `COOKIE_SECURE` (default true; false only for plain-http
   development). Lifetime is `SESSION_TTL_HOURS` (default 12).
-- CSRF: a non-GET request carrying the session cookie must send an `Origin`
+- CSRF: an unsafe-method request (everything except GET, HEAD, OPTIONS) carrying the session cookie must send an `Origin`
   header listed in `ALLOWED_ORIGINS`. A missing `Origin` is rejected.
   `ALLOWED_ORIGINS` is required (no default) so the check cannot fail open.
 - Login rate limiting: an in-process limiter keyed by email and client IP.
