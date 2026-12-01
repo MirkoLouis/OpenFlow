@@ -69,6 +69,41 @@ def test_spa_api_paths_never_fall_back(test_settings: Settings, dist_dir: Path) 
     assert client.get("/apis").text == "<html>app</html>"
 
 
+def test_unknown_api_paths_404_for_every_method(test_settings: Settings, dist_dir: Path) -> None:
+    """Writes to unknown API paths are 404 not_found, not 405 from the GET-only catch-all."""
+    client = app_client(test_settings, dist_dir)
+    # Every verb must see the same JSON 404.
+    for method in ("POST", "PUT", "PATCH", "DELETE"):
+        response = client.request(method, "/api/does-not-exist")
+        assert response.status_code == 404, method
+        assert response.json()["error"]["code"] == "not_found", method
+
+
+def test_known_api_route_wrong_method_stays_405(test_settings: Settings, dist_dir: Path) -> None:
+    """GET on the POST-only login route keeps 405 with an Allow header."""
+    client = app_client(test_settings, dist_dir)
+    response = client.get("/api/auth/login")
+    assert response.status_code == 405
+    assert "POST" in response.headers["allow"]
+    assert response.json()["error"]["code"] == "method_not_allowed"
+
+
+def test_spa_symlink_escape_not_served(test_settings: Settings, dist_dir: Path) -> None:
+    """A symlink inside dist that points outside is not followed."""
+    (dist_dir / "leak.txt").symlink_to(dist_dir.parent / "secret.txt")
+    client = app_client(test_settings, dist_dir)
+    assert "secret" not in client.get("/leak.txt").text
+
+
+def test_spa_double_slash_and_long_paths(test_settings: Settings, dist_dir: Path) -> None:
+    """An absolute-looking path stays inside dist; an over-long path does not crash."""
+    client = app_client(test_settings, dist_dir)
+    assert client.get("//etc/passwd").text == "<html>app</html>"
+    response = client.get("/" + "a" * 5000)
+    assert response.status_code in (200, 404, 414)
+    assert "root:" not in response.text
+
+
 def test_spa_cache_headers(test_settings: Settings, dist_dir: Path) -> None:
     """Assets are long-cached and immutable; index.html is never cached."""
     client = app_client(test_settings, dist_dir)

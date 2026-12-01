@@ -152,16 +152,18 @@ let
 
     # Full test suite against a throwaway Postgres 18 in a short-path temp dir
     pytest = pythonCheck "pytest" [ devEnv pkgs.postgresql_18 ] ''
-      # Unix socket paths are limited to 107 bytes, so keep the directory short
-      pg_root="$(mktemp -d /tmp/ofpg.XXXXXX)"
+      # Unix socket paths are limited to 107 bytes: a short dir under $TMPDIR stays below that
+      pg_root="$(mktemp -d -p "$TMPDIR" ofpg.XXXXXX)"
       pg_data="$pg_root/data"
+      # Stop the server and clean up even when a later step (including initdb) fails
+      trap 'pg_ctl -D "$pg_data" -m immediate stop > /dev/null 2>&1 || true; rm -rf "$pg_root"' EXIT
+      echo "socket dir length: ''${#pg_root}"
+      [ "''${#pg_root}" -lt 90 ] || { echo "socket dir path too long"; exit 1; }
       superuser_password=dev
       printf '%s' "$superuser_password" > "$pg_root/pwfile"
       initdb -D "$pg_data" --username=postgres --auth=scram-sha-256 \
         --pwfile="$pg_root/pwfile" -E UTF8 --locale=C.UTF-8 \
         --locale-provider=builtin --builtin-locale=C.UTF-8 > /dev/null
-      # Stop the server even when a later step fails
-      trap 'pg_ctl -D "$pg_data" -m immediate stop > /dev/null 2>&1 || true; rm -rf "$pg_root"' EXIT
       pg_ctl -D "$pg_data" -w -l "$pg_root/server.log" \
         -o "-k $pg_root -c listen_addresses=" start > /dev/null
       PGPASSWORD="$superuser_password" psql -h "$pg_root" -U postgres -d postgres \

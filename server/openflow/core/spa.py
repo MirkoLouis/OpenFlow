@@ -1,10 +1,14 @@
 """Serve the built single page app: static files plus an index.html history fallback."""
 
+from collections.abc import MutableMapping
 from pathlib import Path
+from typing import Any
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.routing import BaseRoute, Match
+from starlette.types import Message
 
 from openflow.core.authz import public_route
 
@@ -12,12 +16,7 @@ from openflow.core.authz import public_route
 ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
 # The entry document must always be revalidated so new deploys are picked up.
 INDEX_CACHE_CONTROL = "no-cache"
-API_PREFIX = "api"
-
-
-def is_api_path(relative_path: str) -> bool:
-    """True for "api" and everything below "api/": those never fall back to index.html."""
-    return relative_path == API_PREFIX or relative_path.startswith(f"{API_PREFIX}/")
+ALL_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
 
 def resolve_inside(dist_root: Path, relative_path: str) -> Path | None:
@@ -32,16 +31,52 @@ def resolve_inside(dist_root: Path, relative_path: str) -> Path | None:
     return candidate if candidate.is_file() else None
 
 
+async def allow_header_from_route(
+    route: BaseRoute, request: Request, child_scope: MutableMapping[str, Any]
+) -> str | None:
+    """Let a partially matching route render its own 405 and return its Allow header."""
+    started: list[Message] = []
+
+    async def capture(message: Message) -> None:
+        """Collect the response messages instead of sending them."""
+        started.append(message)
+
+    await route.handle({**request.scope, **child_scope}, request.receive, capture)
+    # The first message carries the status line and headers.
+    for message in started:
+        if message["type"] != "http.response.start":
+            continue
+        raw_headers: list[tuple[bytes, bytes]] = message.get("headers", [])
+        return next((value.decode() for key, value in raw_headers if key == b"allow"), None)
+    return None
+
+
 def mount_spa(app: FastAPI, dist_dir: Path) -> None:
     """Register a catch-all GET route; call it after every API router so those win."""
     dist_root = dist_dir.resolve()
     index_file = dist_root / "index.html"
 
+    async def allowed_methods_header(request: Request) -> str | None:
+        """Ask the routes that match the path but not the method what they allow (Allow)."""
+        for route in request.app.router.routes:
+            # The fallback routes registered here must not count as "known" routes.
+            if getattr(route, "endpoint", None) in (reject_unknown_api, serve_spa):
+                continue
+            match, child_scope = route.matches(request.scope)
+            if match is Match.PARTIAL:
+                return await allow_header_from_route(route, request, child_scope)
+        return None
+
+    async def reject_unknown_api(request: Request) -> None:
+        """404 (or 405 for a known path with the wrong method) in the JSON error shape."""
+        allow = await allowed_methods_header(request)
+        # A route that matches the path but not the method means 405, as without the SPA.
+        if allow is not None:
+            raise StarletteHTTPException(405, "Method Not Allowed", {"Allow": allow})
+        raise StarletteHTTPException(status_code=404, detail="Not found")
+
     async def serve_spa(relative_path: str) -> FileResponse:
-        """Serve a built file, or index.html for client side routes; API paths 404."""
-        # Unknown API paths keep the JSON error shape (rendered by the HTTP exception handler).
-        if is_api_path(relative_path):
-            raise StarletteHTTPException(status_code=404, detail="Not found")
+        """Serve a built file, or index.html for client side routes."""
         static_file = resolve_inside(dist_root, relative_path)
         # Not a real file: hand the route to the client side router.
         if static_file is None or static_file == index_file:
@@ -54,6 +89,15 @@ def mount_spa(app: FastAPI, dist_dir: Path) -> None:
             return ASSET_CACHE_CONTROL
         return INDEX_CACHE_CONTROL
 
+    # Registered before the SPA route: /api and /api/... never fall back to index.html.
+    for api_path in ("/api", "/api/{rest:path}"):
+        app.add_api_route(
+            api_path,
+            reject_unknown_api,
+            methods=ALL_METHODS,
+            include_in_schema=False,
+            dependencies=[Depends(public_route())],
+        )
     app.add_api_route(
         "/{relative_path:path}",
         serve_spa,

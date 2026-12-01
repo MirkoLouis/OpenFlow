@@ -27,9 +27,16 @@ services:
       retries: 20
 
   server:
-    image: openflow:${OPENFLOW_VERSION:-0.1.0}
+    image: openflow:${OPENFLOW_VERSION:?set OPENFLOW_VERSION in .env (must match server/pyproject.toml)}
     restart: unless-stopped
-    env_file: .env
+    # Explicit list: the server never sees the database superuser or role-creation passwords
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:?set MIGRATION_DATABASE_URL in .env}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:?set SESSION_TTL_HOURS in .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:?set COOKIE_SECURE in .env}
+      LOG_LEVEL: ${LOG_LEVEL:?set LOG_LEVEL in .env}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set ALLOWED_ORIGINS in .env}
     depends_on:
       db:
         condition: service_healthy
