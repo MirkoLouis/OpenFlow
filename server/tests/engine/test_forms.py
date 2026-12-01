@@ -135,7 +135,10 @@ def test_pass_fail_reason_defs_missing_or_changed() -> None:
     form.json_schema["$defs"]["pass_fail_reason"] = {"type": "object"}
     assert any("$defs" in p for p in check_form_definition(form))
     del form.json_schema["$defs"]
-    assert any("$defs" in p for p in check_form_definition(form))
+    problems = check_form_definition(form)
+    assert any("$defs" in p for p in problems)
+    # The dangling ref is explained by the $defs problem alone, not reported twice
+    assert not any("cannot be resolved" in p for p in problems)
 
 
 def test_score_schema_must_be_exact() -> None:
@@ -155,3 +158,58 @@ def test_score_allows_extra_title() -> None:
     form = make_form()
     form.json_schema["properties"]["score"]["title"] = "Score"
     assert check_form_definition(form) == []
+
+
+def test_required_lists_one_error_per_missing_name() -> None:
+    errors = validate_submission(make_form(), {})
+    assert errors == [
+        FieldError("criteria", "'criteria' is a required property"),
+        FieldError("score", "'score' is a required property"),
+    ]
+
+
+def test_root_level_error_has_empty_path() -> None:
+    errors = validate_submission(make_form(), ["not", "an", "object"])  # type: ignore[arg-type]
+    assert [error.path for error in errors] == [""]
+
+
+def test_additional_properties_respects_pattern_properties() -> None:
+    form = make_form()
+    form.json_schema["patternProperties"] = {"^x_": {"type": "integer"}}
+    data = good_data() | {"x_ok": 1, "stray": 2}
+    errors = validate_submission(form, data)
+    # Only the key matching no pattern is named; the x_ key is allowed
+    assert [error.path for error in errors] == ["stray"]
+
+
+def test_refs_inside_data_keywords_are_not_references() -> None:
+    form = make_form()
+    form.json_schema["properties"]["born"] = {
+        "type": "string",
+        "default": {"$ref": "#/$defs/nope"},
+        "examples": [{"$ref": "#/$defs/nope"}],
+    }
+    assert check_form_definition(form) == []
+
+
+def test_property_named_like_data_keyword_is_still_checked() -> None:
+    form = make_form()
+    # A property literally called "default" holds a schema whose $ref must resolve
+    form.json_schema["properties"]["default"] = {"$ref": "#/$defs/nope"}
+    assert any("#/$defs/nope" in p for p in check_form_definition(form))
+
+
+def test_dotted_ui_key_does_not_traverse_a_ref() -> None:
+    form = make_form()
+    # criteria.education is a $ref, so there is no inline property below it
+    form.ui_schema["criteria.education.status"] = UiField(widget="text", label="S", order=9)
+    assert "UI field 'criteria.education.status' has no schema property" in (
+        check_form_definition(form)
+    )
+
+
+def test_extra_key_inside_pass_fail_reason_rejected_with_path() -> None:
+    data = good_data()
+    data["criteria"]["education"] = {"status": "QUALIFIED", "note": "x"}
+    errors = validate_submission(make_form(), data)
+    assert [error.path for error in errors] == ["criteria.education.note"]
