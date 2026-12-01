@@ -1,21 +1,31 @@
 """Move service: version, transition, permission/scope/stage role, gate, override, concurrency."""
 
 import asyncio
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
 import httpx
+import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from openflow.core.authz import load_principal
 from openflow.core.db import session_factory_for, set_org_context
-from openflow.core.errors import Conflict
+from openflow.core.errors import AppError, Conflict
+from openflow.repositories import applications as applications_repository
 from openflow.schemas.moves import MoveResult
 from openflow.services import applications as applications_service
 from openflow.services import moves as moves_service
 from openflow.services import pipelines
-from tests.conftest import LoginAs, OrgUsers, SeededJobs, seed_application, seed_submission
+from tests.conftest import (
+    LoginAs,
+    OrgUsers,
+    SeededJobs,
+    seed_application,
+    seed_submission,
+    set_grant_scope,
+)
 
 QUALIFIED_CRITERIA = {
     key: {"status": "QUALIFIED", "reason": ""}
@@ -328,7 +338,7 @@ async def test_allowed_moves_for_filters_and_flags_gate(
     async with session_factory_for(app_engine)() as session, session.begin():
         await set_org_context(session, jobs_a.org_id)
         loaded = await pipelines.get_version(session, version_id)
-        application = await applications_service.applications_repository.get_application_for_update(
+        application = await applications_repository.get_application_for_update(
             session, application_id
         )
         assert application is not None
@@ -361,6 +371,140 @@ async def test_allowed_moves_for_filters_and_flags_gate(
     assert applications_service.allowed_moves_for(evaluator, loaded, application, {}) == []
 
 
+@pytest.mark.parametrize("source", ["not_selected", "withdrawn"])
+async def test_move_from_rejected_or_withdrawn_is_not_allowed(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine, source: str
+) -> None:
+    """Terminal system stages other than hired also have no way out."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, source)
+    client = await login_as("hr_admin")
+    for target in ("applied", "initial_eval", "hired"):
+        response = await move(client, application_id, target)
+        assert (response.status_code, error_code(response)) == (422, "transition_not_allowed")
+
+
+async def test_move_to_hired_evaluates_the_gate_of_the_gated_stage(
+    jobs_a: SeededJobs,
+    org_users: OrgUsers,
+    owner_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A forward move into hired runs the source stage's gate (no seed gates a hired move)."""
+    application_id, version_id = await seed_application(owner_engine, jobs_a, "appointment")
+    factory = session_factory_for(app_engine)
+    async with factory() as session, session.begin():
+        await set_org_context(session, jobs_a.org_id)
+        loaded = await pipelines.get_version(session, version_id)
+        gate = moves_service.current_gate(loaded.definition, "assessment")
+        assert gate is not None
+        # Same pipeline, but the stage before hired now carries a gate nobody has satisfied.
+        gated_stages = [
+            stage.model_copy(update={"gate": gate}) if stage.key == "appointment" else stage
+            for stage in loaded.definition.stages
+        ]
+        gated = replace(
+            loaded, definition=loaded.definition.model_copy(update={"stages": gated_stages})
+        )
+
+        async def serve_gated_version(_session: object, _version_id: UUID) -> Any:
+            """Stand in for get_version with the modified definition."""
+            return gated
+
+        monkeypatch.setattr(pipelines, "get_version", serve_gated_version)
+        principal = await load_principal(
+            session, org_users[("a", "hr_admin")].user_id, jobs_a.org_id
+        )
+        with pytest.raises(AppError) as raised:
+            await moves_service.move_application(
+                session,
+                principal,
+                application_id=application_id,
+                to_stage="hired",
+                expected_version=1,
+                reason=None,
+            )
+    assert raised.value.code == "gate_failed"
+    assert await stage_and_version(owner_engine, jobs_a.org_id, application_id) == (
+        "appointment",
+        1,
+    )
+
+
+# --- check order with several simultaneous failures (first failing check wins) ---
+
+
+async def test_order_stale_version_before_disallowed_transition(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """Stale version and a disallowed target together: 409 version_conflict."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "applied")
+    client = await login_as("hr_admin")
+    response = await move(client, application_id, "ranking", version=9)
+    assert (response.status_code, error_code(response)) == (409, "version_conflict")
+
+
+async def test_order_disallowed_transition_before_missing_permission(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """A viewer (no application.move) asking for a disallowed target gets the 422 first."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "applied")
+    client = await login_as("viewer")
+    response = await move(client, application_id, "ranking")
+    assert (response.status_code, error_code(response)) == (422, "transition_not_allowed")
+
+
+async def test_order_missing_permission_before_stage_role(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """A viewer lacks the permission and the stage role: missing_permission wins."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "initial_eval")
+    client = await login_as("viewer")
+    response = await move(client, application_id, "assessment")
+    assert (response.status_code, error_code(response)) == (403, "missing_permission")
+
+
+async def test_order_target_scope_before_stage_role(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """Out of the move permission's scope and without the stage role: out_of_scope wins."""
+    await set_grant_scope(owner_engine, jobs_a.org_id, "recruiter", "application.move", "assigned")
+    application_id, _ = await seed_application(owner_engine, jobs_a, "interview_loop", tech=True)
+    client = await login_as("recruiter")
+    response = await move(client, application_id, "debrief")
+    assert (response.status_code, error_code(response)) == (403, "out_of_scope")
+
+
+async def test_order_gate_failure_before_override_permission(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """Without override_gate a failing gate is gate_failed, even for a caller lacking override."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "assessment")
+    client = await login_as("recruiter")
+    response = await move(client, application_id, "ranking")
+    assert (response.status_code, error_code(response)) == (422, "gate_failed")
+
+
+async def test_order_reject_permission_before_reason(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """An evaluator rejecting with a blank reason gets missing_permission, not reason_required."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "applied")
+    client = await login_as("evaluator")
+    response = await move(client, application_id, "not_selected", reason="  ")
+    assert (response.status_code, error_code(response)) == (403, "missing_permission")
+
+
+async def test_order_stage_role_before_reject_reason(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """A recruiter off the stage's roles rejecting without a reason: stage_role_not_allowed."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "initial_eval")
+    client = await login_as("recruiter")
+    response = await move(client, application_id, "not_selected")
+    assert (response.status_code, error_code(response)) == (403, "stage_role_not_allowed")
+
+
 async def test_concurrent_moves_one_wins(
     jobs_a: SeededJobs,
     org_users: OrgUsers,
@@ -373,12 +517,17 @@ async def test_concurrent_moves_one_wins(
     user_id = org_users[("a", "recruiter")].user_id
 
     async def wait_until_a_lock_is_awaited() -> None:
-        """Poll pg_locks until some backend waits for a lock (the second mover)."""
+        """Poll pg_locks until a backend of this test database waits for a lock."""
         async with owner_engine.connect() as connection:
             for _ in range(200):
+                # Scoped to this database, so another database's waiters are never counted.
                 waiting = (
                     await connection.execute(
-                        text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+                        text(
+                            "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a "
+                            "ON a.pid = l.pid WHERE NOT l.granted "
+                            "AND a.datname = current_database()"
+                        )
                     )
                 ).scalar_one()
                 if waiting:
