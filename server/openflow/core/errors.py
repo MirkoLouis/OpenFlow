@@ -1,6 +1,6 @@
 """Application errors and handlers that render the standard error envelope."""
 
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from fastapi import FastAPI, Request
@@ -8,6 +8,8 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from openflow.core.logging import REQUEST_ID_HEADER, REQUEST_ID_STATE_KEY
 
 logger = structlog.get_logger(__name__)
 
@@ -32,6 +34,7 @@ class AppError(Exception):
     def __init__(
         self, code: str, message: str, status: int, details: dict[str, Any] | None = None
     ) -> None:
+        """Store the machine readable code, human message, HTTP status and details."""
         super().__init__(message)
         self.code = code
         self.message = message
@@ -43,6 +46,7 @@ class NotFound(AppError):
     """The requested resource does not exist (or is invisible to the caller)."""
 
     def __init__(self, message: str = "Not found", details: dict[str, Any] | None = None) -> None:
+        """Create the error with its fixed code and status."""
         super().__init__("not_found", message, 404, details)
 
 
@@ -50,6 +54,7 @@ class Forbidden(AppError):
     """The caller is authenticated but lacks permission."""
 
     def __init__(self, message: str = "Forbidden", details: dict[str, Any] | None = None) -> None:
+        """Create the error with its fixed code and status."""
         super().__init__("forbidden", message, 403, details)
 
 
@@ -59,6 +64,7 @@ class Unauthorized(AppError):
     def __init__(
         self, message: str = "Unauthorized", details: dict[str, Any] | None = None
     ) -> None:
+        """Create the error with its fixed code and status."""
         super().__init__("unauthorized", message, 401, details)
 
 
@@ -66,6 +72,7 @@ class Conflict(AppError):
     """The request conflicts with the current state of the resource."""
 
     def __init__(self, message: str = "Conflict", details: dict[str, Any] | None = None) -> None:
+        """Create the error with its fixed code and status."""
         super().__init__("conflict", message, 409, details)
 
 
@@ -75,6 +82,7 @@ class ValidationFailed(AppError):
     def __init__(
         self, message: str = "Validation failed", details: dict[str, Any] | None = None
     ) -> None:
+        """Create the error with its fixed code and status."""
         super().__init__("validation_error", message, 422, details)
 
 
@@ -88,32 +96,37 @@ def error_response(
 
 async def handle_app_error(_request: Request, exc: Exception) -> JSONResponse:
     """Render an AppError using its own code, message, status and details."""
-    assert isinstance(exc, AppError)
-    return error_response(exc.status, exc.code, exc.message, exc.details)
+    app_error = cast(AppError, exc)
+    return error_response(app_error.status, app_error.code, app_error.message, app_error.details)
 
 
 async def handle_http_exception(_request: Request, exc: Exception) -> JSONResponse:
     """Map Starlette HTTP exceptions (404 unknown route, 405, ...) to error codes."""
-    assert isinstance(exc, StarletteHTTPException)
-    code = STATUS_CODE_NAMES.get(exc.status_code, "http_error")
-    response = error_response(exc.status_code, code, str(exc.detail))
+    http_exc = cast(StarletteHTTPException, exc)
+    code = STATUS_CODE_NAMES.get(http_exc.status_code, "http_error")
+    response = error_response(http_exc.status_code, code, str(http_exc.detail))
     # Preserve headers such as Allow on 405.
-    if exc.headers:
-        response.headers.update(exc.headers)
+    if http_exc.headers:
+        response.headers.update(http_exc.headers)
     return response
 
 
 async def handle_validation_error(_request: Request, exc: Exception) -> JSONResponse:
     """Map request validation failures to 422 validation_error with field details."""
-    assert isinstance(exc, RequestValidationError)
-    details = {"errors": jsonable_encoder(exc.errors(), custom_encoder={Exception: str})}
+    validation_exc = cast(RequestValidationError, exc)
+    details = {"errors": jsonable_encoder(validation_exc.errors(), custom_encoder={Exception: str})}
     return error_response(422, "validation_error", "Request validation failed", details)
 
 
-async def handle_unexpected_error(_request: Request, exc: Exception) -> JSONResponse:
+async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
     """Log unhandled exceptions and return a generic 500 without internals."""
     logger.error("unhandled_exception", exc_info=exc)
-    return error_response(500, "internal_error", "Internal server error")
+    response = error_response(500, "internal_error", "Internal server error")
+    # This handler runs outside RequestIdMiddleware, so attach the id from the scope state.
+    request_id = request.scope.get("state", {}).get(REQUEST_ID_STATE_KEY)
+    if request_id:
+        response.headers[REQUEST_ID_HEADER] = request_id
+    return response
 
 
 def install_error_handlers(app: FastAPI) -> None:

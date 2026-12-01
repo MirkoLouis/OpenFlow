@@ -13,6 +13,28 @@ def test_settings_fail_fast_without_database_url(monkeypatch: pytest.MonkeyPatch
         Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
 
 
+def test_settings_fail_fast_without_allowed_origins(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ALLOWED_ORIGINS has no default and must be provided."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://a@h/d")
+    monkeypatch.setenv("MIGRATION_DATABASE_URL", "postgresql+psycopg://b@h/d")
+    monkeypatch.delenv("ALLOWED_ORIGINS", raising=False)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
+
+
+@pytest.mark.parametrize(("name", "value"), [("LOG_LEVEL", "LOUD"), ("SESSION_TTL_HOURS", "0")])
+def test_settings_reject_invalid_values(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    """Unknown log levels and non-positive session TTLs are rejected at startup."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://a@h/d")
+    monkeypatch.setenv("MIGRATION_DATABASE_URL", "postgresql+psycopg://b@h/d")
+    monkeypatch.setenv("ALLOWED_ORIGINS", "http://a.example")
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
+
+
 def test_settings_defaults_and_origin_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
     """Defaults apply and ALLOWED_ORIGINS is split on commas."""
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://a@h/d")

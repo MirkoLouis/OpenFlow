@@ -52,6 +52,7 @@
           export PGPORT=54329
           export DATABASE_URL="postgresql+psycopg://openflow_app:app_dev@127.0.0.1:54329/openflow"
           export MIGRATION_DATABASE_URL="postgresql+psycopg://openflow_owner:owner_dev@127.0.0.1:54329/openflow"
+          export ALLOWED_ORIGINS="http://localhost:5173,http://127.0.0.1:5173"
           export TEST_DATABASE_URL="postgresql+psycopg://openflow_app:app_dev@127.0.0.1:54329/openflow_test"
           export TEST_MIGRATION_DATABASE_URL="postgresql+psycopg://openflow_owner:owner_dev@127.0.0.1:54329/openflow_test"
         '';

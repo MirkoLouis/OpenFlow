@@ -31,3 +31,12 @@ async def test_method_not_allowed_uses_error_shape(client: httpx.AsyncClient) ->
     response = await client.post("/api/health")
     assert response.status_code == 405
     assert response.json()["error"]["code"] == "method_not_allowed"
+
+
+async def test_hostile_request_id_is_replaced(client: httpx.AsyncClient) -> None:
+    """An id with disallowed characters or excess length is replaced by a fresh UUID."""
+    for hostile in ["bad id with spaces", "x" * 129, "semi;colon"]:
+        response = await client.get("/api/health", headers={"X-Request-ID": hostile})
+        returned = response.headers["X-Request-ID"]
+        assert returned != hostile
+        assert len(returned) == 36

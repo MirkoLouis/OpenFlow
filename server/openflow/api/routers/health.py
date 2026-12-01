@@ -1,14 +1,11 @@
 """Liveness/readiness endpoint that also checks database connectivity."""
 
-from typing import Annotated
-
 import structlog
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from openflow.core.db import get_session
+from openflow.core.db import DbSession
 from openflow.core.errors import AppError
 
 router = APIRouter()
@@ -16,7 +13,7 @@ logger = structlog.get_logger(__name__)
 
 
 @router.get("/health")
-async def health(session: Annotated[AsyncSession, Depends(get_session)]) -> dict[str, str]:
+async def health(session: DbSession) -> dict[str, str]:
     """Run SELECT 1; respond 503 database_unavailable when the database cannot answer."""
     try:
         await session.execute(text("SELECT 1"))

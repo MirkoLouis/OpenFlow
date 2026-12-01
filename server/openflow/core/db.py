@@ -1,9 +1,10 @@
 """Async database engine, per-request transaction dependency and RLS org context."""
 
 from collections.abc import AsyncIterator
+from typing import Annotated, cast
 from uuid import UUID
 
-from fastapi import Request
+from fastapi import Depends, Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -18,11 +19,22 @@ def engine_for(url: str) -> AsyncEngine:
     return create_async_engine(url, pool_pre_ping=True)
 
 
+def session_factory_for(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+    """Build the session factory once per engine (stored on app.state by create_app)."""
+    return async_sessionmaker(engine, expire_on_commit=False)
+
+
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
     """Yield a session inside one transaction: commit on success, roll back on error."""
-    session_factory = async_sessionmaker(request.app.state.engine, expire_on_commit=False)
-    async with session_factory() as session, session.begin():
+    factory = cast(async_sessionmaker[AsyncSession], request.app.state.session_factory)
+    async with factory() as session, session.begin():
         yield session
+
+
+# Always inject the session through this alias. scope="function" makes FastAPI run the
+# dependency's exit code (the COMMIT) right after the route function returns, before the
+# response is sent, so a failed commit surfaces as an error response instead of a 2xx.
+DbSession = Annotated[AsyncSession, Depends(get_session, scope="function")]
 
 
 async def set_org_context(session: AsyncSession, org_id: UUID) -> None:

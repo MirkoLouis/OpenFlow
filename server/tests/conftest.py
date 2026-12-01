@@ -27,6 +27,7 @@ RLS_TABLES_QUERY = """
 def require_test_database(url: str) -> str:
     """Return the URL, aborting the whole run unless it points at openflow_test."""
     database_name = make_url(url).database
+    # Guard: never touch a database other than the dedicated test one.
     if database_name != TEST_DATABASE_NAME:
         pytest.exit(
             f"Refusing to run: database is {database_name!r}, expected {TEST_DATABASE_NAME!r}",
@@ -38,6 +39,7 @@ def require_test_database(url: str) -> str:
 def required_env(name: str) -> str:
     """Read a mandatory environment variable or abort the run."""
     value = os.environ.get(name)
+    # A missing variable means the dev shell is not active.
     if not value:
         pytest.exit(f"Missing environment variable {name}; run inside `nix develop`", returncode=2)
     return value
@@ -77,8 +79,10 @@ async def truncate_org_scoped_tables(owner_engine: AsyncEngine) -> None:
     async with owner_engine.begin() as connection:
         result = await connection.execute(text(RLS_TABLES_QUERY))
         table_names = [row[0] for row in result]
+        # Nothing to clean until migrations create RLS tables.
         if not table_names:
             return
+        # Table names come from pg_class (quoted by format %I), never from user input.
         await connection.execute(text(f"TRUNCATE {', '.join(table_names)} CASCADE"))
 
 

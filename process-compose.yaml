@@ -30,6 +30,8 @@ processes:
   # FastAPI app; depends on db-bootstrap until the migrate process is enabled (Task 3)
   api:
     command: cd server && uv run uvicorn openflow.main:create_app --factory --reload --port 8000
+    environment:
+      - ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
     depends_on:
       db-bootstrap:
         condition: process_completed_successfully
