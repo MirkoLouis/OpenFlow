@@ -293,3 +293,16 @@ async def test_replace_team_waits_for_the_job_row_lock(
         )
         await assert_still_blocked(request)
     assert (await request).status_code == 200
+
+
+async def test_naive_datetimes_are_422_not_500(login_as: LoginAs, jobs_a: SeededJobs) -> None:
+    """Dates without a UTC offset are rejected on create and patch (mixed naive/aware too)."""
+    client = await login_as("recruiter")
+    body = {**new_job_body(jobs_a.deped_version_id), "opens_at": "2026-01-01T00:00:00"}
+    created = await client.post("/api/jobs", json=body)
+    assert (created.status_code, error_code(created)) == (422, "validation_error")
+    mixed = await client.post("/api/jobs", json={**body, "closes_at": "2026-01-02T00:00:00Z"})
+    assert (mixed.status_code, error_code(mixed)) == (422, "validation_error")
+    url = f"/api/jobs/{jobs_a.deped_job_id}"
+    patched = await client.patch(url, json={"closes_at": "2026-01-02T00:00:00"})
+    assert (patched.status_code, error_code(patched)) == (422, "validation_error")

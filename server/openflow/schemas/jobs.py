@@ -4,14 +4,14 @@ from datetime import datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 JobStatus = Literal["draft", "open", "closed"]
 # Titles are stripped and must keep at least one character (no whitespace-only titles).
 JobTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
-def check_dates_in_order(opens_at: datetime | None, closes_at: datetime | None) -> None:
+def check_dates_in_order(opens_at: AwareDatetime | None, closes_at: AwareDatetime | None) -> None:
     """Raise ValueError when both dates are set and the job would close before it opens."""
     # A missing date cannot be out of order.
     if opens_at is None or closes_at is None:
@@ -28,8 +28,8 @@ class JobCreate(BaseModel):
     location: str | None = None
     headcount: int = Field(default=1, gt=0)
     pipeline_version_id: UUID
-    opens_at: datetime | None = None
-    closes_at: datetime | None = None
+    opens_at: AwareDatetime | None = None
+    closes_at: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def check_dates(self) -> Self:
@@ -46,8 +46,8 @@ class JobUpdate(BaseModel):
     location: str | None = None
     headcount: int | None = Field(default=None, gt=0)
     status: JobStatus | None = None
-    opens_at: datetime | None = None
-    closes_at: datetime | None = None
+    opens_at: AwareDatetime | None = None
+    closes_at: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def reject_null_for_required_fields(self) -> Self:
