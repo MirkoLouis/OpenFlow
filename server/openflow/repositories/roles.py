@@ -1,5 +1,6 @@
 """Role and grant queries (only the pieces authorization needs)."""
 
+from dataclasses import dataclass
 from uuid import UUID
 
 from sqlalchemy import text
@@ -119,3 +120,38 @@ async def any_role_grants_permission(
         {"user_id": user_id, "role_keys": role_keys, "permission_key": permission_key},
     )
     return result.scalar_one()
+
+
+@dataclass(frozen=True)
+class RoleRow:
+    """A role's own columns."""
+
+    id: UUID
+    key: str
+    name: str
+    preset_key: str | None
+    is_locked: bool
+
+
+async def list_roles(session: AsyncSession, *, org_id: UUID) -> list[RoleRow]:
+    """All roles of the org ordered by key."""
+    result = await session.execute(
+        text(
+            "SELECT id, key, name, preset_key, is_locked FROM roles "
+            "WHERE org_id = :org_id ORDER BY key"
+        ),
+        {"org_id": org_id},
+    )
+    return [RoleRow(row.id, row.key, row.name, row.preset_key, row.is_locked) for row in result]
+
+
+async def list_org_grants(session: AsyncSession, *, org_id: UUID) -> list[tuple[UUID, str, str]]:
+    """(role_id, permission_key, scope) for every grant of every role of the org."""
+    result = await session.execute(
+        text(
+            "SELECT role_id, permission_key, scope FROM role_grants "
+            "WHERE org_id = :org_id ORDER BY permission_key"
+        ),
+        {"org_id": org_id},
+    )
+    return [(row.role_id, row.permission_key, row.scope) for row in result]

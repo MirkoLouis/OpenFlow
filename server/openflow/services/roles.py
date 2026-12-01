@@ -10,6 +10,7 @@ from openflow.core.authz import merge_widest_scope
 from openflow.core.errors import Conflict
 from openflow.core.permissions import REGISTRY, Scope, expand_dependencies
 from openflow.repositories import roles as roles_repository
+from openflow.schemas.roles import PermissionAreaOut, PermissionOut, RoleOut
 
 OWNER_ROLE_KEY = "owner"
 ROLE_MANAGE_PERMISSION = "role.manage"
@@ -148,3 +149,40 @@ async def assert_not_removing_own_role_manage(
     if keeps_access:
         return
     raise Conflict("You cannot remove your own ability to manage roles", code="self_lockout")
+
+
+async def list_roles(session: AsyncSession, org_id: UUID) -> list[RoleOut]:
+    """The org's roles sorted by key, each with its grants (key -> scope)."""
+    role_rows = await roles_repository.list_roles(session, org_id=org_id)
+    grant_rows = await roles_repository.list_org_grants(session, org_id=org_id)
+    grants_by_role: dict[UUID, dict[str, str]] = {}
+    # Group the flat grant rows by role.
+    for role_id, permission_key, scope in grant_rows:
+        grants_by_role.setdefault(role_id, {})[permission_key] = scope
+    return [
+        RoleOut(
+            id=row.id,
+            key=row.key,
+            name=row.name,
+            preset_key=row.preset_key,
+            is_locked=row.is_locked,
+            grants=grants_by_role.get(row.id, {}),
+        )
+        for row in role_rows
+    ]
+
+
+def permission_catalog() -> list[PermissionAreaOut]:
+    """The registry grouped by area; areas and permissions keep registry order."""
+    areas: dict[str, list[PermissionOut]] = {}
+    # dicts keep insertion order, so the first key of an area fixes the area's position.
+    for permission in REGISTRY.values():
+        areas.setdefault(permission.area, []).append(
+            PermissionOut(
+                key=permission.key,
+                label=permission.label,
+                description=permission.description,
+                depends_on=list(permission.depends_on),
+            )
+        )
+    return [PermissionAreaOut(area=area, permissions=items) for area, items in areas.items()]

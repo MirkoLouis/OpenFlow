@@ -53,19 +53,29 @@ class NotFound(AppError):
 class Forbidden(AppError):
     """The caller is authenticated but lacks permission."""
 
-    def __init__(self, message: str = "Forbidden", details: dict[str, Any] | None = None) -> None:
-        """Create the error with its fixed code and status."""
-        super().__init__("forbidden", message, 403, details)
+    def __init__(
+        self,
+        message: str = "Forbidden",
+        details: dict[str, Any] | None = None,
+        *,
+        code: str = "forbidden",
+    ) -> None:
+        """Create the error; code may be narrowed (e.g. missing_permission, bad_origin)."""
+        super().__init__(code, message, 403, details)
 
 
 class Unauthorized(AppError):
     """The caller is not authenticated."""
 
     def __init__(
-        self, message: str = "Unauthorized", details: dict[str, Any] | None = None
+        self,
+        message: str = "Unauthorized",
+        details: dict[str, Any] | None = None,
+        *,
+        code: str = "unauthorized",
     ) -> None:
-        """Create the error with its fixed code and status."""
-        super().__init__("unauthorized", message, 401, details)
+        """Create the error; code may be narrowed (e.g. not_authenticated, invalid_credentials)."""
+        super().__init__(code, message, 401, details)
 
 
 class Conflict(AppError):
@@ -80,6 +90,20 @@ class Conflict(AppError):
     ) -> None:
         """Create the error; code may be narrowed (e.g. last_owner, slug_taken)."""
         super().__init__(code, message, 409, details)
+
+
+class TooManyRequests(AppError):
+    """The caller exceeded a rate limit."""
+
+    def __init__(
+        self,
+        message: str = "Too many requests",
+        details: dict[str, Any] | None = None,
+        *,
+        code: str = "too_many_requests",
+    ) -> None:
+        """Create the error; code may be narrowed (e.g. too_many_attempts)."""
+        super().__init__(code, message, 429, details)
 
 
 class ValidationFailed(AppError):

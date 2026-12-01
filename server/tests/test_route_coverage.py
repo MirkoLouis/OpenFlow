@@ -3,7 +3,6 @@
 from collections.abc import Iterator
 
 import httpx
-import pytest
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
 
@@ -11,6 +10,7 @@ from openflow.core.config import Settings
 from openflow.core.db import get_session
 from openflow.main import create_app
 
+# __openflow_permission__ is a registry key or the "authenticated" pseudo-check (login only).
 MARKER_ATTRIBUTES = ("__openflow_permission__", "__openflow_public__")
 
 
@@ -53,7 +53,6 @@ def test_session_dependency_always_has_function_scope(test_settings: Settings) -
     assert offenders == []
 
 
-@pytest.mark.xfail(strict=True, reason="/api/auth/me arrives in Task 6")
 async def test_protected_route_without_session_401(client: httpx.AsyncClient) -> None:
     """A protected route without a session cookie answers 401 not_authenticated."""
     response = await client.get("/api/auth/me")

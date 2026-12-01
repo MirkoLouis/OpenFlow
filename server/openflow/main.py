@@ -5,11 +5,13 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from openflow.api.routers import health
+from openflow.api.routers import auth, health, roles
 from openflow.core.config import Settings, get_settings
+from openflow.core.csrf import OriginCheckMiddleware
 from openflow.core.db import engine_for, session_factory_for
 from openflow.core.errors import install_error_handlers
 from openflow.core.logging import RequestIdMiddleware, configure_logging
+from openflow.core.rate_limit import LoginRateLimiter
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -27,7 +29,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.engine = engine_for(settings.database_url)
     app.state.session_factory = session_factory_for(app.state.engine)
+    app.state.login_rate_limiter = LoginRateLimiter()
+    # Added first = inner, so origin rejections still pass through RequestIdMiddleware.
+    app.add_middleware(OriginCheckMiddleware, allowed_origins=settings.allowed_origins)
     app.add_middleware(RequestIdMiddleware)
     install_error_handlers(app)
     app.include_router(health.router, prefix="/api")
+    app.include_router(auth.router, prefix="/api")
+    app.include_router(roles.router, prefix="/api")
     return app

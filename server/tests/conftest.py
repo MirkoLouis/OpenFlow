@@ -3,7 +3,9 @@
 import asyncio
 import os
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 import pytest
@@ -14,10 +16,15 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from alembic import command
 from openflow.core.config import Settings
-from openflow.core.db import engine_for, session_factory_for
+from openflow.core.db import engine_for, session_factory_for, set_org_context
+from openflow.core.security import hash_password
 from openflow.main import create_app
+from openflow.repositories import roles as roles_repository
+from openflow.repositories import users as users_repository
+from openflow.services.orgs import create_org
 
 TEST_DATABASE_NAME = "openflow_test"
+TEST_PASSWORD = "correct horse"
 SERVER_DIR = Path(__file__).resolve().parent.parent
 
 # Lists every table with row level security enabled (org-scoped tables and orgs).
@@ -133,4 +140,81 @@ def cli_database_env(monkeypatch: pytest.MonkeyPatch, test_settings: Settings) -
     """Point the CLI at the guarded test owner database via MIGRATION_DATABASE_URL."""
     monkeypatch.setenv(
         "MIGRATION_DATABASE_URL", require_test_database(test_settings.migration_database_url)
+    )
+
+
+@pytest_asyncio.fixture
+async def client_no_origin(test_settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
+    """HTTP client that sends no Origin header (like a non-browser caller)."""
+    app = create_app(test_settings)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http_client:
+        yield http_client
+    await app.state.engine.dispose()
+
+
+@dataclass(frozen=True)
+class SeededUser:
+    """A committed user: ids plus the plaintext login credentials."""
+
+    org_id: UUID
+    user_id: UUID
+    email: str
+    password: str = TEST_PASSWORD
+
+
+async def seed_org(owner_engine: AsyncEngine, *, slug: str, email: str) -> SeededUser:
+    """Create and commit an org with preset roles and an owner."""
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        created = await create_org(
+            session,
+            name=slug,
+            slug=slug,
+            owner_email=email,
+            owner_password=TEST_PASSWORD,
+            owner_display_name="Owner",
+        )
+    return SeededUser(created.org_id, created.owner_user_id, email)
+
+
+async def seed_user_with_role(
+    owner_engine: AsyncEngine, *, org_id: UUID, email: str, role_key: str
+) -> SeededUser:
+    """Add an active user holding exactly one preset role to an existing org."""
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        await set_org_context(session, org_id)
+        user_id = await users_repository.insert_user(
+            session,
+            org_id=org_id,
+            email=email,
+            display_name="Seeded",
+            password_hash=hash_password(TEST_PASSWORD),
+        )
+        role_id = (
+            await session.execute(
+                text("SELECT id FROM roles WHERE org_id = :org_id AND key = :key"),
+                {"org_id": org_id, "key": role_key},
+            )
+        ).scalar_one()
+        await roles_repository.assign_role(session, org_id=org_id, user_id=user_id, role_id=role_id)
+    return SeededUser(org_id, user_id, email)
+
+
+@pytest_asyncio.fixture
+async def org_a(owner_engine: AsyncEngine) -> SeededUser:
+    """Committed org A with its owner."""
+    return await seed_org(owner_engine, slug="org-a", email="a@x.test")
+
+
+@pytest_asyncio.fixture
+async def org_b(owner_engine: AsyncEngine) -> SeededUser:
+    """Committed org B with its owner (distinct email and slug)."""
+    return await seed_org(owner_engine, slug="org-b", email="b@x.test")
+
+
+@pytest_asyncio.fixture
+async def evaluator_a(owner_engine: AsyncEngine, org_a: SeededUser) -> SeededUser:
+    """A user of org A who holds only the evaluator preset role."""
+    return await seed_user_with_role(
+        owner_engine, org_id=org_a.org_id, email="eval@x.test", role_key="evaluator"
     )

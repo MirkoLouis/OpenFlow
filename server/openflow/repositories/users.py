@@ -1,5 +1,6 @@
 """User queries."""
 
+from dataclasses import dataclass
 from uuid import UUID
 
 from sqlalchemy import text
@@ -28,3 +29,44 @@ async def insert_user(
         },
     )
     return result.scalar_one()
+
+
+@dataclass(frozen=True)
+class LoginCandidate:
+    """What the login check needs to know about the user behind an email."""
+
+    id: UUID
+    org_id: UUID
+    password_hash: str
+    is_active: bool
+
+
+@dataclass(frozen=True)
+class UserProfile:
+    """Public profile fields of a user."""
+
+    id: UUID
+    email: str
+    display_name: str
+
+
+async def find_login_candidate(session: AsyncSession, email: str) -> LoginCandidate | None:
+    """Look the user up by email through the RLS-bypassing auth function (no org context)."""
+    result = await session.execute(
+        text("SELECT id, org_id, password_hash, is_active FROM auth_find_user(:email)"),
+        {"email": email},
+    )
+    row = result.first()
+    if row is None:
+        return None
+    return LoginCandidate(row.id, row.org_id, row.password_hash, row.is_active)
+
+
+async def get_profile(session: AsyncSession, user_id: UUID) -> UserProfile:
+    """Load id, email and display name (the tenant context must already be set)."""
+    result = await session.execute(
+        text("SELECT id, email, display_name FROM users WHERE id = :user_id"),
+        {"user_id": user_id},
+    )
+    row = result.one()
+    return UserProfile(row.id, row.email, row.display_name)

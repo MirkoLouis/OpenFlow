@@ -24,3 +24,24 @@ async def touch_last_seen(session: AsyncSession, token_hash: bytes) -> None:
         text("UPDATE sessions SET last_seen_at = now() WHERE token_hash = :token_hash"),
         {"token_hash": token_hash},
     )
+
+
+async def insert_session(
+    session: AsyncSession, *, org_id: UUID, user_id: UUID, token_hash: bytes, ttl_hours: int
+) -> None:
+    """Insert a session expiring ttl_hours from now (the tenant context must already be set)."""
+    await session.execute(
+        text(
+            "INSERT INTO sessions (org_id, user_id, token_hash, expires_at) "
+            "VALUES (:org_id, :user_id, :token_hash, now() + make_interval(hours => :ttl_hours))"
+        ),
+        {"org_id": org_id, "user_id": user_id, "token_hash": token_hash, "ttl_hours": ttl_hours},
+    )
+
+
+async def delete_session(session: AsyncSession, token_hash: bytes) -> None:
+    """Delete the session row (the tenant context must already be set)."""
+    await session.execute(
+        text("DELETE FROM sessions WHERE token_hash = :token_hash"),
+        {"token_hash": token_hash},
+    )

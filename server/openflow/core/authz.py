@@ -6,9 +6,10 @@ from typing import Annotated, cast
 from uuid import UUID
 
 from fastapi import Depends, Request
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from openflow.core.db import DbSession, set_org_context
-from openflow.core.errors import AppError
+from openflow.core.errors import Forbidden, Unauthorized
 from openflow.core.permissions import REGISTRY, Scope
 from openflow.core.security import SESSION_COOKIE, hash_token
 from openflow.repositories import roles, sessions
@@ -53,9 +54,17 @@ def combine_grants(rows: list[tuple[str, str]]) -> dict[str, Scope]:
     return grants
 
 
-def not_authenticated() -> AppError:
+def not_authenticated() -> Unauthorized:
     """The single 401 used for every authentication failure (no detail leaks)."""
-    return AppError("not_authenticated", "Authentication required", 401)
+    return Unauthorized("Authentication required", code="not_authenticated")
+
+
+async def load_principal(session: AsyncSession, user_id: UUID, org_id: UUID) -> Principal:
+    """Bind the tenant, then load the user's role keys and merged grants into a Principal."""
+    await set_org_context(session, org_id)
+    role_keys = await roles.load_role_keys(session, user_id)
+    grant_rows = await roles.load_grants(session, user_id)
+    return Principal(user_id, org_id, frozenset(role_keys), combine_grants(grant_rows))
 
 
 async def get_principal(request: Request, session: DbSession) -> Principal:
@@ -68,11 +77,9 @@ async def get_principal(request: Request, session: DbSession) -> Principal:
     if resolved is None:
         raise not_authenticated()
     user_id, org_id = resolved
-    await set_org_context(session, org_id)
+    principal = await load_principal(session, user_id, org_id)
     await sessions.touch_last_seen(session, token_hash)
-    role_keys = await roles.load_role_keys(session, user_id)
-    grant_rows = await roles.load_grants(session, user_id)
-    return Principal(user_id, org_id, frozenset(role_keys), combine_grants(grant_rows))
+    return principal
 
 
 def require(key: str) -> Callable[..., Awaitable[Principal]]:
@@ -86,16 +93,29 @@ def require(key: str) -> Callable[..., Awaitable[Principal]]:
     ) -> Principal:
         """Return the principal, or 403 missing_permission naming the key."""
         if not principal.has(key):
-            raise AppError(
-                "missing_permission",
+            raise Forbidden(
                 "You do not have permission to do this",
-                403,
                 {"permission": key},
+                code="missing_permission",
             )
         return principal
 
     check_permission.__openflow_permission__ = key  # pyright: ignore[reportFunctionMemberAccess]
     return check_permission
+
+
+def authenticated() -> Callable[..., Awaitable[Principal]]:
+    """Dependency: any logged-in user, no specific permission (e.g. /api/auth/me)."""
+
+    async def check_authenticated(
+        principal: Annotated[Principal, Depends(get_principal)],
+    ) -> Principal:
+        """Return the principal; get_principal already rejected anonymous callers."""
+        return principal
+
+    # The coverage test accepts this pseudo-permission as a deliberate "login only" marker.
+    check_authenticated.__openflow_permission__ = "authenticated"  # pyright: ignore[reportFunctionMemberAccess]
+    return check_authenticated
 
 
 def public_route() -> Callable[..., None]:
