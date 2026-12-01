@@ -12,6 +12,7 @@ from openflow.engine.definition import PipelineDefinition
 from openflow.engine.forms import FormDefinitionDoc
 from openflow.engine.seeds import load_seed_pipelines
 from openflow.repositories import pipelines as pipelines_repository
+from openflow.schemas.pipelines import FormOut, PipelineVersionOut
 
 # Seeds are installed as version 1 of a built-in template.
 SEED_VERSION = 1
@@ -146,3 +147,25 @@ async def install_seed_pipelines(
         )
         version_ids[seed.slug] = version_id
     return version_ids
+
+
+async def get_version_view(session: AsyncSession, version_id: UUID) -> PipelineVersionOut:
+    """The API view of a visible version: aliased definition JSON plus its forms by key."""
+    loaded = await get_version(session, version_id)
+    return PipelineVersionOut(
+        id=loaded.id,
+        # Same dump options as the seed install, so the JSON round-trips unchanged.
+        definition=loaded.definition.model_dump(mode="json", by_alias=True, exclude_unset=True),
+        forms=[
+            FormOut(
+                key=form.key,
+                title=form.title,
+                json_schema=form.json_schema,
+                ui_schema={
+                    field_key: field.model_dump(mode="json", exclude_none=True)
+                    for field_key, field in form.ui_schema.items()
+                },
+            )
+            for form in loaded.forms.values()
+        ],
+    )

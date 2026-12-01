@@ -2,8 +2,9 @@
 
 import asyncio
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from uuid import UUID
 
@@ -177,6 +178,12 @@ async def seed_org(owner_engine: AsyncEngine, *, slug: str, email: str) -> Seede
     return SeededUser(created.org_id, created.owner_user_id, email)
 
 
+@cache
+def cached_test_password_hash() -> str:
+    """Hash the shared test password once per run (argon2 is slow by design)."""
+    return hash_password(TEST_PASSWORD)
+
+
 async def seed_user_with_role(
     owner_engine: AsyncEngine, *, org_id: UUID, email: str, role_key: str
 ) -> SeededUser:
@@ -188,7 +195,7 @@ async def seed_user_with_role(
             org_id=org_id,
             email=email,
             display_name="Seeded",
-            password_hash=hash_password(TEST_PASSWORD),
+            password_hash=cached_test_password_hash(),
         )
         role_id = (
             await session.execute(
@@ -218,3 +225,129 @@ async def evaluator_a(owner_engine: AsyncEngine, org_a: SeededUser) -> SeededUse
     return await seed_user_with_role(
         owner_engine, org_id=org_a.org_id, email="eval@x.test", role_key="evaluator"
     )
+
+
+# Preset roles in blueprint order; the owner is the org's own seeded user.
+PRESET_ROLE_KEYS = ("owner", "hr_admin", "recruiter", "hiring_manager", "evaluator", "viewer")
+OrgUsers = dict[tuple[str, str], SeededUser]
+
+
+@pytest_asyncio.fixture
+async def org_users(owner_engine: AsyncEngine, org_a: SeededUser, org_b: SeededUser) -> OrgUsers:
+    """One user per preset role in each org, keyed (org letter, role key); owners are the orgs."""
+    users: OrgUsers = {("a", "owner"): org_a, ("b", "owner"): org_b}
+    # Every non-owner preset role gets its own user in both orgs.
+    for letter, org in (("a", org_a), ("b", org_b)):
+        for role_key in PRESET_ROLE_KEYS[1:]:
+            users[(letter, role_key)] = await seed_user_with_role(
+                owner_engine,
+                org_id=org.org_id,
+                email=f"{role_key}@{letter}.test",
+                role_key=role_key,
+            )
+    return users
+
+
+LoginAs = Callable[..., Awaitable[httpx.AsyncClient]]
+
+
+@pytest_asyncio.fixture
+async def login_as(test_settings: Settings, org_users: OrgUsers) -> AsyncIterator[LoginAs]:
+    """Factory: `await login_as("recruiter", org="a")` returns a logged-in client (own cookies)."""
+    app = create_app(test_settings)
+    transport = httpx.ASGITransport(app=app)
+    opened: list[httpx.AsyncClient] = []
+
+    async def log_in(role_key: str, org: str = "a") -> httpx.AsyncClient:
+        """Open a same-origin client and log the role's user in."""
+        user = org_users[(org, role_key)]
+        http_client = httpx.AsyncClient(
+            transport=transport,
+            base_url="http://testserver",
+            headers={"Origin": "http://testserver"},
+        )
+        opened.append(http_client)
+        response = await http_client.post(
+            "/api/auth/login", json={"email": user.email, "password": user.password}
+        )
+        assert response.status_code == 200, response.text
+        return http_client
+
+    yield log_in
+    # Close every client, then the app's connection pool.
+    for http_client in opened:
+        await http_client.aclose()
+    await app.state.engine.dispose()
+
+
+@dataclass(frozen=True)
+class SeededJobs:
+    """Open jobs of one org, one per seed, with their pinned pipeline version ids."""
+
+    org_id: UUID
+    deped_job_id: UUID
+    tech_job_id: UUID
+    deped_version_id: UUID
+    tech_version_id: UUID
+
+
+async def seed_open_jobs(
+    owner_engine: AsyncEngine, org: SeededUser, users: OrgUsers, letter: str
+) -> SeededJobs:
+    """Insert an open job per seed pipeline; evaluator and hiring manager join the DepEd team."""
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        await set_org_context(session, org.org_id)
+        versions = {
+            row.name: row.id
+            for row in await session.execute(
+                text(
+                    "SELECT t.name, v.id FROM pipeline_versions v "
+                    "JOIN pipeline_templates t ON t.org_id = v.org_id AND t.id = v.template_id"
+                )
+            )
+        }
+        job_ids: dict[str, UUID] = {}
+        # One open job on each seed's version.
+        for title, template_name in (("Teacher I", "DepEd Teacher I"), ("Engineer", "Tech")):
+            version_id = next(v for name, v in versions.items() if name.startswith(template_name))
+            job_ids[title] = (
+                await session.execute(
+                    text(
+                        "INSERT INTO jobs (org_id, title, status, pipeline_version_id, created_by) "
+                        "VALUES (:org_id, :title, 'open', :version_id, :created_by) RETURNING id"
+                    ),
+                    {
+                        "org_id": org.org_id,
+                        "title": title,
+                        "version_id": version_id,
+                        "created_by": org.user_id,
+                    },
+                )
+            ).scalar_one()
+        # The DepEd job's team: evaluator and hiring manager only.
+        for role_key in ("evaluator", "hiring_manager"):
+            await session.execute(
+                text("INSERT INTO job_team (org_id, job_id, user_id) VALUES (:o, :j, :u)"),
+                {
+                    "o": org.org_id,
+                    "j": job_ids["Teacher I"],
+                    "u": users[(letter, role_key)].user_id,
+                },
+            )
+        deped_version = next(v for n, v in versions.items() if n.startswith("DepEd"))
+        tech_version = next(v for n, v in versions.items() if n.startswith("Tech"))
+    return SeededJobs(
+        org.org_id, job_ids["Teacher I"], job_ids["Engineer"], deped_version, tech_version
+    )
+
+
+@pytest_asyncio.fixture
+async def jobs_a(owner_engine: AsyncEngine, org_a: SeededUser, org_users: OrgUsers) -> SeededJobs:
+    """Open DepEd and Tech jobs in org A."""
+    return await seed_open_jobs(owner_engine, org_a, org_users, "a")
+
+
+@pytest_asyncio.fixture
+async def jobs_b(owner_engine: AsyncEngine, org_b: SeededUser, org_users: OrgUsers) -> SeededJobs:
+    """Open DepEd and Tech jobs in org B."""
+    return await seed_open_jobs(owner_engine, org_b, org_users, "b")

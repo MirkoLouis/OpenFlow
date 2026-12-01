@@ -1,0 +1,134 @@
+"""Scope clauses: SQL filters that restrict a query to what a principal's grant covers.
+
+The clause functions assume the route already demanded the permission (`require`); a principal
+without the key gets `false()`, so a missing check can never widen access.
+"""
+
+from uuid import UUID
+
+from sqlalchemy import ColumnElement, exists, false, select, true
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
+
+from openflow.core.authz import Principal
+from openflow.core.errors import Forbidden, NotFound
+from openflow.models.application import Application
+from openflow.models.candidate import Candidate
+from openflow.models.job import Job, JobTeamMember
+from openflow.models.submission import FormSubmission
+
+
+def team_member_of_job(
+    job_id_column: InstrumentedAttribute[UUID], user_id: UUID
+) -> ColumnElement[bool]:
+    """EXISTS a job_team row of the user for the job id the column holds."""
+    return exists().where(JobTeamMember.job_id == job_id_column, JobTeamMember.user_id == user_id)
+
+
+def job_scope_clause(principal: Principal, permission: str) -> ColumnElement[bool]:
+    """Filter on `jobs`: all = org, assigned = user on the job team, own = created_by."""
+    level = principal.scope(permission)
+    if level == "all":
+        return true()
+    if level == "assigned":
+        return team_member_of_job(Job.id, principal.user_id)
+    if level == "own":
+        return Job.created_by == principal.user_id
+    return false()
+
+
+def application_scope_clause(principal: Principal, permission: str) -> ColumnElement[bool]:
+    """Filter on `applications`: assigned goes through the job's team, own = created_by."""
+    level = principal.scope(permission)
+    if level == "all":
+        return true()
+    if level == "assigned":
+        return team_member_of_job(Application.job_id, principal.user_id)
+    if level == "own":
+        return Application.created_by == principal.user_id
+    return false()
+
+
+def candidate_scope_clause(principal: Principal, permission: str) -> ColumnElement[bool]:
+    """Filter on `candidates`: assigned = an application on a job whose team has the user."""
+    level = principal.scope(permission)
+    if level == "all":
+        return true()
+    if level == "assigned":
+        return exists().where(
+            Application.candidate_id == Candidate.id,
+            team_member_of_job(Application.job_id, principal.user_id),
+        )
+    if level == "own":
+        return Candidate.created_by == principal.user_id
+    return false()
+
+
+def submission_scope_clause(principal: Principal, permission: str) -> ColumnElement[bool]:
+    """Filter on `form_submissions`: assigned via the application's job team, own = evaluator."""
+    level = principal.scope(permission)
+    if level == "all":
+        return true()
+    if level == "assigned":
+        return exists().where(
+            Application.id == FormSubmission.application_id,
+            team_member_of_job(Application.job_id, principal.user_id),
+        )
+    if level == "own":
+        return FormSubmission.evaluator_id == principal.user_id
+    return false()
+
+
+async def assert_in_scope(
+    session: AsyncSession,
+    id_column: InstrumentedAttribute[UUID],
+    clause: ColumnElement[bool],
+    resource_id: UUID,
+    what: str,
+) -> None:
+    """NotFound when RLS hides the row, Forbidden(out_of_scope) when the clause excludes it."""
+    result = await session.execute(select(clause.label("in_scope")).where(id_column == resource_id))
+    in_scope = result.scalar_one_or_none()
+    # No row: missing or another org's (RLS).
+    if in_scope is None:
+        raise NotFound(f"{what} not found")
+    if in_scope:
+        return
+    raise Forbidden(
+        f"This {what.lower()} is outside your scope",
+        {"resource": what.lower()},
+        code="out_of_scope",
+    )
+
+
+async def assert_job_in_scope(
+    session: AsyncSession, principal: Principal, permission: str, job_id: UUID
+) -> None:
+    """Raise NotFound / out_of_scope unless the job is visible under the permission's scope."""
+    await assert_in_scope(session, Job.id, job_scope_clause(principal, permission), job_id, "Job")
+
+
+async def assert_candidate_in_scope(
+    session: AsyncSession, principal: Principal, permission: str, candidate_id: UUID
+) -> None:
+    """Raise NotFound / out_of_scope unless the candidate is visible under the scope."""
+    await assert_in_scope(
+        session,
+        Candidate.id,
+        candidate_scope_clause(principal, permission),
+        candidate_id,
+        "Candidate",
+    )
+
+
+async def assert_application_in_scope(
+    session: AsyncSession, principal: Principal, permission: str, application_id: UUID
+) -> None:
+    """Raise NotFound / out_of_scope unless the application is visible under the scope."""
+    await assert_in_scope(
+        session,
+        Application.id,
+        application_scope_clause(principal, permission),
+        application_id,
+        "Application",
+    )

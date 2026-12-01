@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from openflow.core import audit
-from openflow.core.db import set_org_context
+from openflow.core.db import set_org_context, violated_constraint
 from openflow.core.errors import Conflict, ValidationFailed
 from openflow.core.security import hash_password
 from openflow.repositories import orgs as orgs_repository
@@ -58,8 +58,7 @@ def validate_org_input(name: str, slug: str, owner_email: str, owner_password: s
 
 def conflict_for(error: IntegrityError) -> Conflict | None:
     """Map a unique-constraint violation to its Conflict, or None for other integrity errors."""
-    constraint_name = getattr(getattr(error.orig, "diag", None), "constraint_name", None)
-    known = UNIQUE_CONFLICTS.get(constraint_name or "")
+    known = UNIQUE_CONFLICTS.get(violated_constraint(error) or "")
     if known is None:
         return None
     code, message = known
