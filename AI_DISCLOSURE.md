@@ -15,6 +15,8 @@ code is held to the same security and quality standards as hand-written code.
   `docs/superpowers/` carry an `## AI Assistance` section.
 - **Commits:** AI-written commits carry a `Co-Authored-By` trailer naming the
   model.
+- **Agent sessions:** the Claude Code sessions that produced the work are
+  listed below. Commits and pull requests do not link them.
 
 ## How AI output is checked
 
@@ -29,5 +31,11 @@ code is held to the same security and quality standards as hand-written code.
 - Decisions made during implementation are recorded as ADRs in
   `docs/decisions/`. Mistakes caught in review are listed in each phase's
   retro note there.
+
+## Agent sessions
+
+| Date | Session | Work |
+|---|---|---|
+| 2026-12-01 | https://claude.ai/code/session_011MzDBrWcvp6ufGeBQqFJTq | Phase 1 foundation (PR #1) and this AI disclosure (PR #2) |
 
 Format based on https://ai-disclosure.trueberryless.org/.
