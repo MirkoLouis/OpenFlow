@@ -27,12 +27,11 @@ processes:
       db-bootstrap:
         condition: process_completed_successfully
 
-  # Enabled in Task 2/3 (needs server/)
+  # FastAPI app; depends on db-bootstrap until the migrate process is enabled (Task 3)
   api:
-    command: cd server && uv run uvicorn openflow.main:app --reload --port 8000
-    disabled: true
+    command: cd server && uv run uvicorn openflow.main:create_app --factory --reload --port 8000
     depends_on:
-      migrate:
+      db-bootstrap:
         condition: process_completed_successfully
 
   # Enabled in Task 7 (needs web/)

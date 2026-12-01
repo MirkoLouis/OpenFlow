@@ -44,6 +44,8 @@
         # Environment: use the Nix Python, project-local Postgres and DB URLs
         shellHook = ''
           export UV_PYTHON_DOWNLOADS=never
+          # Manylinux wheels (greenlet) need libstdc++ on the loader path
+          export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           export UV_PYTHON="${pkgs.python314}/bin/python3.14"
           export PGDATA="$PWD/.pgdata"
           export PGHOST="$PWD/.pgdata"
