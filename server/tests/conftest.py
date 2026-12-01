@@ -1,19 +1,24 @@
 """Shared test fixtures: test DB engines, settings, HTTP client and per-test cleanup."""
 
+import asyncio
 import os
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import httpx
 import pytest
 import pytest_asyncio
+from alembic.config import Config
 from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from alembic import command
 from openflow.core.config import Settings
 from openflow.core.db import engine_for
 from openflow.main import create_app
 
 TEST_DATABASE_NAME = "openflow_test"
+SERVER_DIR = Path(__file__).resolve().parent.parent
 
 # Lists every table with row level security enabled (org-scoped tables and orgs).
 RLS_TABLES_QUERY = """
@@ -73,13 +78,28 @@ async def app_engine(test_settings: Settings) -> AsyncIterator[AsyncEngine]:
     await engine.dispose()
 
 
+def upgrade_to_head(owner_url: str) -> None:
+    """Run `alembic upgrade head` against the given (already guarded) owner URL."""
+    config = Config(str(SERVER_DIR / "alembic.ini"))
+    config.attributes["migration_url"] = owner_url
+    command.upgrade(config, "head")
+
+
+@pytest_asyncio.fixture(scope="session")
+async def migrated_db(test_settings: Settings) -> None:
+    """Bring openflow_test to the latest schema once per run (guarded by the DB-name check)."""
+    owner_url = require_test_database(test_settings.migration_database_url)
+    # Alembic's env.py calls asyncio.run, so it must run in a thread without a running loop.
+    await asyncio.to_thread(upgrade_to_head, owner_url)
+
+
 @pytest_asyncio.fixture(autouse=True)
-async def truncate_org_scoped_tables(owner_engine: AsyncEngine) -> None:
-    """Empty every RLS table before each test (a no-op while none exist)."""
+async def truncate_org_scoped_tables(owner_engine: AsyncEngine, migrated_db: None) -> None:
+    """Empty every RLS table before each test (alembic_version is not an RLS table)."""
     async with owner_engine.begin() as connection:
         result = await connection.execute(text(RLS_TABLES_QUERY))
         table_names = [row[0] for row in result]
-        # Nothing to clean until migrations create RLS tables.
+        # Defensive: a migrated schema always has RLS tables.
         if not table_names:
             return
         # Table names come from pg_class (quoted by format %I), never from user input.

@@ -12,6 +12,15 @@ SELECT format('CREATE ROLE openflow_app LOGIN NOBYPASSRLS PASSWORD %L', :'app_pa
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'openflow_app')
 \gexec
 
+-- Auth role: NOLOGIN, BYPASSRLS, owns only the two SECURITY DEFINER auth functions.
+-- FORCE RLS subjects the table owner to policies, so definer functions need this role.
+SELECT 'CREATE ROLE openflow_auth NOLOGIN BYPASSRLS'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'openflow_auth')
+\gexec
+
+-- Lets migrations run ALTER FUNCTION ... OWNER TO openflow_auth (idempotent)
+GRANT openflow_auth TO openflow_owner;
+
 -- Databases (CREATE DATABASE cannot run inside a DO block); encoding and locale
 -- are explicit so the result does not depend on template1 or the host environment
 SELECT 'CREATE DATABASE openflow OWNER openflow_owner ENCODING ''UTF8'' TEMPLATE template0 LOCALE_PROVIDER builtin LOCALE ''C.UTF-8'''

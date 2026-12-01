@@ -19,21 +19,20 @@ processes:
       db:
         condition: process_healthy
 
-  # Enabled in Task 3 (needs server/)
+  # Schema migrations as the owner role
   migrate:
     command: cd server && uv run alembic upgrade head
-    disabled: true
     depends_on:
       db-bootstrap:
         condition: process_completed_successfully
 
-  # FastAPI app; depends on db-bootstrap until the migrate process is enabled (Task 3)
+  # FastAPI app; starts once migrations have run
   api:
     command: cd server && uv run uvicorn openflow.main:create_app --factory --reload --port 8000
     environment:
       - ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
     depends_on:
-      db-bootstrap:
+      migrate:
         condition: process_completed_successfully
 
   # Enabled in Task 7 (needs web/)
