@@ -5,7 +5,7 @@
     # Pinned channel for all tooling
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
-    # Python packaging inputs (packages are added in Task 8)
+    # Python packaging inputs (uv2nix builds the server venv from uv.lock)
     pyproject-nix = {
       url = "github:pyproject-nix/pyproject.nix";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -23,12 +23,23 @@
     };
   };
 
-  outputs = { self, nixpkgs, ... }:
+  outputs = { self, nixpkgs, uv2nix, pyproject-nix, pyproject-build-systems, ... }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
+      lib = nixpkgs.lib;
+      packaging = import ./nix/packaging.nix {
+        inherit pkgs lib uv2nix pyproject-nix pyproject-build-systems;
+      };
     in
     {
+      # Server venv + web bundle, the single deployable image and CI checks
+      packages.${system} = {
+        inherit (packaging) server serverImage web;
+        default = packaging.server;
+      };
+      checks.${system} = packaging.checks;
+
       # Development shell used by every task
       devShells.${system}.default = pkgs.mkShell {
         packages = [

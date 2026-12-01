@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 
@@ -12,6 +13,7 @@ from openflow.core.db import engine_for, session_factory_for
 from openflow.core.errors import install_error_handlers
 from openflow.core.logging import RequestIdMiddleware, configure_logging
 from openflow.core.rate_limit import LoginRateLimiter
+from openflow.core.spa import mount_spa
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -37,4 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router, prefix="/api")
     app.include_router(auth.router, prefix="/api")
     app.include_router(roles.router, prefix="/api")
+    # Registered last so the catch-all never shadows an API route.
+    if settings.web_dist_dir:
+        mount_spa(app, Path(settings.web_dist_dir))
     return app
