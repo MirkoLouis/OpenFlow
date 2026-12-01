@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -636,3 +637,41 @@ async def two_orgs(owner_engine: AsyncEngine, migrated_db: None) -> TwoOrgs:
         user_a=user_a,
         engine_a=engine_a,
     )
+
+
+async def set_grant_scope(
+    owner_engine: AsyncEngine, org_id: UUID, role_key: str, permission: str, scope: str
+) -> None:
+    """Rewrite one grant's scope of a role (call before the user logs in)."""
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        await set_org_context(session, org_id)
+        result = await session.execute(
+            text(
+                "UPDATE role_grants SET scope = :scope WHERE permission_key = :permission "
+                "AND role_id = (SELECT id FROM roles WHERE key = :role_key)"
+            ),
+            {"scope": scope, "permission": permission, "role_key": role_key},
+        )
+        # A silent no-op would make the calling test vacuous.
+        assert result.rowcount == 1, f"{role_key} has no {permission} grant"
+
+
+@asynccontextmanager
+async def job_row_locked(
+    owner_engine: AsyncEngine, org_id: UUID, job_id: UUID
+) -> AsyncIterator[AsyncConnection]:
+    """Hold FOR UPDATE on the job row in an open transaction (like a concurrent status change)."""
+    async with owner_engine.connect() as connection, connection.begin():
+        await connection.execute(
+            text("SELECT set_config('app.org_id', :org_id, true)"), {"org_id": str(org_id)}
+        )
+        await connection.execute(
+            text("SELECT id FROM jobs WHERE id = :job_id FOR UPDATE"), {"job_id": job_id}
+        )
+        yield connection
+
+
+async def assert_still_blocked(task: asyncio.Task[object]) -> None:
+    """Assert the task is waiting (on a row lock) rather than finished."""
+    done, _ = await asyncio.wait({task}, timeout=0.5)
+    assert not done, "the request should be waiting for the job row lock"

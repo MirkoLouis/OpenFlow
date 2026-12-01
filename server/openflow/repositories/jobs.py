@@ -21,11 +21,16 @@ async def list_jobs(
     return result.scalars().all()
 
 
-async def get_job(session: AsyncSession, job_id: UUID, *, for_update: bool = False) -> Job | None:
-    """The job if RLS shows it; for_update locks the row until the transaction ends."""
+async def get_job(
+    session: AsyncSession, job_id: UUID, *, for_update: bool = False, for_share: bool = False
+) -> Job | None:
+    """The job if RLS shows it; for_update / for_share lock the row until the transaction ends."""
     statement = select(Job).where(Job.id == job_id).execution_options(populate_existing=True)
     if for_update:
         statement = statement.with_for_update()
+    # A shared lock blocks a concurrent status update but lets other readers through.
+    elif for_share:
+        statement = statement.with_for_update(read=True)
     return (await session.execute(statement)).scalar_one_or_none()
 
 

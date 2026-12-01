@@ -4,7 +4,7 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from tests.conftest import LoginAs, OrgUsers, SeededJobs
+from tests.conftest import LoginAs, OrgUsers, SeededJobs, set_grant_scope
 
 
 def error_code(response: httpx.Response) -> str:
@@ -104,3 +104,16 @@ async def test_other_org_candidate_is_404(login_as: LoginAs) -> None:
     candidate_id = (await create_candidate(await login_as("recruiter", org="b"))).json()["id"]
     response = await (await login_as("owner")).get(f"/api/candidates/{candidate_id}")
     assert (response.status_code, error_code(response)) == (404, "not_found")
+
+
+async def test_candidate_view_own_scope(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """own = created_by: the creator opens the candidate, another user is out_of_scope."""
+    await set_grant_scope(owner_engine, jobs_a.org_id, "recruiter", "candidate.view", "own")
+    owner_made = (await create_candidate(await login_as("owner"))).json()["id"]
+    recruiter = await login_as("recruiter")
+    outside = await recruiter.get(f"/api/candidates/{owner_made}")
+    assert (outside.status_code, error_code(outside)) == (403, "out_of_scope")
+    own = (await create_candidate(recruiter, email="mine@x.test")).json()["id"]
+    assert (await recruiter.get(f"/api/candidates/{own}")).status_code == 200

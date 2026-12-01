@@ -1,12 +1,14 @@
 """Jobs: scoped reads, creation from a published pipeline version, status and team changes."""
 
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from openflow.core import audit
 from openflow.core.authz import Principal
-from openflow.core.errors import AppError, Forbidden, NotFound
+from openflow.core.errors import AppError, Forbidden, NotFound, ValidationFailed
+from openflow.models.job import Job
 from openflow.repositories import jobs as jobs_repository
 from openflow.repositories import pipelines as pipelines_repository
 from openflow.schemas.jobs import JobCreate, JobDetailOut, JobOut, JobUpdate, TeamOut
@@ -25,10 +27,7 @@ async def list_jobs(session: AsyncSession, principal: Principal) -> list[JobOut]
 
 async def get_job(session: AsyncSession, principal: Principal, job_id: UUID) -> JobDetailOut:
     """One job with its team; NotFound / out_of_scope per the job.view scope."""
-    await scope.assert_job_in_scope(session, principal, "job.view", job_id)
-    job = await jobs_repository.get_job(session, job_id)
-    if job is None:
-        raise NotFound("Job not found")
+    job = await scope.load_job_in_scope(session, principal, "job.view", job_id)
     team = await jobs_repository.list_team_user_ids(session, job_id)
     return JobDetailOut(**JobOut.model_validate(job).model_dump(), team_user_ids=team)
 
@@ -90,6 +89,16 @@ async def authorize_status_change(
     await scope.assert_job_in_scope(session, principal, CLOSE_REOPEN_PERMISSION, job_id)
 
 
+def check_merged_dates(job: Job, changes: dict[str, Any]) -> None:
+    """Raise 422 when the dates after applying the changes would close before opening."""
+    opens_at = changes.get("opens_at", job.opens_at)
+    closes_at = changes.get("closes_at", job.closes_at)
+    # Only compare when both end up set.
+    if opens_at is None or closes_at is None or closes_at >= opens_at:
+        return
+    raise ValidationFailed("closes_at must not be before opens_at")
+
+
 async def update_job(
     session: AsyncSession, principal: Principal, job_id: UUID, body: JobUpdate
 ) -> JobOut:
@@ -103,6 +112,8 @@ async def update_job(
     if job is None:
         raise NotFound("Job not found")
     previous_status = job.status
+    # A one-sided date change is checked against the stored other date.
+    check_merged_dates(job, changes)
     # Re-sending the current status is a no-op, not a transition.
     if wants_status and changes["status"] == previous_status:
         del changes["status"]
@@ -128,6 +139,9 @@ async def replace_team(
 ) -> TeamOut:
     """Make the given org users the job's team; unknown ids are 422 unknown_users."""
     await scope.assert_job_in_scope(session, principal, "job.manage_team", job_id)
+    # Lock the job row first so concurrent replacements run one after the other.
+    if await jobs_repository.get_job(session, job_id, for_update=True) is None:
+        raise NotFound("Job not found")
     wanted = sorted(set(user_ids))
     known = await jobs_repository.existing_user_ids(session, wanted)
     unknown = [user_id for user_id in wanted if user_id not in known]

@@ -79,6 +79,17 @@ def submission_scope_clause(principal: Principal, permission: str) -> ColumnElem
     return false()
 
 
+def raise_unless_in_scope(in_scope: bool, what: str) -> None:
+    """Raise Forbidden(out_of_scope) for a row that exists but is outside the clause."""
+    if in_scope:
+        return
+    raise Forbidden(
+        f"This {what.lower()} is outside your scope",
+        {"resource": what.lower()},
+        code="out_of_scope",
+    )
+
+
 async def assert_in_scope(
     session: AsyncSession,
     id_column: InstrumentedAttribute[UUID],
@@ -92,13 +103,25 @@ async def assert_in_scope(
     # No row: missing or another org's (RLS).
     if in_scope is None:
         raise NotFound(f"{what} not found")
-    if in_scope:
-        return
-    raise Forbidden(
-        f"This {what.lower()} is outside your scope",
-        {"resource": what.lower()},
-        code="out_of_scope",
+    raise_unless_in_scope(in_scope, what)
+
+
+async def load_job_in_scope(
+    session: AsyncSession, principal: Principal, permission: str, job_id: UUID
+) -> Job:
+    """The job row in one query, after the same NotFound / out_of_scope checks as the assert."""
+    clause = job_scope_clause(principal, permission)
+    result = await session.execute(
+        select(Job, clause.label("in_scope"))
+        .where(Job.id == job_id)
+        .execution_options(populate_existing=True)
     )
+    row = result.one_or_none()
+    # No row: missing or another org's (RLS).
+    if row is None:
+        raise NotFound("Job not found")
+    raise_unless_in_scope(row.in_scope, "Job")
+    return row.Job
 
 
 async def assert_job_in_scope(

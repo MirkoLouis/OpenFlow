@@ -46,7 +46,8 @@ async def create_application(
             code="missing_permission",
         )
     await scope.assert_job_in_scope(session, principal, VIEW_PERMISSION, body.job_id)
-    job = await jobs_repository.get_job(session, body.job_id)
+    # FOR SHARE: a concurrent close (which updates the row) waits, so it cannot slip past us.
+    job = await jobs_repository.get_job(session, body.job_id, for_share=True)
     if job is None:
         raise NotFound("Job not found")
     if job.status != "open":

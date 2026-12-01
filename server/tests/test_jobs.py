@@ -1,12 +1,21 @@
 """Job routes: scoped listing, creation, status transitions, team replacement, versions."""
 
+import asyncio
 from uuid import uuid4
 
 import httpx
+import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from tests.conftest import LoginAs, OrgUsers, SeededJobs
+from tests.conftest import (
+    LoginAs,
+    OrgUsers,
+    SeededJobs,
+    assert_still_blocked,
+    job_row_locked,
+    set_grant_scope,
+)
 
 
 def error_code(response: httpx.Response) -> str:
@@ -190,3 +199,97 @@ async def test_pipeline_version_returns_definition_and_forms(
     evaluator = await login_as("evaluator")
     denied = await evaluator.get(f"/api/pipeline-versions/{jobs_a.deped_version_id}")
     assert error_code(denied) == "missing_permission"
+
+
+async def test_patch_out_of_scope_job_is_403_and_other_org_404(
+    login_as: LoginAs, jobs_a: SeededJobs, jobs_b: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """With job.edit limited to assigned jobs, a job off the team is 403, another org's 404."""
+    await set_grant_scope(owner_engine, jobs_a.org_id, "recruiter", "job.edit", "assigned")
+    client = await login_as("recruiter")
+    outside = await client.patch(f"/api/jobs/{jobs_a.deped_job_id}", json={"title": "x"})
+    assert (outside.status_code, error_code(outside)) == (403, "out_of_scope")
+    foreign = await client.patch(f"/api/jobs/{jobs_b.deped_job_id}", json={"title": "x"})
+    assert (foreign.status_code, error_code(foreign)) == (404, "not_found")
+
+
+async def test_replace_team_out_of_scope_job_is_403_and_other_org_404(
+    login_as: LoginAs, jobs_a: SeededJobs, jobs_b: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """With job.manage_team limited to assigned jobs, PUT on an unassigned job is 403."""
+    await set_grant_scope(owner_engine, jobs_a.org_id, "recruiter", "job.manage_team", "assigned")
+    client = await login_as("recruiter")
+    outside = await client.put(f"/api/jobs/{jobs_a.deped_job_id}/team", json={"user_ids": []})
+    assert (outside.status_code, error_code(outside)) == (403, "out_of_scope")
+    foreign = await client.put(f"/api/jobs/{jobs_b.deped_job_id}/team", json={"user_ids": []})
+    assert (foreign.status_code, error_code(foreign)) == (404, "not_found")
+
+
+async def test_status_change_checks_close_reopen_scope(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """job.edit (all) still cannot change status of a job outside job.close_reopen's scope."""
+    await set_grant_scope(owner_engine, jobs_a.org_id, "recruiter", "job.close_reopen", "assigned")
+    client = await login_as("recruiter")
+    url = f"/api/jobs/{jobs_a.deped_job_id}"
+    # Field edits only need job.edit, which covers the job.
+    assert (await client.patch(url, json={"title": "Edited"})).status_code == 200
+    denied = await client.patch(url, json={"status": "closed"})
+    assert (denied.status_code, error_code(denied)) == (403, "out_of_scope")
+
+
+@pytest.mark.parametrize("title", ["", "   ", "\t\n"])
+async def test_blank_titles_rejected(login_as: LoginAs, jobs_a: SeededJobs, title: str) -> None:
+    """Empty and whitespace-only titles are 422 on create and on patch."""
+    client = await login_as("recruiter")
+    created = await client.post(
+        "/api/jobs", json={**new_job_body(jobs_a.deped_version_id), "title": title}
+    )
+    assert (created.status_code, error_code(created)) == (422, "validation_error")
+    patched = await client.patch(f"/api/jobs/{jobs_a.deped_job_id}", json={"title": title})
+    assert (patched.status_code, error_code(patched)) == (422, "validation_error")
+
+
+async def test_title_is_stripped(login_as: LoginAs, jobs_a: SeededJobs) -> None:
+    """Surrounding whitespace is trimmed before storing."""
+    client = await login_as("recruiter")
+    response = await client.post(
+        "/api/jobs", json={**new_job_body(jobs_a.deped_version_id), "title": "  Nurse  "}
+    )
+    assert (response.status_code, response.json()["title"]) == (201, "Nurse")
+
+
+async def test_closes_at_must_not_precede_opens_at(login_as: LoginAs, jobs_a: SeededJobs) -> None:
+    """closes_at < opens_at is 422 on create, on patch with both, and on a one-sided patch."""
+    client = await login_as("recruiter")
+    body = {
+        **new_job_body(jobs_a.deped_version_id),
+        "opens_at": "2026-02-01T00:00:00Z",
+        "closes_at": "2026-01-01T00:00:00Z",
+    }
+    created = await client.post("/api/jobs", json=body)
+    assert (created.status_code, error_code(created)) == (422, "validation_error")
+    # Equal dates are allowed.
+    ok = await client.post("/api/jobs", json={**body, "closes_at": "2026-02-01T00:00:00Z"})
+    assert ok.status_code == 201
+    url = f"/api/jobs/{ok.json()['id']}"
+    both = await client.patch(
+        url, json={"opens_at": "2026-03-01T00:00:00Z", "closes_at": "2026-02-01T00:00:00Z"}
+    )
+    assert (both.status_code, error_code(both)) == (422, "validation_error")
+    # Only closes_at is sent: it is compared with the stored opens_at.
+    one_sided = await client.patch(url, json={"closes_at": "2026-01-15T00:00:00Z"})
+    assert (one_sided.status_code, error_code(one_sided)) == (422, "validation_error")
+
+
+async def test_replace_team_waits_for_the_job_row_lock(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """PUT team serializes on the job row, so concurrent replacements cannot collide."""
+    client = await login_as("hr_admin")
+    async with job_row_locked(owner_engine, jobs_a.org_id, jobs_a.deped_job_id):
+        request = asyncio.create_task(
+            client.put(f"/api/jobs/{jobs_a.deped_job_id}/team", json={"user_ids": []})
+        )
+        await assert_still_blocked(request)
+    assert (await request).status_code == 200
