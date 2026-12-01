@@ -1,32 +1,33 @@
 # AI disclosure
 
-OpenFlow is developed with AI coding agents ("vibe-coded"). Treat the code
-accordingly: it is reviewed and tested, but no human wrote it line by line.
+OpenFlow is built with AI coding agents (Claude Code, Anthropic Claude models).
+They write the specs, plans, code, tests, migrations, configuration and docs.
+The repository owner directs the work, makes the decisions, reviews every pull
+request, and takes full responsibility for what is merged. Once merged, the
+code is held to the same security and quality standards as hand-written code.
 
-## Who does what
+## Where it is disclosed
 
-| Role | Done by |
-|---|---|
-| Product direction, scope, priorities | The repository owner |
-| Specs, plans and design decisions | Drafted by AI agents; approved or decided by the repository owner |
-| Code, tests, migrations, configuration, docs | Written by AI agents (Claude Code, Anthropic Claude models) |
-| Code review | AI review agents per task, plus a whole-branch spec review; the repository owner reviews and merges every pull request |
-| Pushes and merges | Approved by the repository owner each time |
+- **Pull requests:** every description has an `## AI Disclosure` section (see
+  `.github/pull_request_template.md`) with a note on how AI was used. The
+  review checkbox is ticked by the repository owner, not by an agent.
+- **ADRs and design docs:** new ones in `docs/decisions/` and
+  `docs/superpowers/` carry an `## AI Assistance` section.
+- **Commits:** AI-written commits carry a `Co-Authored-By` trailer naming the
+  model.
 
-## How the output is checked
+## How AI output is checked
 
-- Every change lands through a pull request; nothing is pushed to `main`
+- Changes land only through pull requests; nothing is pushed to `main`
   directly.
-- Each task is implemented test-first and reviewed by a separate agent for
-  spec compliance and code quality before it counts as done.
-- The automated checks run on every change: `pytest` (including
-  row-level-security isolation tests against a real PostgreSQL), `ruff`,
-  `pyright`, `vitest`, `tsc`, `eslint`, and `nix flake check`.
+- Each task is implemented test-first, then a separate agent reviews it for
+  spec compliance and code quality. A whole-branch spec review runs before
+  the pull request opens.
+- Automated checks: `pytest` (including row-level-security isolation tests
+  against a real PostgreSQL), `ruff`, `pyright`, `vitest`, `tsc`, `eslint`,
+  and `nix flake check`.
 - Decisions made during implementation are recorded as ADRs in
-  `docs/decisions/`, and mistakes caught by reviews are listed in each
-  phase's retro note there.
+  `docs/decisions/`. Mistakes caught in review are listed in each phase's
+  retro note there.
 
-## Commits and pull requests
-
-AI-written commits carry a `Co-Authored-By` trailer naming the model.
-Pull request descriptions include an "AI disclosure" section.
+Format based on https://ai-disclosure.trueberryless.org/.

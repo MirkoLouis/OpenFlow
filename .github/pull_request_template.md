@@ -12,9 +12,12 @@
 
 ## Follow-ups
 
-## AI disclosure
+## AI Disclosure
 
-Written by AI coding agents (Claude Code); reviewed and merged by the repository owner. See `AI_DISCLOSURE.md`.
+- [ ] This PR uses AI-generated code or logic.
+- [ ] I have reviewed the output, verified the logic, and take full responsibility for it.
+
+Note: <how AI was used in this PR>. See `AI_DISCLOSURE.md`.
 
 ## Closes
 

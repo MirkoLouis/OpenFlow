@@ -45,4 +45,7 @@ All tooling runs inside the Nix dev shell: prefix with `nix develop -c`.
 
 ## Pull requests
 
-- The "AI disclosure" section of every PR links `AI_DISCLOSURE.md` (this project is developed entirely by AI agents); the template in `.github/pull_request_template.md` has it.
+- Every PR description has the `## AI Disclosure` section from `.github/pull_request_template.md`. Tick the first box; leave the review box for the repository owner. The note says how AI was used and links `AI_DISCLOSURE.md`.
+- New ADRs and design docs end with an `## AI Assistance` section with these boxes:
+  - `- [x] AI was used to draft parts of this proposal.`
+  - `- [ ] I validated assumptions, tradeoffs, and final recommendations.` (the owner ticks this one)
