@@ -8,7 +8,12 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from tests.conftest import LoginAs, OrgUsers, SeededJobs, seed_application
+from tests.conftest import (
+    LoginAs,
+    OrgUsers,
+    SeededJobs,
+    seed_application,
+)
 
 QUALIFIED_CRITERIA = {
     key: {"status": "QUALIFIED", "reason": ""}
@@ -177,7 +182,7 @@ async def test_concurrent_first_submits_do_not_fail(
 
 
 async def test_evaluator_cannot_see_others(
-    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+    login_as: LoginAs, jobs_a: SeededJobs, org_users: OrgUsers, owner_engine: AsyncEngine
 ) -> None:
     """An evaluator reads only their own submission."""
     application_id, _ = await seed_application(owner_engine, jobs_a, FORM_STAGE)
@@ -188,6 +193,8 @@ async def test_evaluator_cannot_see_others(
     assert response.status_code == 200, response.text
     items = response.json()
     assert len(items) == 1
+    # The one row is the caller's own, not the admin's.
+    assert items[0]["evaluator"]["id"] == str(org_users[("a", "evaluator")].user_id)
     assert set(items[0]) == {
         "id",
         "stage_key",
@@ -234,3 +241,108 @@ async def test_get_other_org_application_404(
     client = await login_as("evaluator")
     response = await client.get(f"/api/applications/{application_id}/submissions")
     assert (response.status_code, error_code(response)) == (404, "not_found")
+
+
+async def test_list_without_view_own_is_403(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """A role without evaluation.view_own cannot list submissions at all."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, FORM_STAGE)
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text("SELECT set_config('app.org_id', :o, true)"), {"o": str(jobs_a.org_id)}
+        )
+        await connection.execute(
+            text(
+                "DELETE FROM role_grants WHERE permission_key = 'evaluation.view_own' AND "
+                "role_id = (SELECT id FROM roles WHERE key = 'hiring_manager')"
+            )
+        )
+    client = await login_as("hiring_manager")
+    response = await client.get(f"/api/applications/{application_id}/submissions")
+    assert (response.status_code, error_code(response)) == (403, "missing_permission")
+
+
+async def test_evaluator_keeps_own_rows_after_leaving_the_job_team(
+    login_as: LoginAs, jobs_a: SeededJobs, org_users: OrgUsers, owner_engine: AsyncEngine
+) -> None:
+    """GET only checks visibility: an evaluator off the team still reads their own submission."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, FORM_STAGE)
+    evaluator = await login_as("evaluator")
+    assert (await submit(evaluator, application_id, qualified_body())).status_code == 201
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text("SELECT set_config('app.org_id', :o, true)"), {"o": str(jobs_a.org_id)}
+        )
+        await connection.execute(text("DELETE FROM job_team"))
+    response = await evaluator.get(f"/api/applications/{application_id}/submissions")
+    assert response.status_code == 200, response.text
+    assert [item["evaluator"]["id"] for item in response.json()] == [
+        str(org_users[("a", "evaluator")].user_id)
+    ]
+
+
+# --- check order with several simultaneous failures (ruling 15) ---
+
+
+async def test_order_out_of_scope_before_stage_not_current(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """Outside the job's team and naming a non-current stage: out_of_scope wins."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "applied", tech=True)
+    client = await login_as("evaluator")
+    response = await submit(client, application_id, qualified_body())
+    assert (response.status_code, error_code(response)) == (403, "out_of_scope")
+
+
+async def test_order_stage_not_current_before_stage_role(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """A role off the stage's list naming a non-current stage: stage_not_current wins."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, FORM_STAGE)
+    client = await login_as("hiring_manager")
+    response = await submit(client, application_id, qualified_body("assessment"))
+    assert (response.status_code, error_code(response)) == (422, "stage_not_current")
+
+
+async def test_order_stage_role_before_body_validation(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """A role off the stage's list sending an invalid body: stage_role_not_allowed wins."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, FORM_STAGE)
+    client = await login_as("hiring_manager")
+    body = qualified_body(education={"status": "DISQUALIFIED"})
+    response = await submit(client, application_id, body)
+    assert (response.status_code, error_code(response)) == (403, "stage_role_not_allowed")
+
+
+async def test_order_body_validation_before_edit_permission(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """A resubmit without edit_after_submit and with an invalid body: invalid_submission wins."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, FORM_STAGE)
+    evaluator = await login_as("evaluator")
+    assert (await submit(evaluator, application_id, qualified_body())).status_code == 201
+    body = qualified_body(education={"status": "DISQUALIFIED"})
+    response = await submit(evaluator, application_id, body)
+    assert (response.status_code, error_code(response)) == (422, "invalid_submission")
+
+
+async def test_out_of_scope_caller_does_not_lock_the_application(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """A rejected out-of-scope submit returns while another transaction holds the row lock."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "applied", tech=True)
+    client = await login_as("evaluator")
+    async with owner_engine.connect() as connection, connection.begin():
+        await connection.execute(
+            text("SELECT set_config('app.org_id', :o, true)"), {"o": str(jobs_a.org_id)}
+        )
+        await connection.execute(
+            text("SELECT id FROM applications WHERE id = :a FOR UPDATE"), {"a": application_id}
+        )
+        request = asyncio.create_task(submit(client, application_id, qualified_body()))
+        done, _ = await asyncio.wait({request}, timeout=3)
+        # It must finish (403) without waiting for the lock held above.
+        assert done, "the out-of-scope request blocked on the row lock"
+    assert (request.result().status_code, error_code(request.result())) == (403, "out_of_scope")

@@ -22,7 +22,7 @@ VIEW_OWN_PERMISSION = "evaluation.view_own"
 VIEW_OTHERS_PERMISSION = "evaluation.view_others"
 
 
-def to_out(row: tuple[FormSubmission, str, str]) -> SubmissionOut:
+def to_out(row: submissions_repository.SubmissionViewRow) -> SubmissionOut:
     """Build the API item from a submission row, its form key and the evaluator's name."""
     submission, form_key, display_name = row
     return SubmissionOut(
@@ -51,13 +51,15 @@ async def submit(
 ) -> tuple[SubmissionOut, bool]:
     """Validate and upsert the principal's submission; returns (item, created).
 
-    The application row is locked first, so two concurrent first submits by one evaluator
-    serialize: the second finds the first's row and takes the update path.
+    Visibility and scope are checked with a plain read first, so a caller outside their scope
+    never takes a row lock. The application row is then locked, so two concurrent first
+    submits by one evaluator serialize: the second finds the first's row and updates it.
     """
+    await scope.assert_application_in_scope(session, principal, SUBMIT_PERMISSION, application_id)
     application = await applications_repository.get_application_for_update(session, application_id)
+    # Only reachable if the row vanished between the scope check and the lock.
     if application is None:
         raise NotFound("Application not found")
-    await scope.assert_application_in_scope(session, principal, SUBMIT_PERMISSION, application_id)
     if body.stage_key != application.current_stage_key:
         raise AppError(
             "stage_not_current",

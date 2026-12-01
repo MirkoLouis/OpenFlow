@@ -11,6 +11,9 @@ from openflow.models.pipeline import FormDefinition
 from openflow.models.submission import FormSubmission
 from openflow.models.user import User
 
+# A submission with its form key and the evaluator's display name.
+SubmissionViewRow = tuple[FormSubmission, str, str]
+
 
 async def list_data_by_form(
     session: AsyncSession, application_id: UUID, form_definition_ids: Sequence[UUID]
@@ -32,7 +35,7 @@ async def list_data_by_form(
     return grouped
 
 
-def _view_query() -> Select[FormSubmission, str, str]:
+def _view_query() -> Select[*SubmissionViewRow]:
     """Submissions joined with their form key and evaluator display name."""
     return (
         select(FormSubmission, FormDefinition.key, User.display_name)
@@ -43,7 +46,7 @@ def _view_query() -> Select[FormSubmission, str, str]:
 
 async def list_views(
     session: AsyncSession, application_id: UUID, visible: ColumnElement[bool]
-) -> list[tuple[FormSubmission, str, str]]:
+) -> list[SubmissionViewRow]:
     """The application's submissions matching the clause, oldest first (with form key, name)."""
     result = await session.execute(
         _view_query()
@@ -53,7 +56,7 @@ async def list_views(
     return [(row[0], row[1], row[2]) for row in result.all()]
 
 
-async def get_view(session: AsyncSession, submission_id: UUID) -> tuple[FormSubmission, str, str]:
+async def get_view(session: AsyncSession, submission_id: UUID) -> SubmissionViewRow:
     """One submission with its form key and evaluator display name (must exist)."""
     result = await session.execute(_view_query().where(FormSubmission.id == submission_id))
     row = result.one()
