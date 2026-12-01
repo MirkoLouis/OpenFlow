@@ -1,0 +1,490 @@
+"""Move service: version, transition, permission/scope/stage role, gate, override, concurrency."""
+
+import asyncio
+import json
+from typing import Any
+from uuid import UUID
+
+import httpx
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from openflow.core.authz import load_principal
+from openflow.core.db import session_factory_for, set_org_context
+from openflow.core.errors import Conflict
+from openflow.schemas.moves import MoveResult
+from openflow.services import applications as applications_service
+from openflow.services import moves as moves_service
+from openflow.services import pipelines
+from tests.conftest import LoginAs, OrgUsers, SeededJobs
+
+QUALIFIED_CRITERIA = {
+    key: {"status": "QUALIFIED", "reason": ""}
+    for key in ("education", "training", "experience", "eligibility")
+}
+
+
+def error_code(response: httpx.Response) -> str:
+    """The error envelope's code."""
+    return response.json()["error"]["code"]
+
+
+async def seed_application(
+    owner_engine: AsyncEngine, jobs: SeededJobs, stage: str, *, tech: bool = False
+) -> tuple[UUID, UUID]:
+    """Insert a candidate and an application at the stage; return (application id, version id)."""
+    job_id = jobs.tech_job_id if tech else jobs.deped_job_id
+    version_id = jobs.tech_version_id if tech else jobs.deped_version_id
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        await set_org_context(session, jobs.org_id)
+        candidate_id = (
+            await session.execute(
+                text(
+                    "INSERT INTO candidates (org_id, full_name, email) "
+                    "VALUES (:o, 'Ann', :e) RETURNING id"
+                ),
+                {"o": jobs.org_id, "e": f"{stage}-{tech}@c.test"},
+            )
+        ).scalar_one()
+        application_id = (
+            await session.execute(
+                text(
+                    "INSERT INTO applications "
+                    "(org_id, job_id, candidate_id, pipeline_version_id, current_stage_key) "
+                    "VALUES (:o, :j, :c, :v, :s) RETURNING id"
+                ),
+                {"o": jobs.org_id, "j": job_id, "c": candidate_id, "v": version_id, "s": stage},
+            )
+        ).scalar_one()
+        await session.execute(
+            text(
+                "INSERT INTO stage_transitions (org_id, application_id, from_stage, to_stage) "
+                "VALUES (:o, :a, NULL, 'applied')"
+            ),
+            {"o": jobs.org_id, "a": application_id},
+        )
+    return application_id, version_id
+
+
+async def seed_submission(
+    owner_engine: AsyncEngine,
+    jobs: SeededJobs,
+    users: OrgUsers,
+    application_id: UUID,
+    *,
+    form_key: str,
+    stage: str,
+    data: dict[str, Any],
+) -> None:
+    """Insert a form submission straight into the table (the submissions API comes later)."""
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        await set_org_context(session, jobs.org_id)
+        await session.execute(
+            text(
+                "INSERT INTO form_submissions "
+                "(org_id, application_id, stage_key, form_definition_id, evaluator_id, data) "
+                "SELECT :o, :a, :s, f.id, :u, CAST(:d AS jsonb) FROM form_definitions f "
+                "WHERE f.key = :k AND f.pipeline_version_id = :v"
+            ),
+            {
+                "o": jobs.org_id,
+                "a": application_id,
+                "s": stage,
+                "u": users[("a", "evaluator")].user_id,
+                "d": json.dumps(data),
+                "k": form_key,
+                "v": jobs.deped_version_id,
+            },
+        )
+
+
+async def move(
+    client: httpx.AsyncClient,
+    application_id: UUID,
+    to_stage: str,
+    *,
+    version: int = 1,
+    **extra: Any,
+) -> httpx.Response:
+    """POST a move request."""
+    return await client.post(
+        f"/api/applications/{application_id}/moves",
+        json={"to_stage": to_stage, "expected_version": version, **extra},
+    )
+
+
+async def stage_and_version(
+    owner_engine: AsyncEngine, org_id: UUID, application_id: UUID
+) -> tuple[str, int]:
+    """Read the stored stage and version of an application."""
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text("SELECT set_config('app.org_id', :o, true)"), {"o": str(org_id)}
+        )
+        row = (
+            await connection.execute(
+                text("SELECT current_stage_key, version FROM applications WHERE id = :a"),
+                {"a": application_id},
+            )
+        ).one()
+    return row.current_stage_key, row.version
+
+
+async def test_move_forward_with_passing_gate(
+    login_as: LoginAs,
+    jobs_a: SeededJobs,
+    org_users: OrgUsers,
+    owner_engine: AsyncEngine,
+) -> None:
+    """A passing gate lets the move through: version 2, transition and audit rows written."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "initial_eval")
+    await seed_submission(
+        owner_engine,
+        jobs_a,
+        org_users,
+        application_id,
+        form_key="deped_qs_eval",
+        stage="initial_eval",
+        data={"criteria": QUALIFIED_CRITERIA},
+    )
+    client = await login_as("hr_admin")
+    response = await move(client, application_id, "assessment")
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "application_id": str(application_id),
+        "from_stage": "initial_eval",
+        "to_stage": "assessment",
+        "version": 2,
+        "gate_overridden": False,
+    }
+    assert await stage_and_version(owner_engine, jobs_a.org_id, application_id) == (
+        "assessment",
+        2,
+    )
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text("SELECT set_config('app.org_id', :o, true)"), {"o": str(jobs_a.org_id)}
+        )
+        transitions = (
+            await connection.execute(
+                text(
+                    "SELECT from_stage, to_stage, gate_overridden FROM stage_transitions "
+                    "WHERE application_id = :a ORDER BY at, to_stage"
+                ),
+                {"a": application_id},
+            )
+        ).all()
+        audited = (
+            await connection.execute(
+                text("SELECT data FROM audit_log WHERE action = 'application.move'")
+            )
+        ).scalar_one()
+    assert {(t.from_stage, t.to_stage) for t in transitions} == {
+        (None, "applied"),
+        ("initial_eval", "assessment"),
+    }
+    assert audited == {
+        "from_stage": "initial_eval",
+        "to_stage": "assessment",
+        "gate_overridden": False,
+        "reason": None,
+    }
+
+
+async def test_disallowed_transition_422(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """A target outside the stage's transitions is 422 transition_not_allowed."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "applied")
+    client = await login_as("hr_admin")
+    response = await move(client, application_id, "ranking")
+    assert (response.status_code, error_code(response)) == (422, "transition_not_allowed")
+
+
+async def test_gate_failed_422_with_reasons(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """No submissions: the gate fails and the reasons are listed."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "initial_eval")
+    client = await login_as("hr_admin")
+    response = await move(client, application_id, "assessment")
+    assert (response.status_code, error_code(response)) == (422, "gate_failed")
+    assert response.json()["error"]["details"]["reasons"] == [
+        "No submissions for form 'deped_qs_eval'"
+    ]
+    # Nothing changed.
+    assert await stage_and_version(owner_engine, jobs_a.org_id, application_id) == (
+        "initial_eval",
+        1,
+    )
+
+
+async def test_backward_move_skips_gate(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """Waitlist to ranking is not a forward move, so no gate is evaluated."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "waitlist")
+    client = await login_as("recruiter")
+    response = await move(client, application_id, "ranking")
+    assert response.status_code == 200, response.text
+    assert response.json()["gate_overridden"] is False
+
+
+async def test_reject_needs_reason_and_permission(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """Reject needs application.reject (403) and a non-blank reason (422)."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "applied")
+    evaluator = await login_as("evaluator")
+    denied = await move(evaluator, application_id, "not_selected", reason="No")
+    assert (denied.status_code, error_code(denied)) == (403, "missing_permission")
+    recruiter = await login_as("recruiter")
+    blank = await move(recruiter, application_id, "not_selected", reason="   ")
+    assert (blank.status_code, error_code(blank)) == (422, "reason_required")
+    accepted = await move(recruiter, application_id, "not_selected", reason="Not qualified")
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["to_stage"] == "not_selected"
+
+
+async def test_withdraw_reason_optional(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """Withdrawing on behalf needs no reason and ignores the stage roles."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "initial_eval")
+    client = await login_as("recruiter")
+    response = await move(client, application_id, "withdrawn")
+    assert response.status_code == 200, response.text
+
+
+async def test_stage_role_not_allowed_403(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """A recruiter holds application.move but not a role listed on initial_eval."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "initial_eval")
+    client = await login_as("recruiter")
+    response = await move(client, application_id, "assessment")
+    assert (response.status_code, error_code(response)) == (403, "stage_role_not_allowed")
+
+
+async def test_out_of_scope_403(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """A hiring manager (assigned scope) may not move an application of a job they are not on."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "applied", tech=True)
+    client = await login_as("hiring_manager")
+    response = await move(client, application_id, "app_review")
+    assert (response.status_code, error_code(response)) == (403, "out_of_scope")
+
+
+async def test_other_org_application_404(
+    login_as: LoginAs, jobs_a: SeededJobs, jobs_b: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """RLS hides another org's application: 404 not_found."""
+    application_id, _ = await seed_application(owner_engine, jobs_b, "applied")
+    client = await login_as("hr_admin")
+    response = await move(client, application_id, "initial_eval")
+    assert (response.status_code, error_code(response)) == (404, "not_found")
+
+
+async def test_stale_version_409(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """A wrong expected_version is 409 version_conflict and changes nothing."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "waitlist")
+    client = await login_as("recruiter")
+    response = await move(client, application_id, "ranking", version=7)
+    assert (response.status_code, error_code(response)) == (409, "version_conflict")
+    assert await stage_and_version(owner_engine, jobs_a.org_id, application_id) == ("waitlist", 1)
+
+
+async def test_override_gate_requires_permission_and_reason(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """On a failing gate the override needs application.override_gate and a reason."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "assessment")
+    recruiter = await login_as("recruiter")
+    denied = await move(recruiter, application_id, "ranking", override_gate=True, reason="Ok")
+    assert (denied.status_code, error_code(denied)) == (403, "missing_permission")
+    hr_admin = await login_as("hr_admin")
+    blank = await move(hr_admin, application_id, "ranking", override_gate=True, reason=" ")
+    assert (blank.status_code, error_code(blank)) == (422, "override_reason_required")
+    missing = await move(hr_admin, application_id, "ranking", override_gate=True)
+    assert (missing.status_code, error_code(missing)) == (422, "override_reason_required")
+
+
+async def test_override_gate_recorded(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """An overridden failing gate records gate_overridden and the reason in transition and audit."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "assessment")
+    client = await login_as("hr_admin")
+    response = await move(
+        client, application_id, "ranking", override_gate=True, reason="Panel waived it"
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["gate_overridden"] is True
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text("SELECT set_config('app.org_id', :o, true)"), {"o": str(jobs_a.org_id)}
+        )
+        overridden = (
+            await connection.execute(
+                text(
+                    "SELECT gate_overridden, reason FROM stage_transitions "
+                    "WHERE application_id = :a AND to_stage = 'ranking'"
+                ),
+                {"a": application_id},
+            )
+        ).one()
+        audited = (
+            await connection.execute(
+                text("SELECT data FROM audit_log WHERE action = 'application.move'")
+            )
+        ).scalar_one()
+    assert (overridden.gate_overridden, overridden.reason) == (True, "Panel waived it")
+    assert audited["gate_overridden"] is True
+    assert audited["reason"] == "Panel waived it"
+
+
+async def test_override_flag_ignored_when_gate_passes(
+    login_as: LoginAs, jobs_a: SeededJobs, org_users: OrgUsers, owner_engine: AsyncEngine
+) -> None:
+    """A passing gate needs no override permission and records gate_overridden=false."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "assessment")
+    await seed_submission(
+        owner_engine,
+        jobs_a,
+        org_users,
+        application_id,
+        form_key="deped_assessment",
+        stage="assessment",
+        data={"education": 80},
+    )
+    client = await login_as("recruiter")
+    response = await move(client, application_id, "ranking", override_gate=True)
+    assert response.status_code == 200, response.text
+    assert response.json()["gate_overridden"] is False
+
+
+async def test_move_from_terminal_rejected(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """A hired application has no transitions: 422 transition_not_allowed."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "hired")
+    client = await login_as("hr_admin")
+    response = await move(client, application_id, "ranking")
+    assert (response.status_code, error_code(response)) == (422, "transition_not_allowed")
+
+
+async def test_allowed_moves_for_filters_and_flags_gate(
+    login_as: LoginAs,
+    jobs_a: SeededJobs,
+    org_users: OrgUsers,
+    owner_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+) -> None:
+    """The hint lists permitted targets with gate_ok (forward only) and requires_reason."""
+    application_id, version_id = await seed_application(owner_engine, jobs_a, "initial_eval")
+    async with session_factory_for(app_engine)() as session, session.begin():
+        await set_org_context(session, jobs_a.org_id)
+        loaded = await pipelines.get_version(session, version_id)
+        application = await applications_service.applications_repository.get_application_for_update(
+            session, application_id
+        )
+        assert application is not None
+        hr_admin = await load_principal(
+            session, org_users[("a", "hr_admin")].user_id, jobs_a.org_id
+        )
+        recruiter = await load_principal(
+            session, org_users[("a", "recruiter")].user_id, jobs_a.org_id
+        )
+        evaluator = await load_principal(
+            session, org_users[("a", "evaluator")].user_id, jobs_a.org_id
+        )
+    hints = applications_service.allowed_moves_for(hr_admin, loaded, application, {})
+    assert [(m.to_stage, m.requires_reason, m.gate_ok) for m in hints] == [
+        ("assessment", False, False),
+        ("not_selected", True, None),
+        ("withdrawn", False, None),
+    ]
+    assert hints[0].name == "Assessment"
+    # Passing submissions flip gate_ok.
+    passing = {"deped_qs_eval": [{"criteria": QUALIFIED_CRITERIA}]}
+    flipped = applications_service.allowed_moves_for(hr_admin, loaded, application, passing)
+    assert flipped[0].gate_ok is True
+    # A recruiter fails the stage role check for forward and reject moves, keeps withdraw.
+    assert [
+        m.to_stage
+        for m in applications_service.allowed_moves_for(recruiter, loaded, application, {})
+    ] == ["withdrawn"]
+    # An evaluator holds no move permission at all.
+    assert applications_service.allowed_moves_for(evaluator, loaded, application, {}) == []
+
+
+async def test_concurrent_moves_one_wins(
+    jobs_a: SeededJobs,
+    org_users: OrgUsers,
+    owner_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+) -> None:
+    """Two sessions race on the same version: the second waits on FOR UPDATE, then conflicts."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "waitlist")
+    factory = session_factory_for(app_engine)
+    user_id = org_users[("a", "recruiter")].user_id
+
+    async def wait_until_a_lock_is_awaited() -> None:
+        """Poll pg_locks until some backend waits for a lock (the second mover)."""
+        async with owner_engine.connect() as connection:
+            for _ in range(200):
+                waiting = (
+                    await connection.execute(
+                        text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+                    )
+                ).scalar_one()
+                if waiting:
+                    return
+                await asyncio.sleep(0.05)
+        raise AssertionError("the second mover never blocked on the row lock")
+
+    first_holds_lock = asyncio.Event()
+
+    async def attempt(hold_until_contended: bool) -> MoveResult:
+        """Run one move in its own session and transaction (own connection, app role)."""
+        async with factory() as session, session.begin():
+            principal = await load_principal(session, user_id, jobs_a.org_id)
+            result = await moves_service.move_application(
+                session,
+                principal,
+                application_id=application_id,
+                to_stage="ranking",
+                expected_version=1,
+                reason=None,
+            )
+            # Keep the lock until the other session is provably waiting for it.
+            if hold_until_contended:
+                first_holds_lock.set()
+                await wait_until_a_lock_is_awaited()
+            return result
+
+    first = asyncio.create_task(attempt(True))
+    # The second session starts only once the first holds the row lock.
+    await first_holds_lock.wait()
+    second = asyncio.create_task(attempt(False))
+    results = await asyncio.gather(first, second, return_exceptions=True)
+    assert sorted(type(r).__name__ for r in results) == ["Conflict", "MoveResult"]
+    assert isinstance(results[1], Conflict)
+    assert await transition_count(owner_engine, jobs_a.org_id, application_id) == 2
+
+
+async def transition_count(owner_engine: AsyncEngine, org_id: UUID, application_id: UUID) -> int:
+    """Number of stage_transitions rows of the application."""
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text("SELECT set_config('app.org_id', :o, true)"), {"o": str(org_id)}
+        )
+        return (
+            await connection.execute(
+                text("SELECT count(*) FROM stage_transitions WHERE application_id = :a"),
+                {"a": application_id},
+            )
+        ).scalar_one()

@@ -1,5 +1,8 @@
 """Applications: creation pinned to the job's pipeline version, with the initial transition."""
 
+from collections.abc import Mapping, Sequence
+from typing import Any
+
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -7,16 +10,29 @@ from openflow.core import audit
 from openflow.core.authz import Principal
 from openflow.core.db import violated_constraint
 from openflow.core.errors import AppError, Conflict, Forbidden, NotFound
+from openflow.engine.gates import evaluate_gate
+from openflow.engine.validate import allowed_targets, forward_targets
+from openflow.models.application import Application
 from openflow.repositories import applications as applications_repository
 from openflow.repositories import candidates as candidates_repository
 from openflow.repositories import jobs as jobs_repository
 from openflow.repositories import transitions as transitions_repository
 from openflow.schemas.applications import ApplicationCreate, ApplicationOut
+from openflow.schemas.moves import AllowedMove
 from openflow.services import scope
+from openflow.services.moves import (
+    REJECT_STAGE,
+    current_gate,
+    permission_for_target,
+    stage_role_allows,
+)
+from openflow.services.pipelines import LoadedVersion
 
 START_STAGE_KEY = "applied"
 DUPLICATE_APPLICATION_CONSTRAINT = "applications_job_id_candidate_id_key"
 VIEW_PERMISSION = "application.view"
+# Labels of the system stages, which the definition does not name.
+SYSTEM_STAGE_NAMES = {"hired": "Hired", "not_selected": "Not selected", "withdrawn": "Withdrawn"}
 
 
 async def create_application(
@@ -75,3 +91,43 @@ async def create_application(
         data={"job_id": str(job.id), "candidate_id": str(body.candidate_id)},
     )
     return ApplicationOut.model_validate(application)
+
+
+def allowed_moves_for(
+    principal: Principal,
+    loaded_version: LoadedVersion,
+    application: Application,
+    submissions: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> list[AllowedMove]:
+    """The moves this principal could attempt from the application's stage (UI hint).
+
+    Filters by permission and stage role. The scope of the permission is not evaluated here
+    (it needs a query); move_application still enforces it, so a hint can be optimistic.
+    """
+    definition = loaded_version.definition
+    stage_key = application.current_stage_key
+    stage_names = {stage.key: stage.name for stage in definition.stages}
+    stage_order = [stage.key for stage in definition.stages]
+    gate = current_gate(definition, stage_key)
+    forward = forward_targets(definition, stage_key)
+    # One gate evaluation shared by every forward target.
+    gate_passed = evaluate_gate(gate, submissions).passed if gate is not None else None
+    moves: list[AllowedMove] = []
+    # Pipeline order first, then the system stages alphabetically.
+    for target in sorted(
+        allowed_targets(definition, stage_key),
+        key=lambda key: (stage_order.index(key) if key in stage_order else len(stage_order), key),
+    ):
+        if not principal.has(permission_for_target(target)):
+            continue
+        if not stage_role_allows(principal, definition, stage_key, target):
+            continue
+        moves.append(
+            AllowedMove(
+                to_stage=target,
+                name=stage_names.get(target) or SYSTEM_STAGE_NAMES.get(target, target),
+                requires_reason=target == REJECT_STAGE,
+                gate_ok=gate_passed if target in forward else None,
+            )
+        )
+    return moves
