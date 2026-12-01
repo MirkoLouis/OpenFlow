@@ -53,10 +53,6 @@ target-version = "py314"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
 
-[tool.ruff.lint.per-file-ignores]
-# Fixtures imported from test_rls.py are used as test parameters (pytest idiom).
-"tests/test_engine_rls.py" = ["F811"]
-
 [tool.pyright]
 include = ["openflow"]
 pythonVersion = "3.14"

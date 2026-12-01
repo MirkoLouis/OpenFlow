@@ -11,16 +11,7 @@ from openflow.core.db import session_factory_for, set_org_context
 from openflow.core.errors import NotFound
 from openflow.engine.seeds import load_seed_pipelines
 from openflow.services.pipelines import clear_version_cache, get_version
-from tests.conftest import SeededUser
-
-# Imported fixtures (owner_conn, app_conn, two_orgs) are defined in test_rls.py.
-from tests.test_rls import (  # noqa: F401
-    TwoOrgs,
-    app_conn,
-    owner_conn,
-    set_context,
-    two_orgs,
-)
+from tests.conftest import SeededUser, TwoOrgs, set_context
 
 # Immutable tables with one harmless UPDATE each (the trigger fires before any value check).
 IMMUTABLE_UPDATES = {

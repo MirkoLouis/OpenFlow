@@ -15,7 +15,7 @@ import pytest
 import pytest_asyncio
 from alembic.config import Config
 from sqlalchemy import make_url, text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from alembic import command
 from openflow.core.config import Settings
@@ -422,3 +422,205 @@ async def seed_submission(
                 "v": jobs.deped_version_id,
             },
         )
+
+
+# --- shared RLS fixtures (two committed orgs, owner/app connections) ---
+
+SET_CONTEXT_SQL = text("SELECT set_config('app.org_id', :org_id, true)")
+
+
+@dataclass
+class TwoOrgs:
+    """Identifiers of the two seeded orgs and their sessions."""
+
+    a: UUID
+    b: UUID
+    token_hash_a: bytes
+    token_hash_b: bytes
+    user_b: UUID
+    role_b: UUID
+    # Org B's engine rows by name: template, version, form, job, candidate, application.
+    engine_b: dict[str, UUID]
+    user_a: UUID
+    engine_a: dict[str, UUID]
+
+
+async def set_context(connection: AsyncConnection, org_id: UUID) -> None:
+    """Bind app.org_id for the current transaction."""
+    await connection.execute(SET_CONTEXT_SQL, {"org_id": str(org_id)})
+
+
+@pytest_asyncio.fixture
+async def owner_conn(
+    owner_engine: AsyncEngine, migrated_db: None
+) -> AsyncIterator[AsyncConnection]:
+    """Owner connection inside a transaction that is rolled back at the end."""
+    async with owner_engine.connect() as connection:
+        transaction = await connection.begin()
+        yield connection
+        await transaction.rollback()
+
+
+@pytest_asyncio.fixture
+async def app_conn(app_engine: AsyncEngine, migrated_db: None) -> AsyncIterator[AsyncConnection]:
+    """App-role connection inside a transaction that is rolled back at the end."""
+    async with app_engine.connect() as connection:
+        transaction = await connection.begin()
+        yield connection
+        await transaction.rollback()
+
+
+async def seed_engine_rows(
+    connection: AsyncConnection, params: dict[str, object]
+) -> dict[str, UUID]:
+    """Insert one row per engine table for the org in `params` (context already set)."""
+    ids: dict[str, UUID] = {}
+    ids["template"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO pipeline_templates (org_id, kind, name) "
+                "VALUES (:org, 'pipeline', 'T') RETURNING id"
+            ),
+            params,
+        )
+    ).scalar_one()
+    ids["version"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO pipeline_versions (org_id, template_id, version, definition) "
+                "VALUES (:org, :template, 1, '{}') RETURNING id"
+            ),
+            params | ids,
+        )
+    ).scalar_one()
+    ids["form"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO form_definitions "
+                "(org_id, pipeline_version_id, key, title, json_schema, ui_schema) "
+                "VALUES (:org, :version, 'f', 'F', '{}', '{}') RETURNING id"
+            ),
+            params | ids,
+        )
+    ).scalar_one()
+    ids["job"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO jobs (org_id, title, pipeline_version_id) "
+                "VALUES (:org, 'J', :version) RETURNING id"
+            ),
+            params | ids,
+        )
+    ).scalar_one()
+    await connection.execute(
+        text("INSERT INTO job_team (job_id, user_id, org_id) VALUES (:job, :user, :org)"),
+        params | ids,
+    )
+    ids["candidate"] = (
+        await connection.execute(
+            text("INSERT INTO candidates (org_id, full_name) VALUES (:org, 'C') RETURNING id"),
+            params,
+        )
+    ).scalar_one()
+    ids["application"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO applications "
+                "(org_id, job_id, candidate_id, pipeline_version_id, current_stage_key) "
+                "VALUES (:org, :job, :candidate, :version, 'applied') RETURNING id"
+            ),
+            params | ids,
+        )
+    ).scalar_one()
+    await connection.execute(
+        text(
+            "INSERT INTO stage_transitions (org_id, application_id, to_stage) "
+            "VALUES (:org, :application, 'applied')"
+        ),
+        params | ids,
+    )
+    await connection.execute(
+        text(
+            "INSERT INTO form_submissions "
+            "(org_id, application_id, stage_key, form_definition_id, evaluator_id, data) "
+            "VALUES (:org, :application, 'applied', :form, :user, '{}')"
+        ),
+        params | ids,
+    )
+    return ids
+
+
+async def seed_one_org(
+    connection: AsyncConnection, slug: str
+) -> tuple[UUID, bytes, UUID, UUID, dict[str, UUID]]:
+    """Seed one org and one row per org-scoped table inside the current transaction."""
+    org_id = (await connection.execute(text("SELECT uuidv7()"))).scalar_one()
+    await set_context(connection, org_id)
+    params = {"org": org_id, "slug": slug, "token": slug.encode() * 4}
+    await connection.execute(
+        text("INSERT INTO orgs (id, name, slug) VALUES (:org, :slug, :slug)"), params
+    )
+    user_id = (
+        await connection.execute(
+            text(
+                "INSERT INTO users (org_id, email, display_name, password_hash) "
+                "VALUES (:org, :slug || '-owner@example.com', 'Owner', 'hash') RETURNING id"
+            ),
+            params,
+        )
+    ).scalar_one()
+    role_id = (
+        await connection.execute(
+            text(
+                "INSERT INTO roles (org_id, key, name) VALUES (:org, 'owner', 'Owner') RETURNING id"
+            ),
+            params,
+        )
+    ).scalar_one()
+    params |= {"user": user_id, "role": role_id}
+    await connection.execute(
+        text(
+            "INSERT INTO role_grants (role_id, org_id, permission_key, scope) "
+            "VALUES (:role, :org, 'job.view', 'all')"
+        ),
+        params,
+    )
+    await connection.execute(
+        text("INSERT INTO user_roles (user_id, role_id, org_id) VALUES (:user, :role, :org)"),
+        params,
+    )
+    await connection.execute(
+        text(
+            "INSERT INTO sessions (org_id, user_id, token_hash, expires_at) "
+            "VALUES (:org, :user, :token, now() + interval '1 hour')"
+        ),
+        params,
+    )
+    await connection.execute(
+        text(
+            "INSERT INTO audit_log (org_id, actor_id, action, entity_type) "
+            "VALUES (:org, :user, 'seed', 'org')"
+        ),
+        params,
+    )
+    engine_ids = await seed_engine_rows(connection, params)
+    return org_id, params["token"], user_id, role_id, engine_ids
+
+
+@pytest_asyncio.fixture
+async def two_orgs(owner_engine: AsyncEngine, migrated_db: None) -> TwoOrgs:
+    """Commit orgs A and B, each with one row in every org-scoped table."""
+    async with owner_engine.begin() as connection:
+        org_a, token_a, user_a, _, engine_a = await seed_one_org(connection, "a")
+        org_b, token_b, user_b, role_b, engine_b = await seed_one_org(connection, "b")
+    return TwoOrgs(
+        a=org_a,
+        b=org_b,
+        token_hash_a=token_a,
+        token_hash_b=token_b,
+        user_b=user_b,
+        role_b=role_b,
+        engine_b=engine_b,
+        user_a=user_a,
+        engine_a=engine_a,
+    )
