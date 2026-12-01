@@ -42,3 +42,7 @@ All tooling runs inside the Nix dev shell: prefix with `nix develop -c`.
 - Cross-cutting concerns (errors, logging, audit, db, security) live in `core/`.
 - Error shape: `{"error": {"code", "message", "details"}}`.
 - Branch + PR workflow, Conventional Commits; never push or commit to main without explicit approval.
+
+## Pull requests
+
+- The "AI disclosure" section of every PR links `AI_DISCLOSURE.md` (this project is developed entirely by AI agents); the template in `.github/pull_request_template.md` has it.
