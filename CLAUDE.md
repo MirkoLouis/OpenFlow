@@ -42,3 +42,11 @@ All tooling runs inside the Nix dev shell: prefix with `nix develop -c`.
 - Cross-cutting concerns (errors, logging, audit, db, security) live in `core/`.
 - Error shape: `{"error": {"code", "message", "details"}}`.
 - Branch + PR workflow, Conventional Commits; never push or commit to main without explicit approval.
+
+## Pull requests
+
+- Commits carry only `Co-Authored-By`, with no session link. Each agent session adds one row (date, link, work) to the "Agent sessions" table in `AI_DISCLOSURE.md`.
+- Every PR description has the `## AI Disclosure` section from `.github/pull_request_template.md`. Tick the first box; leave the review box for the repository owner. The note says how AI was used and links `AI_DISCLOSURE.md`.
+- New ADRs and design docs end with an `## AI Assistance` section with these boxes:
+  - `- [x] AI was used to draft parts of this proposal.`
+  - `- [ ] I validated assumptions, tradeoffs, and final recommendations.` (the owner ticks this one)

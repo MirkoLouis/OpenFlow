@@ -1,0 +1,41 @@
+# AI disclosure
+
+OpenFlow is built with AI coding agents (Claude Code, Anthropic Claude models).
+They write the specs, plans, code, tests, migrations, configuration and docs.
+The repository owner directs the work, makes the decisions, reviews every pull
+request, and takes full responsibility for what is merged. Once merged, the
+code is held to the same security and quality standards as hand-written code.
+
+## Where it is disclosed
+
+- **Pull requests:** every description has an `## AI Disclosure` section (see
+  `.github/pull_request_template.md`) with a note on how AI was used. The
+  review checkbox is ticked by the repository owner, not by an agent.
+- **ADRs and design docs:** new ones in `docs/decisions/` and
+  `docs/superpowers/` carry an `## AI Assistance` section.
+- **Commits:** AI-written commits carry a `Co-Authored-By` trailer naming the
+  model.
+- **Agent sessions:** the Claude Code sessions that produced the work are
+  listed below. Commits and pull requests do not link them.
+
+## How AI output is checked
+
+- Changes land only through pull requests; nothing is pushed to `main`
+  directly.
+- Each task is implemented test-first, then a separate agent reviews it for
+  spec compliance and code quality. A whole-branch spec review runs before
+  the pull request opens.
+- Automated checks: `pytest` (including row-level-security isolation tests
+  against a real PostgreSQL), `ruff`, `pyright`, `vitest`, `tsc`, `eslint`,
+  and `nix flake check`.
+- Decisions made during implementation are recorded as ADRs in
+  `docs/decisions/`. Mistakes caught in review are listed in each phase's
+  retro note there.
+
+## Agent sessions
+
+| Date | Session | Work |
+|---|---|---|
+| 2026-12-01 | https://claude.ai/code/session_011MzDBrWcvp6ufGeBQqFJTq | Phase 1 foundation (PR #1) and this AI disclosure (PR #2) |
+
+Format based on https://ai-disclosure.trueberryless.org/.
