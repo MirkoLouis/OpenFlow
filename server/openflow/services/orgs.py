@@ -15,6 +15,7 @@ from openflow.core.security import hash_password
 from openflow.repositories import orgs as orgs_repository
 from openflow.repositories import roles as roles_repository
 from openflow.repositories import users as users_repository
+from openflow.services.pipelines import install_seed_pipelines
 from openflow.services.roles import OWNER_ROLE_KEY, create_preset_roles
 
 SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -85,6 +86,8 @@ async def insert_org_rows(
         display_name=owner_display_name,
         password_hash=hash_password(owner_password),
     )
+    # Built-in pipelines come after the presets: their role keys are validated against them.
+    await install_seed_pipelines(session, org_id, owner_user_id)
     await roles_repository.assign_role(
         session, org_id=org_id, user_id=owner_user_id, role_id=role_ids[OWNER_ROLE_KEY]
     )

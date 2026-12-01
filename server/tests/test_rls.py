@@ -23,6 +23,15 @@ ORG_SCOPED_TABLES = [
     "user_roles",
     "sessions",
     "audit_log",
+    "pipeline_templates",
+    "pipeline_versions",
+    "form_definitions",
+    "jobs",
+    "job_team",
+    "candidates",
+    "applications",
+    "stage_transitions",
+    "form_submissions",
 ]
 
 SET_CONTEXT_SQL = text("SELECT set_config('app.org_id', :org_id, true)")
@@ -38,6 +47,10 @@ class TwoOrgs:
     token_hash_b: bytes
     user_b: UUID
     role_b: UUID
+    # Org B's engine rows by name: template, version, form, job, candidate, application.
+    engine_b: dict[str, UUID]
+    user_a: UUID
+    engine_a: dict[str, UUID]
 
 
 async def set_context(connection: AsyncConnection, org_id: UUID) -> None:
@@ -87,7 +100,89 @@ async def app_conn(app_engine: AsyncEngine, migrated_db: None) -> AsyncIterator[
         await transaction.rollback()
 
 
-async def seed_one_org(connection: AsyncConnection, slug: str) -> tuple[UUID, bytes, UUID, UUID]:
+async def seed_engine_rows(
+    connection: AsyncConnection, params: dict[str, object]
+) -> dict[str, UUID]:
+    """Insert one row per engine table for the org in `params` (context already set)."""
+    ids: dict[str, UUID] = {}
+    ids["template"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO pipeline_templates (org_id, kind, name) "
+                "VALUES (:org, 'pipeline', 'T') RETURNING id"
+            ),
+            params,
+        )
+    ).scalar_one()
+    ids["version"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO pipeline_versions (org_id, template_id, version, definition) "
+                "VALUES (:org, :template, 1, '{}') RETURNING id"
+            ),
+            params | ids,
+        )
+    ).scalar_one()
+    ids["form"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO form_definitions "
+                "(org_id, pipeline_version_id, key, title, json_schema, ui_schema) "
+                "VALUES (:org, :version, 'f', 'F', '{}', '{}') RETURNING id"
+            ),
+            params | ids,
+        )
+    ).scalar_one()
+    ids["job"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO jobs (org_id, title, pipeline_version_id) "
+                "VALUES (:org, 'J', :version) RETURNING id"
+            ),
+            params | ids,
+        )
+    ).scalar_one()
+    await connection.execute(
+        text("INSERT INTO job_team (job_id, user_id, org_id) VALUES (:job, :user, :org)"),
+        params | ids,
+    )
+    ids["candidate"] = (
+        await connection.execute(
+            text("INSERT INTO candidates (org_id, full_name) VALUES (:org, 'C') RETURNING id"),
+            params,
+        )
+    ).scalar_one()
+    ids["application"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO applications "
+                "(org_id, job_id, candidate_id, pipeline_version_id, current_stage_key) "
+                "VALUES (:org, :job, :candidate, :version, 'applied') RETURNING id"
+            ),
+            params | ids,
+        )
+    ).scalar_one()
+    await connection.execute(
+        text(
+            "INSERT INTO stage_transitions (org_id, application_id, to_stage) "
+            "VALUES (:org, :application, 'applied')"
+        ),
+        params | ids,
+    )
+    await connection.execute(
+        text(
+            "INSERT INTO form_submissions "
+            "(org_id, application_id, stage_key, form_definition_id, evaluator_id, data) "
+            "VALUES (:org, :application, 'applied', :form, :user, '{}')"
+        ),
+        params | ids,
+    )
+    return ids
+
+
+async def seed_one_org(
+    connection: AsyncConnection, slug: str
+) -> tuple[UUID, bytes, UUID, UUID, dict[str, UUID]]:
     """Seed one org and one row per org-scoped table inside the current transaction."""
     org_id = (await connection.execute(text("SELECT uuidv7()"))).scalar_one()
     await set_context(connection, org_id)
@@ -138,17 +233,26 @@ async def seed_one_org(connection: AsyncConnection, slug: str) -> tuple[UUID, by
         ),
         params,
     )
-    return org_id, params["token"], user_id, role_id
+    engine_ids = await seed_engine_rows(connection, params)
+    return org_id, params["token"], user_id, role_id, engine_ids
 
 
 @pytest_asyncio.fixture
 async def two_orgs(owner_engine: AsyncEngine, migrated_db: None) -> TwoOrgs:
     """Commit orgs A and B, each with one row in every org-scoped table."""
     async with owner_engine.begin() as connection:
-        org_a, token_a, _, _ = await seed_one_org(connection, "a")
-        org_b, token_b, user_b, role_b = await seed_one_org(connection, "b")
+        org_a, token_a, user_a, _, engine_a = await seed_one_org(connection, "a")
+        org_b, token_b, user_b, role_b, engine_b = await seed_one_org(connection, "b")
     return TwoOrgs(
-        a=org_a, b=org_b, token_hash_a=token_a, token_hash_b=token_b, user_b=user_b, role_b=role_b
+        a=org_a,
+        b=org_b,
+        token_hash_a=token_a,
+        token_hash_b=token_b,
+        user_b=user_b,
+        role_b=role_b,
+        engine_b=engine_b,
+        user_a=user_a,
+        engine_a=engine_a,
     )
 
 
@@ -217,7 +321,13 @@ async def test_delete_other_org_affects_zero_rows(
 # Tenant column per table (orgs is keyed on its own id); fixed allowlist, never from input.
 TENANT_COLUMN = {table: ("id" if table == "orgs" else "org_id") for table in ORG_SCOPED_TABLES}
 # The app role may only read and append audit_log, so UPDATE and DELETE are permission errors.
-APPEND_ONLY_TABLES = {"audit_log"}
+APPEND_ONLY_TABLES = {
+    "audit_log",
+    "pipeline_templates",
+    "pipeline_versions",
+    "form_definitions",
+    "stage_transitions",
+}
 WRITABLE_TABLES = [table for table in ORG_SCOPED_TABLES if table not in APPEND_ONLY_TABLES]
 
 # One INSERT per table that carries org B's identifiers; run under org A's context.
@@ -242,6 +352,35 @@ INSERT_FOR_OTHER_ORG = {
         "INSERT INTO audit_log (org_id, actor_id, action, entity_type) "
         "VALUES (:b, :user_b, 'x', 'org')"
     ),
+    "pipeline_templates": (
+        "INSERT INTO pipeline_templates (org_id, kind, name) VALUES (:b, 'pipeline', 'x')"
+    ),
+    "pipeline_versions": (
+        "INSERT INTO pipeline_versions (org_id, template_id, version, definition) "
+        "VALUES (:b, :template_b, 2, '{}')"
+    ),
+    "form_definitions": (
+        "INSERT INTO form_definitions "
+        "(org_id, pipeline_version_id, key, title, json_schema, ui_schema) "
+        "VALUES (:b, :version_b, 'x', 'x', '{}', '{}')"
+    ),
+    "jobs": ("INSERT INTO jobs (org_id, title, pipeline_version_id) VALUES (:b, 'x', :version_b)"),
+    "job_team": "INSERT INTO job_team (job_id, user_id, org_id) VALUES (:job_b, :user_b, :b)",
+    "candidates": "INSERT INTO candidates (org_id, full_name) VALUES (:b, 'x')",
+    "applications": (
+        "INSERT INTO applications "
+        "(org_id, job_id, candidate_id, pipeline_version_id, current_stage_key) "
+        "VALUES (:b, :job_b, :candidate_b, :version_b, 'applied')"
+    ),
+    "stage_transitions": (
+        "INSERT INTO stage_transitions (org_id, application_id, to_stage) "
+        "VALUES (:b, :application_b, 'x')"
+    ),
+    "form_submissions": (
+        "INSERT INTO form_submissions "
+        "(org_id, application_id, stage_key, form_definition_id, evaluator_id, data) "
+        "VALUES (:b, :application_b, 'x', :form_b, :user_b, '{}')"
+    ),
 }
 
 
@@ -252,6 +391,7 @@ def other_org_params(orgs: TwoOrgs) -> dict[str, object]:
         "b": orgs.b,
         "user_b": orgs.user_b,
         "role_b": orgs.role_b,
+        **{f"{name}_b": value for name, value in orgs.engine_b.items()},
         "new_org": UUID(int=orgs.b.int ^ 1),
     }
 

@@ -185,7 +185,10 @@ async def test_preset_grants_include_dependencies_in_database(owner_session: Asy
 
 async def test_create_org_writes_audit_row(owner_session: AsyncSession) -> None:
     created = await make_org(owner_session)
-    result = await owner_session.execute(text("SELECT * FROM audit_log"))
+    # Seed installs write their own audit rows; this test covers the org.create one.
+    result = await owner_session.execute(
+        text("SELECT * FROM audit_log WHERE action = 'org.create'")
+    )
     row = result.one()
     assert row.action == "org.create"
     assert row.entity_type == "org"
