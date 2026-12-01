@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import CITEXT
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -14,9 +14,11 @@ class User(Base):
     """A person belonging to one org; email is globally unique and case-insensitive."""
 
     __tablename__ = "users"
+    # Target of composite same-org foreign keys; also serves org_id lookups.
+    __table_args__ = (UniqueConstraint("org_id", "id"),)
 
     id: Mapped[UUID] = uuid_primary_key()
-    org_id: Mapped[UUID] = org_id_column()
+    org_id: Mapped[UUID] = org_id_column(index=False)
     email: Mapped[str] = mapped_column(CITEXT, unique=True)
     display_name: Mapped[str]
     password_hash: Mapped[str]

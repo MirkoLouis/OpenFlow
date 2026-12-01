@@ -11,7 +11,7 @@ from uuid import UUID
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 # Fixed allowlist of org-scoped tables (asserted equal to the database below).
@@ -36,6 +36,8 @@ class TwoOrgs:
     b: UUID
     token_hash_a: bytes
     token_hash_b: bytes
+    user_b: UUID
+    role_b: UUID
 
 
 async def set_context(connection: AsyncConnection, org_id: UUID) -> None:
@@ -85,7 +87,7 @@ async def app_conn(app_engine: AsyncEngine, migrated_db: None) -> AsyncIterator[
         await transaction.rollback()
 
 
-async def seed_one_org(connection: AsyncConnection, slug: str) -> tuple[UUID, bytes]:
+async def seed_one_org(connection: AsyncConnection, slug: str) -> tuple[UUID, bytes, UUID, UUID]:
     """Seed one org and one row per org-scoped table inside the current transaction."""
     org_id = (await connection.execute(text("SELECT uuidv7()"))).scalar_one()
     await set_context(connection, org_id)
@@ -136,16 +138,18 @@ async def seed_one_org(connection: AsyncConnection, slug: str) -> tuple[UUID, by
         ),
         params,
     )
-    return org_id, params["token"]
+    return org_id, params["token"], user_id, role_id
 
 
 @pytest_asyncio.fixture
 async def two_orgs(owner_engine: AsyncEngine, migrated_db: None) -> TwoOrgs:
     """Commit orgs A and B, each with one row in every org-scoped table."""
     async with owner_engine.begin() as connection:
-        org_a, token_a = await seed_one_org(connection, "a")
-        org_b, token_b = await seed_one_org(connection, "b")
-    return TwoOrgs(a=org_a, b=org_b, token_hash_a=token_a, token_hash_b=token_b)
+        org_a, token_a, _, _ = await seed_one_org(connection, "a")
+        org_b, token_b, user_b, role_b = await seed_one_org(connection, "b")
+    return TwoOrgs(
+        a=org_a, b=org_b, token_hash_a=token_a, token_hash_b=token_b, user_b=user_b, role_b=role_b
+    )
 
 
 async def test_every_table_has_forced_rls(owner_conn: AsyncConnection) -> None:
@@ -165,6 +169,7 @@ async def test_org_a_cannot_read_org_b(
     # Table and column come from the fixed allowlist above, not from input.
     rows = (await app_conn.execute(text(f"SELECT {column} FROM {table}"))).scalars().all()
     assert rows
+    # Every visible row must carry org A's id.
     assert all(row == two_orgs.a for row in rows)
 
 
@@ -327,14 +332,53 @@ async def test_auth_functions_are_not_executable_by_public(owner_conn: AsyncConn
             text(
                 "SELECT p.proname, pg_get_userbyid(p.proowner) AS owner, p.prosecdef, "
                 "has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec, "
-                "has_function_privilege('openflow_app', p.oid, 'EXECUTE') AS app_exec "
+                "has_function_privilege('openflow_app', p.oid, 'EXECUTE') AS app_exec, p.proconfig "
                 "FROM pg_proc p WHERE p.proname IN ('auth_find_user', 'auth_resolve_session')"
             )
         )
     ).all()
     assert len(rows) == 2
+    # Each of the two functions must be definer-owned by the auth role and locked down.
     for row in rows:
         assert row.owner == "openflow_auth"
         assert row.prosecdef is True
         assert row.public_exec is False
         assert row.app_exec is True
+        assert row.proconfig == ["search_path=public, pg_temp"]
+
+
+# Cross-org references: RI checks bypass RLS, so composite FKs must reject them.
+CROSS_ORG_INSERTS = {
+    "sessions": (
+        "INSERT INTO sessions (org_id, user_id, token_hash, expires_at) "
+        "VALUES (:a, :user_b, 'cross-org-token', now() + interval '1 hour')"
+    ),
+    "user_roles_user": (
+        "INSERT INTO user_roles (user_id, role_id, org_id) "
+        "SELECT :user_b, id, :a FROM roles WHERE org_id = :a"
+    ),
+    "user_roles_role": (
+        "INSERT INTO user_roles (user_id, role_id, org_id) "
+        "SELECT id, :role_b, :a FROM users WHERE org_id = :a"
+    ),
+    "role_grants": (
+        "INSERT INTO role_grants (role_id, org_id, permission_key, scope) "
+        "VALUES (:role_b, :a, 'job.edit', 'all')"
+    ),
+    "audit_log": (
+        "INSERT INTO audit_log (org_id, actor_id, action, entity_type) "
+        "VALUES (:a, :user_b, 'x', 'org')"
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(CROSS_ORG_INSERTS))
+async def test_cross_org_reference_rejected_by_foreign_key(
+    app_conn: AsyncConnection, two_orgs: TwoOrgs, case: str
+) -> None:
+    """Org A context cannot insert an own-org row that references an org B user or role."""
+    await set_context(app_conn, two_orgs.a)
+    params = {"a": two_orgs.a, "user_b": two_orgs.user_b, "role_b": two_orgs.role_b}
+    # The statement text comes from the fixed CROSS_ORG_INSERTS map above.
+    with pytest.raises(IntegrityError, match="foreign key"):
+        await app_conn.execute(text(CROSS_ORG_INSERTS[case]), params)

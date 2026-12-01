@@ -25,11 +25,13 @@ def created_at_column() -> MappedColumn[datetime]:
     return mapped_column(DateTime(timezone=True), server_default=text("now()"))
 
 
-def org_id_column() -> MappedColumn[UUID]:
-    """Indexed tenant foreign key shared by every org-scoped table."""
-    return mapped_column(ForeignKey("orgs.id"), index=True)
+def org_id_column(index: bool = True) -> MappedColumn[UUID]:
+    """Tenant foreign key shared by every org-scoped table (index=False when covered)."""
+    return mapped_column(ForeignKey("orgs.id"), index=index)
 
 
+# NOTE: migrations that already shipped carry their own frozen copy of this SQL; changing
+# rls_sql only affects new migrations and never alters existing schema (needs a new migration).
 def rls_sql(table: str, column: str = "org_id") -> list[str]:
     """Statements that enable and force RLS with the org_isolation policy on `column`.
 
