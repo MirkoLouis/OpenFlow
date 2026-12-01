@@ -12,12 +12,13 @@ SELECT format('CREATE ROLE openflow_app LOGIN NOBYPASSRLS PASSWORD %L', :'app_pa
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'openflow_app')
 \gexec
 
--- Databases (CREATE DATABASE cannot run inside a DO block)
-SELECT 'CREATE DATABASE openflow OWNER openflow_owner'
+-- Databases (CREATE DATABASE cannot run inside a DO block); encoding and locale
+-- are explicit so the result does not depend on template1 or the host environment
+SELECT 'CREATE DATABASE openflow OWNER openflow_owner ENCODING ''UTF8'' TEMPLATE template0 LOCALE_PROVIDER builtin LOCALE ''C.UTF-8'''
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'openflow')
 \gexec
 
-SELECT 'CREATE DATABASE openflow_test OWNER openflow_owner'
+SELECT 'CREATE DATABASE openflow_test OWNER openflow_owner ENCODING ''UTF8'' TEMPLATE template0 LOCALE_PROVIDER builtin LOCALE ''C.UTF-8'''
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'openflow_test')
 \gexec
 

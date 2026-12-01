@@ -18,7 +18,9 @@ init_cluster() {
     local pwfile
     pwfile="$(mktemp)"
     printf '%s' "$PGSUPERPASS" >"$pwfile"
-    initdb -D "$PGDATA" --username=postgres --auth=scram-sha-256 --pwfile="$pwfile" >/dev/null
+    # Pin UTF8 + C.UTF-8 (builtin provider) so the cluster never depends on host LANG
+    initdb -D "$PGDATA" --username=postgres --auth=scram-sha-256 --pwfile="$pwfile" \
+        -E UTF8 --locale=C.UTF-8 --locale-provider=builtin --builtin-locale=C.UTF-8 >/dev/null
     rm -f "$pwfile"
 }
 
