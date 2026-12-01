@@ -1,11 +1,13 @@
 """Shared test fixtures: test DB engines, settings, HTTP client and per-test cleanup."""
 
 import asyncio
+import json
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import httpx
@@ -351,3 +353,72 @@ async def jobs_a(owner_engine: AsyncEngine, org_a: SeededUser, org_users: OrgUse
 async def jobs_b(owner_engine: AsyncEngine, org_b: SeededUser, org_users: OrgUsers) -> SeededJobs:
     """Open DepEd and Tech jobs in org B."""
     return await seed_open_jobs(owner_engine, org_b, org_users, "b")
+
+
+async def seed_application(
+    owner_engine: AsyncEngine, jobs: SeededJobs, stage: str, *, tech: bool = False
+) -> tuple[UUID, UUID]:
+    """Insert a candidate and an application at the stage; return (application id, version id)."""
+    job_id = jobs.tech_job_id if tech else jobs.deped_job_id
+    version_id = jobs.tech_version_id if tech else jobs.deped_version_id
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        await set_org_context(session, jobs.org_id)
+        candidate_id = (
+            await session.execute(
+                text(
+                    "INSERT INTO candidates (org_id, full_name, email) "
+                    "VALUES (:o, 'Ann', :e) RETURNING id"
+                ),
+                {"o": jobs.org_id, "e": f"{stage}-{tech}@c.test"},
+            )
+        ).scalar_one()
+        application_id = (
+            await session.execute(
+                text(
+                    "INSERT INTO applications "
+                    "(org_id, job_id, candidate_id, pipeline_version_id, current_stage_key) "
+                    "VALUES (:o, :j, :c, :v, :s) RETURNING id"
+                ),
+                {"o": jobs.org_id, "j": job_id, "c": candidate_id, "v": version_id, "s": stage},
+            )
+        ).scalar_one()
+        await session.execute(
+            text(
+                "INSERT INTO stage_transitions (org_id, application_id, from_stage, to_stage) "
+                "VALUES (:o, :a, NULL, 'applied')"
+            ),
+            {"o": jobs.org_id, "a": application_id},
+        )
+    return application_id, version_id
+
+
+async def seed_submission(
+    owner_engine: AsyncEngine,
+    jobs: SeededJobs,
+    users: OrgUsers,
+    application_id: UUID,
+    *,
+    form_key: str,
+    stage: str,
+    data: dict[str, Any],
+) -> None:
+    """Insert a form submission straight into the table (bypassing the submissions API)."""
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        await set_org_context(session, jobs.org_id)
+        await session.execute(
+            text(
+                "INSERT INTO form_submissions "
+                "(org_id, application_id, stage_key, form_definition_id, evaluator_id, data) "
+                "SELECT :o, :a, :s, f.id, :u, CAST(:d AS jsonb) FROM form_definitions f "
+                "WHERE f.key = :k AND f.pipeline_version_id = :v"
+            ),
+            {
+                "o": jobs.org_id,
+                "a": application_id,
+                "s": stage,
+                "u": users[("a", "evaluator")].user_id,
+                "d": json.dumps(data),
+                "k": form_key,
+                "v": jobs.deped_version_id,
+            },
+        )

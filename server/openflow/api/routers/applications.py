@@ -1,16 +1,18 @@
-"""Application endpoints: create and move."""
+"""Application endpoints: create, move and stage form submissions."""
 
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 
 from openflow.core.authz import Principal, require
 from openflow.core.db import DbSession
 from openflow.schemas.applications import ApplicationCreate, ApplicationOut
 from openflow.schemas.moves import MoveRequest, MoveResult
+from openflow.schemas.submissions import SubmissionCreate, SubmissionOut
 from openflow.services import applications as applications_service
 from openflow.services import moves as moves_service
+from openflow.services import submissions as submissions_service
 
 router = APIRouter(prefix="/applications", tags=["applications"])
 
@@ -43,3 +45,29 @@ async def move_application(
         reason=body.reason,
         override_gate=body.override_gate,
     )
+
+
+@router.post("/{application_id}/submissions", status_code=201)
+async def submit_form(
+    application_id: UUID,
+    body: SubmissionCreate,
+    response: Response,
+    session: DbSession,
+    principal: Annotated[Principal, Depends(require("evaluation.submit"))],
+) -> SubmissionOut:
+    """Submit the current stage's form: 201 when created, 200 when it updated the own row."""
+    item, created = await submissions_service.submit(session, principal, application_id, body)
+    # The default status is 201; an update of the evaluator's own row answers 200.
+    if not created:
+        response.status_code = 200
+    return item
+
+
+@router.get("/{application_id}/submissions")
+async def list_submissions(
+    application_id: UUID,
+    session: DbSession,
+    principal: Annotated[Principal, Depends(require("evaluation.view_own"))],
+) -> list[SubmissionOut]:
+    """The principal's own submissions, plus others' when view_others allows."""
+    return await submissions_service.list_submissions(session, principal, application_id)

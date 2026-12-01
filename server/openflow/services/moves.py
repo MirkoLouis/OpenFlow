@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from openflow.core import audit
 from openflow.core.authz import Principal
 from openflow.core.errors import AppError, Conflict, Forbidden, NotFound
-from openflow.engine.definition import GateCondition, PipelineDefinition
+from openflow.engine.definition import GateCondition, PipelineDefinition, StageDefinition
 from openflow.engine.gates import GateResult, evaluate_gate
 from openflow.engine.validate import allowed_targets, forward_targets, gate_forms
 from openflow.repositories import applications as applications_repository
@@ -42,12 +42,29 @@ def missing_permission(permission: str) -> Forbidden:
     )
 
 
-def stage_allowed_roles(definition: PipelineDefinition, stage_key: str) -> list[str]:
-    """The current stage's allowed_roles; empty for `applied` and unknown stages."""
+def find_stage(definition: PipelineDefinition, stage_key: str) -> StageDefinition | None:
+    """The definition's stage with the key (None for system stages and unknown keys)."""
     for stage in definition.stages:
         if stage.key == stage_key:
-            return stage.allowed_roles
-    return []
+            return stage
+    return None
+
+
+def stage_allowed_roles(definition: PipelineDefinition, stage_key: str) -> list[str]:
+    """The current stage's allowed_roles; empty for `applied` and unknown stages."""
+    stage = find_stage(definition, stage_key)
+    return stage.allowed_roles if stage else []
+
+
+def principal_holds_stage_role(
+    principal: Principal, definition: PipelineDefinition, stage_key: str
+) -> bool:
+    """True when the stage lists no roles (any role) or the principal holds a listed one."""
+    allowed_roles = stage_allowed_roles(definition, stage_key)
+    # An empty list means any role holding the permission.
+    if not allowed_roles:
+        return True
+    return bool(principal.role_keys.intersection(allowed_roles))
 
 
 def stage_role_allows(
@@ -57,19 +74,13 @@ def stage_role_allows(
     # Withdrawing on behalf is never stage-restricted.
     if to_stage == WITHDRAW_STAGE:
         return True
-    allowed_roles = stage_allowed_roles(definition, stage_key)
-    # An empty list means any role holding the permission.
-    if not allowed_roles:
-        return True
-    return bool(principal.role_keys.intersection(allowed_roles))
+    return principal_holds_stage_role(principal, definition, stage_key)
 
 
 def current_gate(definition: PipelineDefinition, stage_key: str) -> GateCondition | None:
     """The exit gate of the stage (None for `applied`, terminals and gate-less stages)."""
-    for stage in definition.stages:
-        if stage.key == stage_key:
-            return stage.gate
-    return None
+    stage = find_stage(definition, stage_key)
+    return stage.gate if stage else None
 
 
 async def load_gate_submissions(

@@ -45,6 +45,12 @@ async def get_application_for_update(
     return result.scalar_one_or_none()
 
 
+async def get_application(session: AsyncSession, application_id: UUID) -> Application | None:
+    """Return the application (None when missing or hidden by RLS)."""
+    result = await session.execute(select(Application).where(Application.id == application_id))
+    return result.scalar_one_or_none()
+
+
 async def advance_application(
     session: AsyncSession, application_id: UUID, *, to_stage: str, new_version: int
 ) -> None:
