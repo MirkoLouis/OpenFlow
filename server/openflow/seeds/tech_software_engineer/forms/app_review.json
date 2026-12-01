@@ -1,0 +1,65 @@
+{
+    "key": "app_review",
+    "title": "Application Review",
+    "json_schema": {
+        "type": "object",
+        "properties": {
+            "decision": {
+                "$ref": "#/$defs/pass_fail_reason"
+            }
+        },
+        "required": [
+            "decision"
+        ],
+        "additionalProperties": false,
+        "$defs": {
+            "pass_fail_reason": {
+                "type": "object",
+                "properties": {
+                    "status": {
+                        "enum": [
+                            "QUALIFIED",
+                            "DISQUALIFIED"
+                        ]
+                    },
+                    "reason": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "status"
+                ],
+                "additionalProperties": false,
+                "if": {
+                    "properties": {
+                        "status": {
+                            "const": "DISQUALIFIED"
+                        }
+                    },
+                    "required": [
+                        "status"
+                    ]
+                },
+                "then": {
+                    "required": [
+                        "reason"
+                    ],
+                    "properties": {
+                        "reason": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "\\S"
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "ui_schema": {
+        "decision": {
+            "widget": "pass_fail_reason",
+            "label": "Decision",
+            "order": 1
+        }
+    }
+}

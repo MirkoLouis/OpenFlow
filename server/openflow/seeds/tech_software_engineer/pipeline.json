@@ -1,0 +1,125 @@
+{
+    "slug": "tech_software_engineer",
+    "name": "Tech — Software Engineer",
+    "definition": {
+        "schema_version": 1,
+        "applied_transitions": [
+            "app_review"
+        ],
+        "stages": [
+            {
+                "key": "app_review",
+                "name": "Application review",
+                "milestone": "screening",
+                "form_key": "app_review",
+                "gate": {
+                    "form": "app_review",
+                    "field": "decision.status",
+                    "eq": "QUALIFIED"
+                },
+                "transitions": [
+                    "recruiter_screen"
+                ],
+                "allowed_roles": [],
+                "on_enter": []
+            },
+            {
+                "key": "recruiter_screen",
+                "name": "Recruiter screen",
+                "milestone": "screening",
+                "form_key": "recruiter_screen",
+                "gate": {
+                    "agg": "avg",
+                    "form": "recruiter_screen",
+                    "field": "communication",
+                    "gte": 3
+                },
+                "transitions": [
+                    "tech_screen"
+                ],
+                "allowed_roles": [],
+                "on_enter": []
+            },
+            {
+                "key": "tech_screen",
+                "name": "Technical screen",
+                "milestone": "assessment",
+                "form_key": "tech_screen",
+                "gate": {
+                    "agg": "avg",
+                    "form": "tech_screen",
+                    "field": "problem_solving",
+                    "gte": 3
+                },
+                "transitions": [
+                    "interview_loop"
+                ],
+                "allowed_roles": [],
+                "on_enter": []
+            },
+            {
+                "key": "interview_loop",
+                "name": "Interview loop",
+                "milestone": "interview",
+                "form_key": "interview_scorecard",
+                "gate": {
+                    "all": [
+                        {
+                            "agg": "count",
+                            "form": "interview_scorecard",
+                            "field": "score",
+                            "gte": 2
+                        },
+                        {
+                            "agg": "avg",
+                            "form": "interview_scorecard",
+                            "field": "score",
+                            "gte": 3.5
+                        }
+                    ]
+                },
+                "transitions": [
+                    "debrief"
+                ],
+                "allowed_roles": [
+                    "hiring_manager",
+                    "evaluator"
+                ],
+                "on_enter": [
+                    {
+                        "type": "notify_role",
+                        "role": "evaluator"
+                    }
+                ]
+            },
+            {
+                "key": "debrief",
+                "name": "Debrief",
+                "milestone": "decision",
+                "form_key": "debrief",
+                "gate": {
+                    "form": "debrief",
+                    "field": "recommendation",
+                    "eq": "hire"
+                },
+                "transitions": [
+                    "offer"
+                ],
+                "allowed_roles": [],
+                "on_enter": []
+            },
+            {
+                "key": "offer",
+                "name": "Offer",
+                "milestone": "offer",
+                "form_key": null,
+                "gate": null,
+                "transitions": [
+                    "hired"
+                ],
+                "allowed_roles": [],
+                "on_enter": []
+            }
+        ]
+    }
+}

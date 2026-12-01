@@ -1,0 +1,44 @@
+{
+    "key": "tech_screen",
+    "title": "Technical Screen",
+    "json_schema": {
+        "type": "object",
+        "properties": {
+            "problem_solving": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+            },
+            "code_quality": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+            },
+            "notes": {
+                "type": "string"
+            }
+        },
+        "required": [
+            "problem_solving",
+            "code_quality"
+        ],
+        "additionalProperties": false
+    },
+    "ui_schema": {
+        "problem_solving": {
+            "widget": "score_1_5",
+            "label": "Problem solving",
+            "order": 1
+        },
+        "code_quality": {
+            "widget": "score_1_5",
+            "label": "Code quality",
+            "order": 2
+        },
+        "notes": {
+            "widget": "text",
+            "label": "Notes",
+            "order": 3
+        }
+    }
+}
