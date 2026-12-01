@@ -27,6 +27,8 @@ from openflow.repositories import users as users_repository
 from openflow.services.orgs import create_org
 
 TEST_DATABASE_NAME = "openflow_test"
+# Tables whose rows are immutable (guarded by row and TRUNCATE triggers).
+IMMUTABLE_TABLES = ("pipeline_versions", "form_definitions")
 TEST_PASSWORD = "correct horse"
 SERVER_DIR = Path(__file__).resolve().parent.parent
 
@@ -112,8 +114,18 @@ async def truncate_org_scoped_tables(owner_engine: AsyncEngine, migrated_db: Non
         # Defensive: a migrated schema always has RLS tables.
         if not table_names:
             return
+        # The immutable tables block TRUNCATE for every role; lift that for this cleanup only.
+        for table in IMMUTABLE_TABLES:
+            await connection.execute(
+                text(f"ALTER TABLE {table} DISABLE TRIGGER {table}_no_truncate")
+            )
         # Table names come from pg_class (quoted by format %I), never from user input.
         await connection.execute(text(f"TRUNCATE {', '.join(table_names)} CASCADE"))
+        # Re-arm the triggers inside the same transaction.
+        for table in IMMUTABLE_TABLES:
+            await connection.execute(
+                text(f"ALTER TABLE {table} ENABLE TRIGGER {table}_no_truncate")
+            )
 
 
 @pytest_asyncio.fixture

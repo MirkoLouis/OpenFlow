@@ -1,5 +1,6 @@
 """Engine schema: immutability, append-only grants, composite FKs and per-org seed install."""
 
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -9,8 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from openflow.core.db import session_factory_for, set_org_context
 from openflow.core.errors import NotFound
-from openflow.engine.seeds import load_seed_pipelines
-from openflow.services.pipelines import clear_version_cache, get_version
+from openflow.engine.seeds import SeedError, load_seed_pipelines
+from openflow.repositories import pipelines as pipelines_repository
+from openflow.services.pipelines import clear_version_cache, get_version, install_seed_pipelines
 from tests.conftest import SeededUser, TwoOrgs, set_context
 
 # Immutable tables with one harmless UPDATE each (the trigger fires before any value check).
@@ -40,6 +42,17 @@ async def test_delete_blocked_even_for_owner(
     # The table name comes from the fixed IMMUTABLE_UPDATES map above.
     with pytest.raises(DBAPIError, match="immutable_row"):
         await owner_conn.execute(text(f"DELETE FROM {table}"))
+
+
+@pytest.mark.parametrize("table", list(IMMUTABLE_UPDATES))
+async def test_truncate_blocked_even_for_owner(
+    owner_conn: AsyncConnection, two_orgs: TwoOrgs, table: str
+) -> None:
+    """A statement-level trigger rejects TRUNCATE (which skips row triggers) for the owner."""
+    await set_context(owner_conn, two_orgs.a)
+    # The table name comes from the fixed IMMUTABLE_UPDATES map above.
+    with pytest.raises(DBAPIError, match="immutable_row"):
+        await owner_conn.execute(text(f"TRUNCATE {table} CASCADE"))
 
 
 @pytest.mark.parametrize(
@@ -322,3 +335,75 @@ async def test_get_version_unknown_id_not_found(
         await set_org_context(session, org_a.org_id)
         with pytest.raises(NotFound):
             await get_version(session, UUID(int=1))
+
+
+async def test_get_version_miss_reads_row_once_and_hit_only_probes(
+    owner_engine: AsyncEngine, org_a: SeededUser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cache miss reads the version row once (no separate probe); a hit only probes."""
+    clear_version_cache()
+    counts = {"probe": 0, "row": 0}
+    original_probe = pipelines_repository.find_version_org
+    original_row = pipelines_repository.get_version_row
+
+    async def counting_probe(*args: Any) -> UUID | None:
+        """Count visibility probes."""
+        counts["probe"] += 1
+        return await original_probe(*args)
+
+    async def counting_row(*args: Any) -> Any:
+        """Count full version row reads."""
+        counts["row"] += 1
+        return await original_row(*args)
+
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        await set_org_context(session, org_a.org_id)
+        version_id = await version_id_for(session, load_seed_pipelines()[0].name)
+        monkeypatch.setattr(pipelines_repository, "find_version_org", counting_probe)
+        monkeypatch.setattr(pipelines_repository, "get_version_row", counting_row)
+        await get_version(session, version_id)
+        assert counts == {"probe": 0, "row": 1}
+        await get_version(session, version_id)
+        assert counts == {"probe": 1, "row": 1}
+
+
+async def test_loaded_version_is_read_only(owner_engine: AsyncEngine, org_a: SeededUser) -> None:
+    """Callers cannot add or replace forms or form ids on the cached object."""
+    clear_version_cache()
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        await set_org_context(session, org_a.org_id)
+        version_id = await version_id_for(session, load_seed_pipelines()[0].name)
+        loaded = await get_version(session, version_id)
+        with pytest.raises(TypeError):
+            loaded.forms["x"] = next(iter(loaded.forms.values()))  # type: ignore[index]
+        with pytest.raises(TypeError):
+            loaded.form_ids["x"] = UUID(int=1)  # type: ignore[index]
+        with pytest.raises(AttributeError):
+            loaded.id = UUID(int=2)  # type: ignore[misc]
+
+
+async def test_install_seed_raises_seed_error_when_org_lacks_a_role(
+    owner_engine: AsyncEngine, org_a: SeededUser
+) -> None:
+    """Seeds reference preset roles; an org missing one fails with SeedError, not a late FK."""
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        await set_org_context(session, org_a.org_id)
+        used_roles = {
+            role
+            for seed in load_seed_pipelines()
+            for stage in seed.definition.stages
+            for role in (stage.allowed_roles or [])
+        }
+        assert used_roles, "seeds are expected to reference roles"
+        # Remove one referenced role (no user holds it) so validation must reject the seed.
+        missing = sorted(used_roles - {"owner"})[0]
+        params = {"key": missing}
+        await session.execute(
+            text(
+                "DELETE FROM role_grants WHERE role_id IN (SELECT id FROM roles WHERE key = :key)"
+            ),
+            params,
+        )
+        await session.execute(text("DELETE FROM roles WHERE key = :key"), params)
+        with pytest.raises(SeedError, match=missing):
+            await install_seed_pipelines(session, org_a.org_id, None)

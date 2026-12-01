@@ -1,7 +1,9 @@
 """Pipeline versions: per-org seed install and cached loading of immutable versions."""
 
 from collections import OrderedDict
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,13 +27,14 @@ class LoadedVersion:
 
     id: UUID
     definition: PipelineDefinition
-    forms: dict[str, FormDefinitionDoc]
-    form_ids: dict[str, UUID]
+    forms: Mapping[str, FormDefinitionDoc]
+    form_ids: Mapping[str, UUID]
 
 
-# LRU cache keyed by (org_id, version_id). Versions are immutable, so entries never go stale;
-# the org in the key keeps entries apart even if an id were ever reused across orgs.
-_version_cache: OrderedDict[tuple[UUID, UUID], LoadedVersion] = OrderedDict()
+# LRU cache keyed by version id; each entry remembers the org it was loaded for. Versions are
+# immutable, so entries never go stale, and an entry is only served after an RLS-filtered probe
+# confirms the caller's org can see that version and that org owns the entry.
+_version_cache: OrderedDict[UUID, tuple[UUID, LoadedVersion]] = OrderedDict()
 
 
 def clear_version_cache() -> None:
@@ -39,21 +42,20 @@ def clear_version_cache() -> None:
     _version_cache.clear()
 
 
-def _cache_put(key: tuple[UUID, UUID], loaded: LoadedVersion) -> None:
+def _cache_put(version_id: UUID, org_id: UUID, loaded: LoadedVersion) -> None:
     """Store an entry and evict the least recently used ones beyond the size limit."""
-    _version_cache[key] = loaded
-    _version_cache.move_to_end(key)
+    _version_cache[version_id] = (org_id, loaded)
+    _version_cache.move_to_end(version_id)
     # Evict from the old end until the cache fits.
     while len(_version_cache) > VERSION_CACHE_MAXSIZE:
         _version_cache.popitem(last=False)
 
 
-async def _load_version(session: AsyncSession, version_id: UUID) -> LoadedVersion | None:
-    """Read and parse a version and its forms from the database (None when not visible)."""
-    row = await pipelines_repository.get_version_row(session, version_id)
-    if row is None:
-        return None
-    form_rows = await pipelines_repository.list_forms(session, version_id)
+async def _load_version(
+    session: AsyncSession, row: pipelines_repository.VersionRow
+) -> LoadedVersion:
+    """Parse a version row and read its forms; the result is read-only (safe to cache)."""
+    form_rows = await pipelines_repository.list_forms(session, row.id)
     forms = {
         form.key: FormDefinitionDoc.model_validate(
             {
@@ -68,31 +70,34 @@ async def _load_version(session: AsyncSession, version_id: UUID) -> LoadedVersio
     return LoadedVersion(
         id=row.id,
         definition=PipelineDefinition.model_validate(row.definition),
-        forms=forms,
-        form_ids={form.key: form.id for form in form_rows},
+        forms=MappingProxyType(forms),
+        form_ids=MappingProxyType({form.key: form.id for form in form_rows}),
     )
 
 
 async def get_version(session: AsyncSession, version_id: UUID) -> LoadedVersion:
     """Load a pipeline version visible to the current org; raise NotFound otherwise.
 
-    Every call first runs an RLS-filtered probe, so a cache entry is only served to a caller
-    whose org can see the row; the cache then saves the JSON parsing and the forms query.
+    A cached entry is served only after a cheap RLS-filtered probe shows the caller's org can
+    see the row. On a cache miss the single row read doubles as the visibility check, so the
+    version is read once.
     """
-    org_id = await pipelines_repository.find_version_org(session, version_id)
-    # Not visible (missing or another org's): never answer from the cache.
-    if org_id is None:
-        raise NotFound("Pipeline version not found")
-    key = (org_id, version_id)
-    cached = _version_cache.get(key)
-    # Cache hit: refresh recency and return.
+    cached = _version_cache.get(version_id)
+    # Possible hit: probe visibility first, then serve only an entry of the same org.
     if cached is not None:
-        _version_cache.move_to_end(key)
-        return cached
-    loaded = await _load_version(session, version_id)
-    if loaded is None:
+        probed_org = await pipelines_repository.find_version_org(session, version_id)
+        if probed_org is None:
+            raise NotFound("Pipeline version not found")
+        # The probe org owns the entry: refresh recency and return.
+        if probed_org == cached[0]:
+            _version_cache.move_to_end(version_id)
+            return cached[1]
+    row = await pipelines_repository.get_version_row(session, version_id)
+    # Not visible (missing or another org's): nothing is cached.
+    if row is None:
         raise NotFound("Pipeline version not found")
-    _cache_put(key, loaded)
+    loaded = await _load_version(session, row)
+    _cache_put(version_id, row.org_id, loaded)
     return loaded
 
 
@@ -114,7 +119,8 @@ async def install_seed_pipelines(
         template_id = await pipelines_repository.insert_template(
             session, org_id=org_id, kind="pipeline", name=seed.name, is_builtin=True
         )
-        # by_alias keeps the JSON keys `in`/`not`; exclude_unset keeps explicit null operands.
+        # Definition: by_alias keeps the JSON keys `in`/`not`, and exclude_unset keeps explicit
+        # null operands (set but None). UI schema: exclude_none drops unset widget options.
         version_id = await pipelines_repository.insert_version(
             session,
             org_id=org_id,

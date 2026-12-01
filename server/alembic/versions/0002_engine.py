@@ -226,7 +226,7 @@ CREATE_FORBID_MUTATION = """
     LANGUAGE plpgsql
     AS $$
     BEGIN
-        RAISE EXCEPTION 'immutable_row: % rows cannot be changed or deleted', TG_TABLE_NAME
+        RAISE EXCEPTION 'immutable_row: % rows are append-only', TG_TABLE_NAME
             USING ERRCODE = 'restrict_violation';
     END
     $$
@@ -270,6 +270,11 @@ def upgrade() -> None:
         op.execute(
             f"CREATE TRIGGER {table}_immutable BEFORE UPDATE OR DELETE ON {table} "
             "FOR EACH ROW EXECUTE FUNCTION forbid_mutation()"
+        )
+        # TRUNCATE skips row-level triggers, so it needs its own statement-level trigger.
+        op.execute(
+            f"CREATE TRIGGER {table}_no_truncate BEFORE TRUNCATE ON {table} "
+            "FOR EACH STATEMENT EXECUTE FUNCTION forbid_mutation()"
         )
 
 

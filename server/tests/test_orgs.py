@@ -13,12 +13,23 @@ from openflow.core.db import set_org_context
 from openflow.core.errors import Conflict, ValidationFailed
 from openflow.core.permissions import REGISTRY
 from openflow.core.security import hash_password, verify_password
+from openflow.repositories import pipelines as pipelines_repository
 from openflow.services import orgs as orgs_service
 from openflow.services.orgs import CreatedOrg, create_org
 from openflow.services.roles import PRESET_ROLES
 
 PRESET_KEYS = {"owner", "hr_admin", "recruiter", "hiring_manager", "evaluator", "viewer"}
-COUNTED_TABLES = ("orgs", "users", "roles", "role_grants", "user_roles", "audit_log")
+COUNTED_TABLES = (
+    "orgs",
+    "users",
+    "roles",
+    "role_grants",
+    "user_roles",
+    "audit_log",
+    "pipeline_templates",
+    "pipeline_versions",
+    "form_definitions",
+)
 
 
 async def make_org(
@@ -216,6 +227,32 @@ async def test_create_org_duplicate_is_atomic(
     for table in COUNTED_TABLES:
         assert await count_rows(owner_session, second_id, table) == 0, table
         assert await count_rows(owner_session, first.org_id, table) == before[table], table
+
+
+async def test_create_org_rolls_back_when_seed_install_fails(
+    owner_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure inside the seed install leaves no org, role, user or pipeline rows behind."""
+    failed_id = uuid.uuid4()
+    monkeypatch.setattr(orgs_service, "new_org_id", lambda: failed_id)
+    calls = 0
+    original = pipelines_repository.insert_form_definition
+
+    async def fail_on_second_form(*args: object, **kwargs: object) -> UUID:
+        """Let the first form insert succeed, then blow up mid-install."""
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("boom")
+        return await original(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(pipelines_repository, "insert_form_definition", fail_on_second_form)
+    with pytest.raises(RuntimeError, match="boom"):
+        await make_org(owner_session)
+    # The failing path really ran past the first insert before aborting.
+    assert calls == 2
+    for table in COUNTED_TABLES:
+        assert await count_rows(owner_session, failed_id, table) == 0, table
 
 
 async def test_create_org_duplicate_email_other_slug(
