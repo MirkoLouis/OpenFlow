@@ -46,8 +46,11 @@ class ActorOut(BaseModel):
 class HistoryEntry(BaseModel):
     """One stage transition of an application."""
 
+    id: UUID
     from_stage: str | None
+    from_stage_name: str | None
     to_stage: str
+    to_stage_name: str
     actor: ActorOut | None
     reason: str | None
     gate_overridden: bool
@@ -68,6 +71,7 @@ class ApplicationDetailOut(BaseModel):
     id: UUID
     version: int
     current_stage_key: str
+    current_stage_name: str
     job: JobOut
     candidate: CandidateOut
     history: list[HistoryEntry]

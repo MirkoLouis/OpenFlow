@@ -236,6 +236,26 @@ async def test_view_scope_checked_before_version(
     assert (response.status_code, error_code(response)) == (403, "out_of_scope")
 
 
+async def test_out_of_scope_mover_does_not_lock_the_application(
+    login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
+) -> None:
+    """A rejected out-of-scope move returns while another transaction holds the row lock."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "applied", tech=True)
+    client = await login_as("evaluator")
+    async with owner_engine.connect() as connection, connection.begin():
+        await connection.execute(
+            text("SELECT set_config('app.org_id', :o, true)"), {"o": str(jobs_a.org_id)}
+        )
+        await connection.execute(
+            text("SELECT id FROM applications WHERE id = :a FOR UPDATE"), {"a": application_id}
+        )
+        request = asyncio.create_task(move(client, application_id, "app_review"))
+        done, _ = await asyncio.wait({request}, timeout=3)
+        # It must finish (403) without waiting for the lock held above.
+        assert done, "the out-of-scope request blocked on the row lock"
+    assert (request.result().status_code, error_code(request.result())) == (403, "out_of_scope")
+
+
 async def test_stale_version_409(
     login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
 ) -> None:

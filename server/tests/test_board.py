@@ -127,7 +127,12 @@ async def test_application_detail_lists_allowed_moves(
     assert body["current_stage_key"] == "initial_eval"
     assert body["job"]["id"] == str(jobs_a.deped_job_id)
     assert body["candidate"]["email"] is not None
+    assert body["current_stage_name"] == "Initial evaluation"
     assert [(h["from_stage"], h["to_stage"]) for h in body["history"]] == [(None, "applied")]
+    # Names are resolved server-side; the initial entry has no from stage and a transition id.
+    assert body["history"][0]["from_stage_name"] is None
+    assert body["history"][0]["to_stage_name"] == "Applied"
+    assert body["history"][0]["id"]
     assert body["history"][0]["actor"] is None
     moves = {move["to_stage"]: move for move in body["allowed_moves"]}
     assert set(moves) == {"assessment", "not_selected", "withdrawn"}

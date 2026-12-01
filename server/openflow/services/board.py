@@ -26,7 +26,12 @@ from openflow.schemas.board import (
 )
 from openflow.schemas.jobs import JobOut
 from openflow.services import scope
-from openflow.services.applications import START_STAGE_KEY, SYSTEM_STAGE_NAMES, allowed_moves_for
+from openflow.services.applications import (
+    START_STAGE_KEY,
+    SYSTEM_STAGE_NAMES,
+    allowed_moves_for,
+    stage_name,
+)
 from openflow.services.candidates import to_candidate_out
 from openflow.services.moves import current_gate, find_stage, load_gate_submissions
 from openflow.services.pipelines import LoadedVersion, get_version
@@ -43,7 +48,10 @@ def column_skeleton(definition: PipelineDefinition) -> list[BoardColumn]:
     """Empty columns: applied, the definition's stages in order, then the terminals."""
     columns = [
         BoardColumn(
-            stage_key=START_STAGE_KEY, name="Applied", milestone=START_STAGE_KEY, applications=[]
+            stage_key=START_STAGE_KEY,
+            name=SYSTEM_STAGE_NAMES[START_STAGE_KEY],
+            milestone=START_STAGE_KEY,
+            applications=[],
         )
     ]
     # The pipeline's own stages keep their definition order and names.
@@ -142,12 +150,20 @@ async def get_application_detail(
         id=application.id,
         version=application.version,
         current_stage_key=application.current_stage_key,
+        current_stage_name=stage_name(loaded.definition, application.current_stage_key),
         job=JobOut.model_validate(job),
         candidate=to_candidate_out(principal, candidate),
         history=[
             HistoryEntry(
+                id=transition.id,
                 from_stage=transition.from_stage,
+                from_stage_name=(
+                    None
+                    if transition.from_stage is None
+                    else stage_name(loaded.definition, transition.from_stage)
+                ),
                 to_stage=transition.to_stage,
+                to_stage_name=stage_name(loaded.definition, transition.to_stage),
                 actor=(
                     None
                     if transition.actor_id is None or actor_name is None

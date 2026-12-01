@@ -151,11 +151,13 @@ async def move_application(
 ) -> MoveResult:
     """Move an application to another stage, enforcing every rule in one locked transaction."""
     clean_reason = (reason or "").strip() or None
+    # The route only demands the view key: enforce its scope with a plain read first, so a
+    # caller outside their scope never takes the row lock.
+    await scope.assert_application_in_scope(session, principal, VIEW_PERMISSION, application_id)
     application = await applications_repository.get_application_for_update(session, application_id)
+    # Only reachable if the row vanished between the scope check and the lock.
     if application is None:
         raise NotFound("Application not found")
-    # The route only demands the view key: enforce its scope before revealing anything.
-    await scope.assert_application_in_scope(session, principal, VIEW_PERMISSION, application_id)
     if application.version != expected_version:
         raise Conflict(
             "The application was changed by someone else",

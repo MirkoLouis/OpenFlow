@@ -10,6 +10,7 @@ from openflow.core import audit
 from openflow.core.authz import Principal
 from openflow.core.db import violated_constraint
 from openflow.core.errors import AppError, Conflict, Forbidden, NotFound
+from openflow.engine.definition import PipelineDefinition
 from openflow.engine.gates import evaluate_gate
 from openflow.engine.validate import allowed_targets, forward_targets
 from openflow.models.application import Application
@@ -32,7 +33,20 @@ START_STAGE_KEY = "applied"
 DUPLICATE_APPLICATION_CONSTRAINT = "applications_job_id_candidate_id_key"
 VIEW_PERMISSION = "application.view"
 # Labels of the system stages, which the definition does not name.
-SYSTEM_STAGE_NAMES = {"hired": "Hired", "not_selected": "Not selected", "withdrawn": "Withdrawn"}
+SYSTEM_STAGE_NAMES = {
+    "applied": "Applied",
+    "hired": "Hired",
+    "not_selected": "Not selected",
+    "withdrawn": "Withdrawn",
+}
+
+
+def stage_name(definition: PipelineDefinition, key: str) -> str:
+    """Display name of a stage key: the definition's name, else the system label, else the key."""
+    for stage in definition.stages:
+        if stage.key == key:
+            return stage.name
+    return SYSTEM_STAGE_NAMES.get(key, key)
 
 
 async def create_application(
@@ -107,7 +121,6 @@ def allowed_moves_for(
     """
     definition = loaded_version.definition
     stage_key = application.current_stage_key
-    stage_names = {stage.key: stage.name for stage in definition.stages}
     stage_order = [stage.key for stage in definition.stages]
     gate = current_gate(definition, stage_key)
     forward = forward_targets(definition, stage_key)
@@ -126,7 +139,7 @@ def allowed_moves_for(
         moves.append(
             AllowedMove(
                 to_stage=target,
-                name=stage_names.get(target) or SYSTEM_STAGE_NAMES.get(target, target),
+                name=stage_name(definition, target),
                 requires_reason=target == REJECT_STAGE,
                 gate_ok=gate_passed if target in forward else None,
             )
