@@ -58,6 +58,18 @@ def test_avg_over_submissions():
     assert result.failures == ("panel: average of score is 3.0, needs ≥ 3.5",)
 
 
+def test_avg_failure_never_rounds_into_a_pass():
+    # 3.46 rounds to 3.5 at one decimal; the message must show enough digits to differ
+    cond = agg("avg", "panel", "score", gte=3.5)
+    subs = {"panel": [{"score": 3.46}]}
+    result = evaluate_gate(cond, subs)
+    assert not result.passed
+    assert result.failures == ("panel: average of score is 3.46, needs ≥ 3.5",)
+    # lte fails above the operand; the shown value must exceed it too
+    over = evaluate_gate(agg("avg", "p", "s", lte=3.5), {"p": [{"s": 3.54}]})
+    assert over.failures == ("p: average of s is 3.54, needs ≤ 3.5",)
+
+
 def test_min_max_aggregates():
     subs = {"p": [{"s": 2}, {"s": 5}]}
     assert evaluate_gate(agg("min", "p", "s", gte=2), subs).passed
@@ -118,7 +130,41 @@ def test_not_inverts():
     assert evaluate_gate(cond, {"a": [{"x": 2}]}).passed
     result = evaluate_gate(cond, {"a": [{"x": 1}]})
     assert not result.passed
-    assert "condition passed but must fail" in result.failures[0]
+    assert result.failures == ("not (a: x = 1): condition passed but must fail",)
+
+
+def test_not_over_missing_form_passes():
+    # Pinned: a missing form makes the inner condition fail, so `not` over it passes
+    cond = GATE.validate_python({"not": {"form": "a", "field": "x", "eq": 1}})
+    assert evaluate_gate(cond, {}).passed
+
+
+def test_any_nested_inside_all():
+    cond = GATE.validate_python(
+        {
+            "all": [
+                {"form": "a", "field": "x", "eq": 1},
+                {
+                    "any": [
+                        {"form": "b", "field": "y", "eq": 2},
+                        {"form": "c", "field": "z", "eq": 3},
+                    ]
+                },
+            ]
+        }
+    )
+    assert evaluate_gate(cond, {"a": [{"x": 1}], "c": [{"z": 3}], "b": [{"y": 0}]}).passed
+    result = evaluate_gate(cond, {"a": [{"x": 1}], "b": [{"y": 0}], "c": [{"z": 0}]})
+    assert result.failures == (
+        "b: y is 0, needs 2",
+        "c: z is 0, needs 3",
+    )
+
+
+def test_eq_one_is_not_true():
+    result = evaluate_gate(leaf("a", "x", eq=1), {"a": [{"x": True}]})
+    assert result.failures == ("a: x is true, needs 1",)
+    assert not evaluate_gate(leaf("a", "x", eq=True), {"a": [{"x": 1}]}).passed
 
 
 def test_in_operator():
@@ -126,7 +172,20 @@ def test_in_operator():
     assert evaluate_gate(cond, {"a": [{"x": "red"}]}).passed
     result = evaluate_gate(cond, {"a": [{"x": "green"}]})
     assert not result.passed
-    assert "in" in result.failures[0]
+    assert result.failures == ("a: x is green, needs in [red, blue]",)
+
+
+def test_in_with_type_mismatch_fails_without_note():
+    result = evaluate_gate(leaf("a", "x", **{"in": [1, 2]}), {"a": [{"x": "1"}]})
+    assert result.failures == ("a: x is 1, needs in [1, 2]",)
+
+
+def test_ne_with_type_mismatch_passes():
+    # Different types are never equal, so `ne` holds
+    assert evaluate_gate(leaf("a", "x", ne=1), {"a": [{"x": "1"}]}).passed
+    assert evaluate_gate(leaf("a", "x", ne=1), {"a": [{"x": True}]}).passed
+    result = evaluate_gate(leaf("a", "x", ne=1), {"a": [{"x": 1}]})
+    assert result.failures == ("a: x is 1, needs ≠ 1",)
 
 
 def test_ne_and_comparisons():
@@ -143,7 +202,9 @@ def test_eq_none_operand():
 def test_type_mismatch_is_false_not_error():
     result = evaluate_gate(leaf("a", "x", gt=3), {"a": [{"x": "high"}]})
     assert not result.passed
-    assert "high" in result.failures[0]
+    assert result.failures == (
+        "a: x is high, needs > 3 (values of different types cannot be compared)",
+    )
     assert not evaluate_gate(leaf("a", "x", gt=3), {"a": [{"x": True}]}).passed
 
 

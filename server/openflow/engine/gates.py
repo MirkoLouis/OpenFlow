@@ -87,7 +87,8 @@ def _failures(condition: GateCondition, submissions: Submissions) -> list[str]:
     if isinstance(condition, AnyCondition):
         return _any_failures(condition, submissions)
     if isinstance(condition, NotCondition):
-        # The inner condition must fail for `not` to pass
+        # The inner condition must fail for `not` to pass. A missing form makes the inner
+        # condition fail, so `not` over it passes (intended: "absent" satisfies "not X")
         if _failures(condition.not_, submissions):
             return []
         return [f"not ({_describe(condition.not_)}): condition passed but must fail"]
@@ -109,11 +110,11 @@ def _any_failures(condition: AnyCondition, submissions: Submissions) -> list[str
 
 def _leaf_failures(condition: LeafCondition, submissions: Submissions) -> list[str]:
     """A leaf needs at least one matched value and every matched value must satisfy the op."""
-    form_submissions = submissions.get(condition.form)
-    if not form_submissions:
-        return [f"No submissions for form '{condition.form}'"]
-    op = _operator(condition)
-    expected = getattr(condition, op)
+    prepared = _prepare(condition, submissions)
+    # No submissions for the form: nothing to evaluate
+    if isinstance(prepared, str):
+        return [prepared]
+    form_submissions, op, expected = prepared
     matches = [
         match for data in form_submissions for match in extract_matches(data, condition.field)
     ]
@@ -133,11 +134,11 @@ def _leaf_failures(condition: LeafCondition, submissions: Submissions) -> list[s
 
 def _aggregate_failures(condition: AggregateCondition, submissions: Submissions) -> list[str]:
     """Compute the aggregate over the form's submissions, then compare it."""
-    form_submissions = submissions.get(condition.form)
-    if not form_submissions:
-        return [f"No submissions for form '{condition.form}'"]
-    op = _operator(condition)
-    expected = getattr(condition, op)
+    prepared = _prepare(condition, submissions)
+    # No submissions for the form: nothing to evaluate
+    if isinstance(prepared, str):
+        return [prepared]
+    form_submissions, op, expected = prepared
     label = f"{AGG_LABELS[condition.agg]} of {condition.field}"
     # count counts submissions, not matched values
     if condition.agg == "count":
@@ -153,13 +154,35 @@ def _aggregate_failures(condition: AggregateCondition, submissions: Submissions)
         if not numbers:
             return [f"{condition.form}: no numeric values in {condition.field} for {label}"]
         actual = _reduce(condition.agg, numbers)
-        shown = f"{actual:.1f}" if condition.agg == "avg" else _show(actual)
+        shown = _show_average(op, actual, expected) if condition.agg == "avg" else _show(actual)
     if _compare(op, actual, expected):
         return []
     return [
         f"{condition.form}: {label} is {shown}, needs {_needs(op, expected)}"
         + _mismatch_note(op, actual, expected)
     ]
+
+
+def _prepare(
+    condition: FormFieldCondition, submissions: Submissions
+) -> tuple[Sequence[Mapping[str, Any]], str, Any] | str:
+    """Shared preamble: the form's submissions, operator and operand, or the failure message."""
+    form_submissions = submissions.get(condition.form)
+    # An absent or empty form cannot satisfy anything
+    if not form_submissions:
+        return f"No submissions for form '{condition.form}'"
+    op = _operator(condition)
+    return form_submissions, op, getattr(condition, op)
+
+
+def _show_average(op: str, actual: float, expected: Any) -> str:
+    """Round an average for a failure message, widening until it still reads as a failure."""
+    # One decimal is enough unless rounding would flip the verdict (3.46 vs >= 3.5)
+    for digits in range(1, 7):
+        shown = f"{actual:.{digits}f}"
+        if not _compare(op, float(shown), expected):
+            return shown
+    return repr(actual)
 
 
 def _reduce(kind: str, numbers: list[Any]) -> float:
