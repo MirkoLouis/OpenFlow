@@ -36,7 +36,9 @@ processes:
       migrate:
         condition: process_completed_successfully
 
-  # Enabled in Task 7 (needs web/)
+  # Vite dev server on :5173, proxying /api to the API
   web:
-    command: cd web && npm run dev
-    disabled: true
+    command: cd web && npm install --no-audit --no-fund && npm run dev
+    depends_on:
+      api:
+        condition: process_started

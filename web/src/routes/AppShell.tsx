@@ -1,0 +1,59 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Outlet, useNavigate } from "react-router";
+import { logout } from "../features/auth/authApi";
+import { useMe } from "../features/auth/useMe";
+
+// Authenticated layout: header with org, user, roles and logout; child routes render in the Outlet.
+export function AppShell() {
+    const navigate = useNavigate();
+    const queryClient = useQueryClient();
+    const { data: me } = useMe();
+
+    const logoutMutation = useMutation({
+        mutationFn: logout,
+        onSuccess: async () => {
+            // Leave the shell first so no mounted observer refetches /me during the clear.
+            await navigate("/login", { replace: true });
+            // Drop every cached query so the next user never sees this session's data.
+            queryClient.clear();
+        },
+    });
+
+    // RequireAuth guarantees a session before the shell renders.
+    if (!me) return null;
+
+    return (
+        <div className="min-h-screen bg-slate-50">
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3">
+                <span className="font-semibold text-slate-900">{me.org.name}</span>
+                <div className="flex flex-wrap items-center gap-4 text-sm text-slate-700">
+                    <span>
+                        {me.user.display_name} ({me.user.email})
+                    </span>
+                    <span>{me.roles.join(", ")}</span>
+                    <button
+                        type="button"
+                        onClick={() => logoutMutation.mutate()}
+                        disabled={logoutMutation.isPending}
+                        className="rounded border border-slate-300 px-3 py-1 disabled:opacity-60"
+                    >
+                        Logout
+                    </button>
+                </div>
+            </header>
+            {logoutMutation.isError && (
+                <p role="alert" className="px-6 py-2 text-sm text-red-700">
+                    Logout failed. Please try again.
+                </p>
+            )}
+            <main className="p-6">
+                <Outlet />
+            </main>
+        </div>
+    );
+}
+
+// Empty-state body shown at the shell's index route until later phases add pages.
+export function EmptyState() {
+    return <p className="text-slate-500">Nothing here yet</p>;
+}

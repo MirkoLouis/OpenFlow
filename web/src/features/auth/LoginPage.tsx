@@ -1,0 +1,106 @@
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useForm } from "react-hook-form";
+import { useNavigate, useSearchParams } from "react-router";
+import { z } from "zod";
+import { ApiError } from "../../lib/apiClient";
+import { ME_QUERY_KEY, login } from "./authApi";
+import { resolveNextPath } from "./nextPath";
+
+const loginFormSchema = z.object({
+    email: z.string().trim().pipe(z.email("Enter a valid email address.")),
+    password: z.string().min(1, "Enter your password."),
+});
+
+type LoginFormValues = z.infer<typeof loginFormSchema>;
+
+// Maps a failed login to the message shown to the user.
+function describeLoginError(error: unknown): string {
+    if (error instanceof ApiError && error.code === "invalid_credentials") {
+        return "Wrong email or password.";
+    }
+    if (error instanceof ApiError && error.code === "too_many_attempts") {
+        return "Too many attempts. Try again later.";
+    }
+    return "Something went wrong. Please try again.";
+}
+
+// Login form (react-hook-form + zod); on success caches the session and follows ?next=.
+export function LoginPage() {
+    const navigate = useNavigate();
+    const queryClient = useQueryClient();
+    const [searchParams] = useSearchParams();
+    const {
+        register,
+        handleSubmit,
+        formState: { errors },
+    } = useForm<LoginFormValues>({ resolver: zodResolver(loginFormSchema) });
+
+    const loginMutation = useMutation({
+        mutationFn: (values: LoginFormValues) => login(values.email, values.password),
+        onSuccess: (me) => {
+            queryClient.setQueryData(ME_QUERY_KEY, me);
+            void navigate(resolveNextPath(searchParams.get("next")), { replace: true });
+        },
+    });
+
+    return (
+        <main className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
+            <form
+                onSubmit={handleSubmit((values) => loginMutation.mutate(values))}
+                noValidate
+                className="w-full max-w-sm space-y-4 rounded-lg bg-white p-6 shadow"
+            >
+                <h1 className="text-xl font-semibold text-slate-900">Sign in to OpenFlow</h1>
+
+                {loginMutation.isError && (
+                    <p role="alert" className="rounded bg-red-50 p-2 text-sm text-red-700">
+                        {describeLoginError(loginMutation.error)}
+                    </p>
+                )}
+
+                <div>
+                    <label htmlFor="email" className="block text-sm font-medium text-slate-700">
+                        Email
+                    </label>
+                    <input
+                        id="email"
+                        type="email"
+                        autoComplete="username"
+                        aria-invalid={errors.email ? true : undefined}
+                        className="mt-1 w-full rounded border border-slate-300 px-3 py-2"
+                        {...register("email")}
+                    />
+                    {errors.email && (
+                        <p className="mt-1 text-sm text-red-700">{errors.email.message}</p>
+                    )}
+                </div>
+
+                <div>
+                    <label htmlFor="password" className="block text-sm font-medium text-slate-700">
+                        Password
+                    </label>
+                    <input
+                        id="password"
+                        type="password"
+                        autoComplete="current-password"
+                        aria-invalid={errors.password ? true : undefined}
+                        className="mt-1 w-full rounded border border-slate-300 px-3 py-2"
+                        {...register("password")}
+                    />
+                    {errors.password && (
+                        <p className="mt-1 text-sm text-red-700">{errors.password.message}</p>
+                    )}
+                </div>
+
+                <button
+                    type="submit"
+                    disabled={loginMutation.isPending}
+                    className="w-full rounded bg-slate-900 px-3 py-2 text-white disabled:opacity-60"
+                >
+                    {loginMutation.isPending ? "Signing in..." : "Sign in"}
+                </button>
+            </form>
+        </main>
+    );
+}

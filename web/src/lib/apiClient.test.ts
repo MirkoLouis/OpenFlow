@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest";
+import { mockFetch, mockFetchNetworkFailure } from "../test/mockFetch";
+import { ApiError, apiClient } from "./apiClient";
+
+describe("apiClient", () => {
+    it("throws ApiError with server error shape", async () => {
+        mockFetch({
+            status: 422,
+            body: {
+                error: { code: "gate_failed", message: "Gate failed", details: { reasons: ["x"] } },
+            },
+        });
+        const failure = apiClient.post("/api/x", {});
+        await expect(failure).rejects.toBeInstanceOf(ApiError);
+        await expect(failure).rejects.toMatchObject({
+            status: 422,
+            code: "gate_failed",
+            message: "Gate failed",
+            details: { reasons: ["x"] },
+        });
+    });
+
+    it("sends credentials include and JSON headers", async () => {
+        const spy = mockFetch({ status: 200, body: { ok: true } });
+        await apiClient.post("/api/x", { a: 1 });
+        const [path, init] = spy.mock.calls[0] as unknown as [string, RequestInit];
+        expect(path).toBe("/api/x");
+        expect(init.credentials).toBe("include");
+        expect(init.method).toBe("POST");
+        expect(init.body).toBe(JSON.stringify({ a: 1 }));
+        const headers = new Headers(init.headers);
+        expect(headers.get("Content-Type")).toBe("application/json");
+        expect(headers.get("Accept")).toBe("application/json");
+    });
+
+    it("omits Content-Type when there is no body", async () => {
+        const spy = mockFetch({ status: 200, body: {} });
+        await apiClient.get("/api/x");
+        const [, init] = spy.mock.calls[0] as unknown as [string, RequestInit];
+        expect(new Headers(init.headers).has("Content-Type")).toBe(false);
+        expect(init.body).toBeUndefined();
+    });
+
+    it("returns undefined for 204 responses", async () => {
+        mockFetch({ status: 204 });
+        await expect(apiClient.del("/api/x")).resolves.toBeUndefined();
+    });
+
+    it("maps a non-JSON error body to unknown_error", async () => {
+        mockFetch({ status: 502, rawText: "<html>Bad gateway</html>" });
+        await expect(apiClient.get("/api/x")).rejects.toMatchObject({
+            status: 502,
+            code: "unknown_error",
+        });
+    });
+
+    it("maps a shape-less JSON error body to unknown_error", async () => {
+        mockFetch({ status: 500, body: { detail: "boom" } });
+        await expect(apiClient.get("/api/x")).rejects.toMatchObject({
+            status: 500,
+            code: "unknown_error",
+        });
+    });
+
+    it("maps a fetch rejection to network_error with status 0", async () => {
+        mockFetchNetworkFailure();
+        await expect(apiClient.get("/api/x")).rejects.toMatchObject({
+            status: 0,
+            code: "network_error",
+        });
+    });
+});
