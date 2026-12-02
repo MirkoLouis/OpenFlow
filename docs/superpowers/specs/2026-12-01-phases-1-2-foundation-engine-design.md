@@ -110,10 +110,10 @@ OpenFlow/
 │   │   ├── repositories/       # all queries
 │   │   ├── models/             # SQLAlchemy tables
 │   │   ├── engine/             # definition models, validator, gate interpreter, form validation
+│   │   ├── seeds/              # pipeline + form JSON (deped_teacher_1, tech_software_engineer)
 │   │   ├── core/               # config, db, logging, errors, security, permissions, audit
 │   │   └── cli.py              # `openflow` CLI (create-org, seed-demo)
 │   ├── alembic/
-│   ├── seeds/                  # pipeline + form JSON (deped_teacher_1, tech_software_engineer)
 │   └── tests/
 ├── web/                        # Vite + React + TS strict + Tailwind
 │   └── src/{features,components/ui,lib,routes}
@@ -405,7 +405,7 @@ All routes are under `/api`, and each one declares a permission.
 
 ### Seeds
 
-`server/seeds/` holds the two processes. They are loaded into every new org as
+`server/openflow/seeds/` holds the two processes (inside the package so the wheel and image ship them). They are loaded into every new org as
 built-in templates with version 1, run through the same validator.
 
 - **DepEd Teacher I:** stages run initial evaluation against the qualification

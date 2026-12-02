@@ -1,0 +1,96 @@
+{
+    "slug": "deped_teacher_1",
+    "name": "DepEd Teacher I",
+    "definition": {
+        "schema_version": 1,
+        "applied_transitions": [
+            "initial_eval"
+        ],
+        "stages": [
+            {
+                "key": "initial_eval",
+                "name": "Initial evaluation",
+                "milestone": "screening",
+                "form_key": "deped_qs_eval",
+                "gate": {
+                    "form": "deped_qs_eval",
+                    "field": "criteria.*.status",
+                    "eq": "QUALIFIED"
+                },
+                "transitions": [
+                    "assessment"
+                ],
+                "allowed_roles": [
+                    "hr_admin",
+                    "evaluator"
+                ],
+                "on_enter": [
+                    {
+                        "type": "send_email",
+                        "template": "acknowledgement"
+                    }
+                ]
+            },
+            {
+                "key": "assessment",
+                "name": "Assessment",
+                "milestone": "assessment",
+                "form_key": "deped_assessment",
+                "gate": {
+                    "agg": "count",
+                    "form": "deped_assessment",
+                    "field": "education",
+                    "gte": 1
+                },
+                "transitions": [
+                    "ranking"
+                ],
+                "allowed_roles": [],
+                "on_enter": []
+            },
+            {
+                "key": "ranking",
+                "name": "Ranking",
+                "milestone": "decision",
+                "form_key": "deped_ranking",
+                "gate": null,
+                "transitions": [
+                    "appointment",
+                    "waitlist"
+                ],
+                "allowed_roles": [],
+                "on_enter": []
+            },
+            {
+                "key": "waitlist",
+                "name": "Waitlist",
+                "milestone": "decision",
+                "form_key": null,
+                "gate": null,
+                "transitions": [
+                    "ranking",
+                    "appointment"
+                ],
+                "allowed_roles": [],
+                "on_enter": []
+            },
+            {
+                "key": "appointment",
+                "name": "Appointment",
+                "milestone": "offer",
+                "form_key": null,
+                "gate": null,
+                "transitions": [
+                    "hired"
+                ],
+                "allowed_roles": [],
+                "on_enter": [
+                    {
+                        "type": "generate_document",
+                        "template": "appointment_paper"
+                    }
+                ]
+            }
+        ]
+    }
+}

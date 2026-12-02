@@ -9,12 +9,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from openflow.core import audit
-from openflow.core.db import set_org_context
+from openflow.core.db import set_org_context, violated_constraint
 from openflow.core.errors import Conflict, ValidationFailed
 from openflow.core.security import hash_password
 from openflow.repositories import orgs as orgs_repository
 from openflow.repositories import roles as roles_repository
 from openflow.repositories import users as users_repository
+from openflow.services.pipelines import install_seed_pipelines
 from openflow.services.roles import OWNER_ROLE_KEY, create_preset_roles
 
 SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -57,8 +58,7 @@ def validate_org_input(name: str, slug: str, owner_email: str, owner_password: s
 
 def conflict_for(error: IntegrityError) -> Conflict | None:
     """Map a unique-constraint violation to its Conflict, or None for other integrity errors."""
-    constraint_name = getattr(getattr(error.orig, "diag", None), "constraint_name", None)
-    known = UNIQUE_CONFLICTS.get(constraint_name or "")
+    known = UNIQUE_CONFLICTS.get(violated_constraint(error) or "")
     if known is None:
         return None
     code, message = known
@@ -85,6 +85,8 @@ async def insert_org_rows(
         display_name=owner_display_name,
         password_hash=hash_password(owner_password),
     )
+    # Built-in pipelines come after the presets: their role keys are validated against them.
+    await install_seed_pipelines(session, org_id, owner_user_id)
     await roles_repository.assign_role(
         session, org_id=org_id, user_id=owner_user_id, role_id=role_ids[OWNER_ROLE_KEY]
     )

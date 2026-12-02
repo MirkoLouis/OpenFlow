@@ -1,0 +1,101 @@
+{
+    "key": "deped_qs_eval",
+    "title": "Qualification Standards Evaluation",
+    "json_schema": {
+        "type": "object",
+        "properties": {
+            "criteria": {
+                "type": "object",
+                "properties": {
+                    "education": {
+                        "$ref": "#/$defs/pass_fail_reason"
+                    },
+                    "training": {
+                        "$ref": "#/$defs/pass_fail_reason"
+                    },
+                    "experience": {
+                        "$ref": "#/$defs/pass_fail_reason"
+                    },
+                    "eligibility": {
+                        "$ref": "#/$defs/pass_fail_reason"
+                    }
+                },
+                "required": [
+                    "education",
+                    "training",
+                    "experience",
+                    "eligibility"
+                ],
+                "additionalProperties": false
+            }
+        },
+        "required": [
+            "criteria"
+        ],
+        "additionalProperties": false,
+        "$defs": {
+            "pass_fail_reason": {
+                "type": "object",
+                "properties": {
+                    "status": {
+                        "enum": [
+                            "QUALIFIED",
+                            "DISQUALIFIED"
+                        ]
+                    },
+                    "reason": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "status"
+                ],
+                "additionalProperties": false,
+                "if": {
+                    "properties": {
+                        "status": {
+                            "const": "DISQUALIFIED"
+                        }
+                    },
+                    "required": [
+                        "status"
+                    ]
+                },
+                "then": {
+                    "required": [
+                        "reason"
+                    ],
+                    "properties": {
+                        "reason": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "\\S"
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "ui_schema": {
+        "criteria.education": {
+            "widget": "pass_fail_reason",
+            "label": "Education",
+            "order": 1
+        },
+        "criteria.training": {
+            "widget": "pass_fail_reason",
+            "label": "Training",
+            "order": 2
+        },
+        "criteria.experience": {
+            "widget": "pass_fail_reason",
+            "label": "Experience",
+            "order": 3
+        },
+        "criteria.eligibility": {
+            "widget": "pass_fail_reason",
+            "label": "Eligibility",
+            "order": 4
+        }
+    }
+}

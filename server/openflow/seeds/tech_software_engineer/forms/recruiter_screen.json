@@ -1,0 +1,44 @@
+{
+    "key": "recruiter_screen",
+    "title": "Recruiter Screen",
+    "json_schema": {
+        "type": "object",
+        "properties": {
+            "communication": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+            },
+            "motivation": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+            },
+            "notes": {
+                "type": "string"
+            }
+        },
+        "required": [
+            "communication",
+            "motivation"
+        ],
+        "additionalProperties": false
+    },
+    "ui_schema": {
+        "communication": {
+            "widget": "score_1_5",
+            "label": "Communication",
+            "order": 1
+        },
+        "motivation": {
+            "widget": "score_1_5",
+            "label": "Motivation",
+            "order": 2
+        },
+        "notes": {
+            "widget": "text",
+            "label": "Notes",
+            "order": 3
+        }
+    }
+}

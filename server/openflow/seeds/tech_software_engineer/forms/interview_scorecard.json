@@ -1,0 +1,53 @@
+{
+    "key": "interview_scorecard",
+    "title": "Interview Scorecard",
+    "json_schema": {
+        "type": "object",
+        "properties": {
+            "score": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+            },
+            "signals": {
+                "type": "array",
+                "items": {
+                    "type": "string",
+                    "enum": [
+                        "clear_communication",
+                        "structured_thinking",
+                        "ownership",
+                        "collaboration",
+                        "technical_depth",
+                        "red_flag"
+                    ]
+                },
+                "uniqueItems": true
+            },
+            "notes": {
+                "type": "string"
+            }
+        },
+        "required": [
+            "score"
+        ],
+        "additionalProperties": false
+    },
+    "ui_schema": {
+        "score": {
+            "widget": "score_1_5",
+            "label": "Overall score",
+            "order": 1
+        },
+        "signals": {
+            "widget": "checklist",
+            "label": "Signals",
+            "order": 2
+        },
+        "notes": {
+            "widget": "text",
+            "label": "Notes",
+            "order": 3
+        }
+    }
+}

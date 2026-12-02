@@ -1,0 +1,27 @@
+{
+    "key": "debrief",
+    "title": "Debrief",
+    "json_schema": {
+        "type": "object",
+        "properties": {
+            "recommendation": {
+                "type": "string",
+                "enum": [
+                    "hire",
+                    "no_hire"
+                ]
+            }
+        },
+        "required": [
+            "recommendation"
+        ],
+        "additionalProperties": false
+    },
+    "ui_schema": {
+        "recommendation": {
+            "widget": "select",
+            "label": "Recommendation",
+            "order": 1
+        }
+    }
+}

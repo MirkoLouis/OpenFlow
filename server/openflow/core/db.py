@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import Depends, Request
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -43,3 +44,8 @@ async def set_org_context(session: AsyncSession, org_id: UUID) -> None:
         text("SELECT set_config('app.org_id', :org_id, true)"),
         {"org_id": str(org_id)},
     )
+
+
+def violated_constraint(error: IntegrityError) -> str | None:
+    """Name of the constraint or unique index an IntegrityError violated, if the driver says."""
+    return getattr(getattr(error.orig, "diag", None), "constraint_name", None)

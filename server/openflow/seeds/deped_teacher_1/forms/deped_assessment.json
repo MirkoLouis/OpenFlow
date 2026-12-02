@@ -1,0 +1,99 @@
+{
+    "key": "deped_assessment",
+    "title": "Comparative Assessment",
+    "json_schema": {
+        "type": "object",
+        "properties": {
+            "education": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+            },
+            "training": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+            },
+            "experience": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+            },
+            "performance": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+            },
+            "demo_teaching": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+            },
+            "interview": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+            },
+            "potential": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+            },
+            "remarks": {
+                "type": "string"
+            }
+        },
+        "required": [
+            "education",
+            "training",
+            "experience",
+            "performance",
+            "demo_teaching",
+            "interview",
+            "potential"
+        ],
+        "additionalProperties": false
+    },
+    "ui_schema": {
+        "education": {
+            "widget": "score_1_5",
+            "label": "Education",
+            "order": 1
+        },
+        "training": {
+            "widget": "score_1_5",
+            "label": "Training",
+            "order": 2
+        },
+        "experience": {
+            "widget": "score_1_5",
+            "label": "Experience",
+            "order": 3
+        },
+        "performance": {
+            "widget": "score_1_5",
+            "label": "Performance",
+            "order": 4
+        },
+        "demo_teaching": {
+            "widget": "score_1_5",
+            "label": "Demo teaching",
+            "order": 5
+        },
+        "interview": {
+            "widget": "score_1_5",
+            "label": "Interview",
+            "order": 6
+        },
+        "potential": {
+            "widget": "score_1_5",
+            "label": "Potential",
+            "order": 7
+        },
+        "remarks": {
+            "widget": "text",
+            "label": "Remarks",
+            "order": 8
+        }
+    }
+}

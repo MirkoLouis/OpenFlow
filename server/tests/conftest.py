@@ -1,10 +1,14 @@
 """Shared test fixtures: test DB engines, settings, HTTP client and per-test cleanup."""
 
 import asyncio
+import json
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import httpx
@@ -12,7 +16,7 @@ import pytest
 import pytest_asyncio
 from alembic.config import Config
 from sqlalchemy import make_url, text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from alembic import command
 from openflow.core.config import Settings
@@ -24,6 +28,8 @@ from openflow.repositories import users as users_repository
 from openflow.services.orgs import create_org
 
 TEST_DATABASE_NAME = "openflow_test"
+# Tables whose rows are immutable (guarded by row and TRUNCATE triggers).
+IMMUTABLE_TABLES = ("pipeline_versions", "form_definitions")
 TEST_PASSWORD = "correct horse"
 SERVER_DIR = Path(__file__).resolve().parent.parent
 
@@ -109,8 +115,18 @@ async def truncate_org_scoped_tables(owner_engine: AsyncEngine, migrated_db: Non
         # Defensive: a migrated schema always has RLS tables.
         if not table_names:
             return
+        # The immutable tables block TRUNCATE for every role; lift that for this cleanup only.
+        for table in IMMUTABLE_TABLES:
+            await connection.execute(
+                text(f"ALTER TABLE {table} DISABLE TRIGGER {table}_no_truncate")
+            )
         # Table names come from pg_class (quoted by format %I), never from user input.
         await connection.execute(text(f"TRUNCATE {', '.join(table_names)} CASCADE"))
+        # Re-arm the triggers inside the same transaction.
+        for table in IMMUTABLE_TABLES:
+            await connection.execute(
+                text(f"ALTER TABLE {table} ENABLE TRIGGER {table}_no_truncate")
+            )
 
 
 @pytest_asyncio.fixture
@@ -177,6 +193,12 @@ async def seed_org(owner_engine: AsyncEngine, *, slug: str, email: str) -> Seede
     return SeededUser(created.org_id, created.owner_user_id, email)
 
 
+@cache
+def cached_test_password_hash() -> str:
+    """Hash the shared test password once per run (argon2 is slow by design)."""
+    return hash_password(TEST_PASSWORD)
+
+
 async def seed_user_with_role(
     owner_engine: AsyncEngine, *, org_id: UUID, email: str, role_key: str
 ) -> SeededUser:
@@ -188,7 +210,7 @@ async def seed_user_with_role(
             org_id=org_id,
             email=email,
             display_name="Seeded",
-            password_hash=hash_password(TEST_PASSWORD),
+            password_hash=cached_test_password_hash(),
         )
         role_id = (
             await session.execute(
@@ -218,3 +240,438 @@ async def evaluator_a(owner_engine: AsyncEngine, org_a: SeededUser) -> SeededUse
     return await seed_user_with_role(
         owner_engine, org_id=org_a.org_id, email="eval@x.test", role_key="evaluator"
     )
+
+
+# Preset roles in blueprint order; the owner is the org's own seeded user.
+PRESET_ROLE_KEYS = ("owner", "hr_admin", "recruiter", "hiring_manager", "evaluator", "viewer")
+OrgUsers = dict[tuple[str, str], SeededUser]
+
+
+@pytest_asyncio.fixture
+async def org_users(owner_engine: AsyncEngine, org_a: SeededUser, org_b: SeededUser) -> OrgUsers:
+    """One user per preset role in each org, keyed (org letter, role key); owners are the orgs."""
+    users: OrgUsers = {("a", "owner"): org_a, ("b", "owner"): org_b}
+    # Every non-owner preset role gets its own user in both orgs.
+    for letter, org in (("a", org_a), ("b", org_b)):
+        for role_key in PRESET_ROLE_KEYS[1:]:
+            users[(letter, role_key)] = await seed_user_with_role(
+                owner_engine,
+                org_id=org.org_id,
+                email=f"{role_key}@{letter}.test",
+                role_key=role_key,
+            )
+    return users
+
+
+LoginAs = Callable[..., Awaitable[httpx.AsyncClient]]
+
+
+@pytest_asyncio.fixture
+async def login_as(test_settings: Settings, org_users: OrgUsers) -> AsyncIterator[LoginAs]:
+    """Factory: `await login_as("recruiter", org="a")` returns a logged-in client (own cookies)."""
+    app = create_app(test_settings)
+    transport = httpx.ASGITransport(app=app)
+    opened: list[httpx.AsyncClient] = []
+
+    async def log_in(role_key: str, org: str = "a") -> httpx.AsyncClient:
+        """Open a same-origin client and log the role's user in."""
+        user = org_users[(org, role_key)]
+        http_client = httpx.AsyncClient(
+            transport=transport,
+            base_url="http://testserver",
+            headers={"Origin": "http://testserver"},
+        )
+        opened.append(http_client)
+        response = await http_client.post(
+            "/api/auth/login", json={"email": user.email, "password": user.password}
+        )
+        assert response.status_code == 200, response.text
+        return http_client
+
+    yield log_in
+    # Close every client, then the app's connection pool.
+    for http_client in opened:
+        await http_client.aclose()
+    await app.state.engine.dispose()
+
+
+@dataclass(frozen=True)
+class SeededJobs:
+    """Open jobs of one org, one per seed, with their pinned pipeline version ids."""
+
+    org_id: UUID
+    deped_job_id: UUID
+    tech_job_id: UUID
+    deped_version_id: UUID
+    tech_version_id: UUID
+
+
+async def seed_open_jobs(
+    owner_engine: AsyncEngine, org: SeededUser, users: OrgUsers, letter: str
+) -> SeededJobs:
+    """Insert an open job per seed pipeline; evaluator and hiring manager join the DepEd team."""
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        await set_org_context(session, org.org_id)
+        versions = {
+            row.name: row.id
+            for row in await session.execute(
+                text(
+                    "SELECT t.name, v.id FROM pipeline_versions v "
+                    "JOIN pipeline_templates t ON t.org_id = v.org_id AND t.id = v.template_id"
+                )
+            )
+        }
+        job_ids: dict[str, UUID] = {}
+        # One open job on each seed's version.
+        for title, template_name in (("Teacher I", "DepEd Teacher I"), ("Engineer", "Tech")):
+            version_id = next(v for name, v in versions.items() if name.startswith(template_name))
+            job_ids[title] = (
+                await session.execute(
+                    text(
+                        "INSERT INTO jobs (org_id, title, status, pipeline_version_id, created_by) "
+                        "VALUES (:org_id, :title, 'open', :version_id, :created_by) RETURNING id"
+                    ),
+                    {
+                        "org_id": org.org_id,
+                        "title": title,
+                        "version_id": version_id,
+                        "created_by": org.user_id,
+                    },
+                )
+            ).scalar_one()
+        # The DepEd job's team: evaluator and hiring manager only.
+        for role_key in ("evaluator", "hiring_manager"):
+            await session.execute(
+                text("INSERT INTO job_team (org_id, job_id, user_id) VALUES (:o, :j, :u)"),
+                {
+                    "o": org.org_id,
+                    "j": job_ids["Teacher I"],
+                    "u": users[(letter, role_key)].user_id,
+                },
+            )
+        deped_version = next(v for n, v in versions.items() if n.startswith("DepEd"))
+        tech_version = next(v for n, v in versions.items() if n.startswith("Tech"))
+    return SeededJobs(
+        org.org_id, job_ids["Teacher I"], job_ids["Engineer"], deped_version, tech_version
+    )
+
+
+@pytest_asyncio.fixture
+async def jobs_a(owner_engine: AsyncEngine, org_a: SeededUser, org_users: OrgUsers) -> SeededJobs:
+    """Open DepEd and Tech jobs in org A."""
+    return await seed_open_jobs(owner_engine, org_a, org_users, "a")
+
+
+@pytest_asyncio.fixture
+async def jobs_b(owner_engine: AsyncEngine, org_b: SeededUser, org_users: OrgUsers) -> SeededJobs:
+    """Open DepEd and Tech jobs in org B."""
+    return await seed_open_jobs(owner_engine, org_b, org_users, "b")
+
+
+async def seed_application(
+    owner_engine: AsyncEngine, jobs: SeededJobs, stage: str, *, tech: bool = False
+) -> tuple[UUID, UUID]:
+    """Insert a candidate and an application at the stage; return (application id, version id)."""
+    job_id = jobs.tech_job_id if tech else jobs.deped_job_id
+    version_id = jobs.tech_version_id if tech else jobs.deped_version_id
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        await set_org_context(session, jobs.org_id)
+        candidate_id = (
+            await session.execute(
+                text(
+                    "INSERT INTO candidates (org_id, full_name, email) "
+                    "VALUES (:o, 'Ann', :e) RETURNING id"
+                ),
+                {"o": jobs.org_id, "e": f"{stage}-{tech}@c.test"},
+            )
+        ).scalar_one()
+        application_id = (
+            await session.execute(
+                text(
+                    "INSERT INTO applications "
+                    "(org_id, job_id, candidate_id, pipeline_version_id, current_stage_key) "
+                    "VALUES (:o, :j, :c, :v, :s) RETURNING id"
+                ),
+                {"o": jobs.org_id, "j": job_id, "c": candidate_id, "v": version_id, "s": stage},
+            )
+        ).scalar_one()
+        await session.execute(
+            text(
+                "INSERT INTO stage_transitions (org_id, application_id, from_stage, to_stage) "
+                "VALUES (:o, :a, NULL, 'applied')"
+            ),
+            {"o": jobs.org_id, "a": application_id},
+        )
+    return application_id, version_id
+
+
+async def seed_submission(
+    owner_engine: AsyncEngine,
+    jobs: SeededJobs,
+    users: OrgUsers,
+    application_id: UUID,
+    *,
+    form_key: str,
+    stage: str,
+    data: dict[str, Any],
+) -> None:
+    """Insert a form submission straight into the table (bypassing the submissions API)."""
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        await set_org_context(session, jobs.org_id)
+        await session.execute(
+            text(
+                "INSERT INTO form_submissions "
+                "(org_id, application_id, stage_key, form_definition_id, evaluator_id, data) "
+                "SELECT :o, :a, :s, f.id, :u, CAST(:d AS jsonb) FROM form_definitions f "
+                "WHERE f.key = :k AND f.pipeline_version_id = :v"
+            ),
+            {
+                "o": jobs.org_id,
+                "a": application_id,
+                "s": stage,
+                "u": users[("a", "evaluator")].user_id,
+                "d": json.dumps(data),
+                "k": form_key,
+                "v": jobs.deped_version_id,
+            },
+        )
+
+
+# --- shared RLS fixtures (two committed orgs, owner/app connections) ---
+
+SET_CONTEXT_SQL = text("SELECT set_config('app.org_id', :org_id, true)")
+
+
+@dataclass
+class TwoOrgs:
+    """Identifiers of the two seeded orgs and their sessions."""
+
+    a: UUID
+    b: UUID
+    token_hash_a: bytes
+    token_hash_b: bytes
+    user_b: UUID
+    role_b: UUID
+    # Org B's engine rows by name: template, version, form, job, candidate, application.
+    engine_b: dict[str, UUID]
+    user_a: UUID
+    engine_a: dict[str, UUID]
+
+
+async def set_context(connection: AsyncConnection, org_id: UUID) -> None:
+    """Bind app.org_id for the current transaction."""
+    await connection.execute(SET_CONTEXT_SQL, {"org_id": str(org_id)})
+
+
+@pytest_asyncio.fixture
+async def owner_conn(
+    owner_engine: AsyncEngine, migrated_db: None
+) -> AsyncIterator[AsyncConnection]:
+    """Owner connection inside a transaction that is rolled back at the end."""
+    async with owner_engine.connect() as connection:
+        transaction = await connection.begin()
+        yield connection
+        await transaction.rollback()
+
+
+@pytest_asyncio.fixture
+async def app_conn(app_engine: AsyncEngine, migrated_db: None) -> AsyncIterator[AsyncConnection]:
+    """App-role connection inside a transaction that is rolled back at the end."""
+    async with app_engine.connect() as connection:
+        transaction = await connection.begin()
+        yield connection
+        await transaction.rollback()
+
+
+async def seed_engine_rows(
+    connection: AsyncConnection, params: dict[str, object]
+) -> dict[str, UUID]:
+    """Insert one row per engine table for the org in `params` (context already set)."""
+    ids: dict[str, UUID] = {}
+    ids["template"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO pipeline_templates (org_id, kind, name) "
+                "VALUES (:org, 'pipeline', 'T') RETURNING id"
+            ),
+            params,
+        )
+    ).scalar_one()
+    ids["version"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO pipeline_versions (org_id, template_id, version, definition) "
+                "VALUES (:org, :template, 1, '{}') RETURNING id"
+            ),
+            params | ids,
+        )
+    ).scalar_one()
+    ids["form"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO form_definitions "
+                "(org_id, pipeline_version_id, key, title, json_schema, ui_schema) "
+                "VALUES (:org, :version, 'f', 'F', '{}', '{}') RETURNING id"
+            ),
+            params | ids,
+        )
+    ).scalar_one()
+    ids["job"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO jobs (org_id, title, pipeline_version_id) "
+                "VALUES (:org, 'J', :version) RETURNING id"
+            ),
+            params | ids,
+        )
+    ).scalar_one()
+    await connection.execute(
+        text("INSERT INTO job_team (job_id, user_id, org_id) VALUES (:job, :user, :org)"),
+        params | ids,
+    )
+    ids["candidate"] = (
+        await connection.execute(
+            text("INSERT INTO candidates (org_id, full_name) VALUES (:org, 'C') RETURNING id"),
+            params,
+        )
+    ).scalar_one()
+    ids["application"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO applications "
+                "(org_id, job_id, candidate_id, pipeline_version_id, current_stage_key) "
+                "VALUES (:org, :job, :candidate, :version, 'applied') RETURNING id"
+            ),
+            params | ids,
+        )
+    ).scalar_one()
+    await connection.execute(
+        text(
+            "INSERT INTO stage_transitions (org_id, application_id, to_stage) "
+            "VALUES (:org, :application, 'applied')"
+        ),
+        params | ids,
+    )
+    await connection.execute(
+        text(
+            "INSERT INTO form_submissions "
+            "(org_id, application_id, stage_key, form_definition_id, evaluator_id, data) "
+            "VALUES (:org, :application, 'applied', :form, :user, '{}')"
+        ),
+        params | ids,
+    )
+    return ids
+
+
+async def seed_one_org(
+    connection: AsyncConnection, slug: str
+) -> tuple[UUID, bytes, UUID, UUID, dict[str, UUID]]:
+    """Seed one org and one row per org-scoped table inside the current transaction."""
+    org_id = (await connection.execute(text("SELECT uuidv7()"))).scalar_one()
+    await set_context(connection, org_id)
+    params = {"org": org_id, "slug": slug, "token": slug.encode() * 4}
+    await connection.execute(
+        text("INSERT INTO orgs (id, name, slug) VALUES (:org, :slug, :slug)"), params
+    )
+    user_id = (
+        await connection.execute(
+            text(
+                "INSERT INTO users (org_id, email, display_name, password_hash) "
+                "VALUES (:org, :slug || '-owner@example.com', 'Owner', 'hash') RETURNING id"
+            ),
+            params,
+        )
+    ).scalar_one()
+    role_id = (
+        await connection.execute(
+            text(
+                "INSERT INTO roles (org_id, key, name) VALUES (:org, 'owner', 'Owner') RETURNING id"
+            ),
+            params,
+        )
+    ).scalar_one()
+    params |= {"user": user_id, "role": role_id}
+    await connection.execute(
+        text(
+            "INSERT INTO role_grants (role_id, org_id, permission_key, scope) "
+            "VALUES (:role, :org, 'job.view', 'all')"
+        ),
+        params,
+    )
+    await connection.execute(
+        text("INSERT INTO user_roles (user_id, role_id, org_id) VALUES (:user, :role, :org)"),
+        params,
+    )
+    await connection.execute(
+        text(
+            "INSERT INTO sessions (org_id, user_id, token_hash, expires_at) "
+            "VALUES (:org, :user, :token, now() + interval '1 hour')"
+        ),
+        params,
+    )
+    await connection.execute(
+        text(
+            "INSERT INTO audit_log (org_id, actor_id, action, entity_type) "
+            "VALUES (:org, :user, 'seed', 'org')"
+        ),
+        params,
+    )
+    engine_ids = await seed_engine_rows(connection, params)
+    return org_id, params["token"], user_id, role_id, engine_ids
+
+
+@pytest_asyncio.fixture
+async def two_orgs(owner_engine: AsyncEngine, migrated_db: None) -> TwoOrgs:
+    """Commit orgs A and B, each with one row in every org-scoped table."""
+    async with owner_engine.begin() as connection:
+        org_a, token_a, user_a, _, engine_a = await seed_one_org(connection, "a")
+        org_b, token_b, user_b, role_b, engine_b = await seed_one_org(connection, "b")
+    return TwoOrgs(
+        a=org_a,
+        b=org_b,
+        token_hash_a=token_a,
+        token_hash_b=token_b,
+        user_b=user_b,
+        role_b=role_b,
+        engine_b=engine_b,
+        user_a=user_a,
+        engine_a=engine_a,
+    )
+
+
+async def set_grant_scope(
+    owner_engine: AsyncEngine, org_id: UUID, role_key: str, permission: str, scope: str
+) -> None:
+    """Rewrite one grant's scope of a role (call before the user logs in)."""
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        await set_org_context(session, org_id)
+        result = await session.execute(
+            text(
+                "UPDATE role_grants SET scope = :scope WHERE permission_key = :permission "
+                "AND role_id = (SELECT id FROM roles WHERE key = :role_key)"
+            ),
+            {"scope": scope, "permission": permission, "role_key": role_key},
+        )
+        # A silent no-op would make the calling test vacuous.
+        assert result.rowcount == 1, f"{role_key} has no {permission} grant"
+
+
+@asynccontextmanager
+async def job_row_locked(
+    owner_engine: AsyncEngine, org_id: UUID, job_id: UUID
+) -> AsyncIterator[AsyncConnection]:
+    """Hold FOR UPDATE on the job row in an open transaction (like a concurrent status change)."""
+    async with owner_engine.connect() as connection, connection.begin():
+        await connection.execute(
+            text("SELECT set_config('app.org_id', :org_id, true)"), {"org_id": str(org_id)}
+        )
+        await connection.execute(
+            text("SELECT id FROM jobs WHERE id = :job_id FOR UPDATE"), {"job_id": job_id}
+        )
+        yield connection
+
+
+async def assert_still_blocked(task: asyncio.Task[object]) -> None:
+    """Assert the task is waiting (on a row lock) rather than finished."""
+    done, _ = await asyncio.wait({task}, timeout=0.5)
+    assert not done, "the request should be waiting for the job row lock"

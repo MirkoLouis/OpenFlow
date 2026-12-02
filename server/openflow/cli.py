@@ -8,6 +8,7 @@ import typer
 
 from openflow.core.db import engine_for, session_factory_for
 from openflow.core.errors import AppError
+from openflow.services.demo import DemoSummary, seed_demo
 from openflow.services.orgs import create_org
 
 app = typer.Typer(help="OpenFlow administration commands.", no_args_is_help=True)
@@ -58,6 +59,16 @@ async def create_org_in_database(
         await engine.dispose()
 
 
+async def seed_demo_in_database(url: str) -> DemoSummary:
+    """Seed both demo orgs in one transaction (all or nothing) and return the summary."""
+    engine = engine_for(url)
+    try:
+        async with session_factory_for(engine)() as session, session.begin():
+            return await seed_demo(session)
+    finally:
+        await engine.dispose()
+
+
 @app.command("create-org")
 def create_org_command(
     name: Annotated[str, typer.Option(help="Organization display name.")],
@@ -81,3 +92,20 @@ def create_org_command(
         # Anything else (e.g. database unreachable): one line, no traceback.
         raise fail(f"Error: {type(error).__name__}: {first_line(error)}") from error
     typer.echo(org_id)
+
+
+@app.command("seed-demo")
+def seed_demo_command() -> None:
+    """Create the demo-a and demo-b orgs with one user per role and sample candidates."""
+    url = migration_database_url()
+    try:
+        summary = asyncio.run(seed_demo_in_database(url))
+    except AppError as error:
+        raise fail(f"Error: {error.message}") from error
+    except Exception as error:
+        # Anything else (e.g. database unreachable): one line, no traceback.
+        raise fail(f"Error: {type(error).__name__}: {first_line(error)}") from error
+    typer.echo("Demo users (the password is shown once):")
+    for email in summary.emails:
+        typer.echo(f"  {email}")
+    typer.echo(f"Password: {summary.password}")

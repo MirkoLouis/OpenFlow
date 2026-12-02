@@ -1,0 +1,32 @@
+{
+    "key": "deped_ranking",
+    "title": "Ranking",
+    "json_schema": {
+        "type": "object",
+        "properties": {
+            "rank": {
+                "type": "integer",
+                "minimum": 1
+            },
+            "remarks": {
+                "type": "string"
+            }
+        },
+        "required": [
+            "rank"
+        ],
+        "additionalProperties": false
+    },
+    "ui_schema": {
+        "rank": {
+            "widget": "number",
+            "label": "Rank",
+            "order": 1
+        },
+        "remarks": {
+            "widget": "text",
+            "label": "Remarks",
+            "order": 2
+        }
+    }
+}

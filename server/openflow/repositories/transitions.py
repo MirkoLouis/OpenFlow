@@ -1,0 +1,47 @@
+"""Stage transition queries (append-only table; tenant context must be set)."""
+
+from uuid import UUID
+
+from sqlalchemy import insert, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from openflow.models.application import StageTransition
+from openflow.models.user import User
+
+
+async def insert_transition(
+    session: AsyncSession,
+    *,
+    org_id: UUID,
+    application_id: UUID,
+    from_stage: str | None,
+    to_stage: str,
+    actor_id: UUID | None,
+    reason: str | None = None,
+    gate_overridden: bool = False,
+) -> None:
+    """Append one transition row (from_stage is None for the initial entry)."""
+    await session.execute(
+        insert(StageTransition).values(
+            org_id=org_id,
+            application_id=application_id,
+            from_stage=from_stage,
+            to_stage=to_stage,
+            actor_id=actor_id,
+            reason=reason,
+            gate_overridden=gate_overridden,
+        )
+    )
+
+
+async def list_history(
+    session: AsyncSession, application_id: UUID
+) -> list[tuple[StageTransition, str | None]]:
+    """The application's transitions oldest first, each with the actor's display name."""
+    result = await session.execute(
+        select(StageTransition, User.display_name)
+        .outerjoin(User, User.id == StageTransition.actor_id)
+        .where(StageTransition.application_id == application_id)
+        .order_by(StageTransition.at, StageTransition.id)
+    )
+    return [(row[0], row[1]) for row in result.all()]

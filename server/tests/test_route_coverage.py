@@ -74,7 +74,18 @@ def app_variant(request: pytest.FixtureRequest, test_settings: Settings, tmp_pat
 def test_routes_are_actually_discovered(app_variant: FastAPI) -> None:
     """Guard against a blind walk: the real API routes must show up."""
     paths = {route.path for route in effective_routes(app_variant)}
-    assert {"/api/health", "/api/auth/login", "/api/auth/me"} <= paths
+    assert {
+        "/api/health",
+        "/api/auth/login",
+        "/api/auth/me",
+        "/api/jobs",
+        "/api/jobs/{job_id}",
+        "/api/jobs/{job_id}/team",
+        "/api/candidates",
+        "/api/candidates/{candidate_id}",
+        "/api/applications",
+        "/api/pipeline-versions/{version_id}",
+    } <= paths
 
 
 def test_every_route_is_a_marked_api_route(app_variant: FastAPI) -> None:
