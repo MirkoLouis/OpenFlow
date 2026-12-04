@@ -29,6 +29,14 @@ async def raise_gate_failed() -> None:
     raise AppError(error_catalog.MOVE_GATE_FAILED)
 
 
+async def raise_with_cause() -> None:
+    """Test route: a server side AppError chained to its cause."""
+    try:
+        raise RuntimeError("root cause")
+    except RuntimeError as cause:
+        raise AppError(error_catalog.INTERNAL_UNEXPECTED) from cause
+
+
 async def boom() -> None:
     """Test route: raise an unexpected exception."""
     raise RuntimeError("kaboom")
@@ -70,6 +78,10 @@ DATABASE_FAILURES: dict[str, Exception] = {
     "connection": wrapped(pg_errors.ConnectionException),
     "invalidated": wrapped(pg_errors.OperationalError, invalidated=True),
     "interface": InterfaceError("SELECT 1", {}, Exception("connection closed")),
+    "admin_shutdown": wrapped(pg_errors.AdminShutdown),
+    "crash_shutdown": wrapped(pg_errors.CrashShutdown),
+    "cannot_connect_now": wrapped(pg_errors.CannotConnectNow),
+    "too_many_connections": wrapped(pg_errors.TooManyConnections),
     "other_operational": wrapped(pg_errors.DiskFull),
     "integrity": IntegrityError("INSERT", {}, pg_errors.UniqueViolation("dup")),
 }
@@ -80,6 +92,7 @@ def build_client(settings: Settings) -> tuple[httpx.AsyncClient, Callable[[], An
     app = create_app(settings)
     app.add_api_route("/__test/gate", raise_gate_failed)
     app.add_api_route("/__test/boom", boom)
+    app.add_api_route("/__test/caused", raise_with_cause)
     app.add_api_route("/__test/override", override_without_permission)
     app.add_api_route("/__test/db", database_down)
     # One route per synthetic database failure.
@@ -283,6 +296,10 @@ async def test_rate_limited_kind_and_retry_after(
         ("cancel", 503, "dependency.database_timeout"),
         ("connection", 503, "dependency.database_unavailable"),
         ("invalidated", 503, "dependency.database_unavailable"),
+        ("admin_shutdown", 503, "dependency.database_unavailable"),
+        ("crash_shutdown", 503, "dependency.database_unavailable"),
+        ("cannot_connect_now", 503, "dependency.database_unavailable"),
+        ("too_many_connections", 503, "dependency.database_unavailable"),
         ("interface", 503, "dependency.database_unavailable"),
         ("other_operational", 500, "internal.unexpected"),
         ("integrity", 500, "internal.unexpected"),
@@ -343,3 +360,16 @@ def test_new_business_codes_registered() -> None:
         "org.password_too_short",
     ):
         assert CATALOG[code].kind == "validation" and CATALOG[code].http_status == 422
+
+
+async def test_server_side_app_error_logs_its_cause(
+    taxonomy_client: httpx.AsyncClient, capture_logs: LogEvents
+) -> None:
+    """A 5xx AppError raised from a cause logs that cause; a 4xx one carries none."""
+    await taxonomy_client.get("/__test/caused")
+    await taxonomy_client.get("/__test/gate")
+    server_side = next(e for e in capture_logs if e["code"] == "internal.unexpected")
+    assert isinstance(server_side["exc_info"], RuntimeError)
+    assert server_side["origin_function"].endswith("raise_with_cause")
+    client_side = next(e for e in capture_logs if e["code"] == "move.gate_failed")
+    assert "exc_info" not in client_side

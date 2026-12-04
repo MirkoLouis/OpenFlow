@@ -39,6 +39,9 @@ HTTP_STATUS_SPECS: dict[int, ErrorSpec] = {
 # SQLSTATEs: deadlock_detected and serialization_failure; lock_not_available and query_canceled.
 DATABASE_CONFLICT_SQLSTATES = frozenset({"40P01", "40001"})
 DATABASE_TIMEOUT_SQLSTATES = frozenset({"55P03", "57014"})
+# admin_shutdown, crash_shutdown, cannot_connect_now and too_many_connections: the server is
+# (briefly) not accepting this connection, like a connection exception.
+DATABASE_UNAVAILABLE_SQLSTATES = frozenset({"57P01", "57P02", "57P03", "53300"})
 
 
 class Origin(NamedTuple):
@@ -149,6 +152,8 @@ def error_body(
 
 def log_app_error(err: AppError, **context: Any) -> None:
     """Emit one app_error event with the taxonomy fields (5xx at error, 4xx at warning)."""
+    # Request and org ids default to the bound log context (None outside a request).
+    bound = structlog.contextvars.get_contextvars()
     fields: dict[str, Any] = {
         "code": err.code,
         "kind": err.kind,
@@ -156,8 +161,8 @@ def log_app_error(err: AppError, **context: Any) -> None:
         "status": err.status,
         "origin_module": err.origin.module,
         "origin_function": err.origin.function,
-        "request_id": None,
-        "org_id": None,
+        "request_id": bound.get("request_id"),
+        "org_id": bound.get("org_id"),
     }
     fields.update(context)
     emit = logger.error if err.status >= 500 else logger.warning
@@ -196,14 +201,23 @@ def spec_for_status(status_code: int) -> ErrorSpec:
     return error_catalog.HTTP_ERROR
 
 
+def refine_origin(err: AppError) -> None:
+    """Point the origin at the raise statement, not the helper that built the error."""
+    raised_in = innermost_app_function(err)
+    if raised_in is not None and not err.origin_is_final:
+        err.origin = Origin(err.spec.module, raised_in)
+
+
+def cause_for_log(err: AppError) -> BaseException | None:
+    """The chained cause of a server side error (its traceback is worth logging), else None."""
+    return err.__cause__ if err.status >= 500 else None
+
+
 async def handle_app_error(request: Request, exc: Exception) -> JSONResponse:
     """Render an AppError using its own spec, message, details and headers."""
     assert isinstance(exc, AppError)
-    # The raise statement is the origin, not the helper that built the error.
-    raised_in = innermost_app_function(exc)
-    if raised_in is not None and not exc.origin_is_final:
-        exc.origin = Origin(exc.spec.module, raised_in)
-    return respond(request.scope, exc)
+    refine_origin(exc)
+    return respond(request.scope, exc, cause=cause_for_log(exc))
 
 
 async def handle_http_exception(request: Request, exc: Exception) -> JSONResponse:
@@ -236,7 +250,12 @@ def database_error_spec(exc: DBAPIError) -> ErrorSpec | None:
     """The dependency spec for a database failure, or None when it is not a dependency problem."""
     sqlstate = getattr(exc.orig, "sqlstate", None)
     # No SQLSTATE means no connection was established; class 08 is a connection exception.
-    if exc.connection_invalidated or sqlstate is None or sqlstate.startswith("08"):
+    if (
+        exc.connection_invalidated
+        or sqlstate is None
+        or sqlstate.startswith("08")
+        or sqlstate in DATABASE_UNAVAILABLE_SQLSTATES
+    ):
         return error_catalog.DEPENDENCY_DATABASE_UNAVAILABLE
     if sqlstate in DATABASE_CONFLICT_SQLSTATES:
         return error_catalog.DEPENDENCY_DATABASE_CONFLICT

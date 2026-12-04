@@ -2,16 +2,25 @@
 
 import asyncio
 import os
+import sys
 from collections.abc import Coroutine
 from typing import Annotated, Any
 
 import typer
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import InterfaceError, OperationalError
 
 from openflow.core import error_catalog
 from openflow.core.db import engine_for, session_factory_for
 from openflow.core.error_catalog import ErrorKind
-from openflow.core.errors import AppError, database_error_spec, origin_of_exception
+from openflow.core.errors import (
+    AppError,
+    cause_for_log,
+    database_error_spec,
+    log_app_error,
+    origin_of_exception,
+    refine_origin,
+)
+from openflow.core.logging import configure_logging
 from openflow.services.demo import DemoSummary, seed_demo
 from openflow.services.orgs import create_org
 
@@ -20,7 +29,9 @@ app = typer.Typer(help="OpenFlow administration commands.", no_args_is_help=True
 
 @app.callback()
 def main() -> None:
-    """Keep `create-org` a named subcommand even while it is the only one."""
+    """Keep `create-org` a named subcommand even while it is the only one; log JSON to stderr."""
+    # stdout carries command results (e.g. the org id), so log lines go to stderr.
+    configure_logging("INFO", sys.stderr)
 
 
 # CLI exit code per error kind (internal is the generic failure, 1).
@@ -41,10 +52,14 @@ def exit_code_for(kind: ErrorKind) -> int:
 
 
 def fail_with(err: AppError) -> typer.Exit:
-    """Print `Error [code]: message` to stderr and return the Exit for the caller to raise."""
+    """Print `Error [code]: message` to stderr, log the error and return the Exit to raise."""
     # Keep the output one line even when a message spans several.
     message = " ".join(err.message.split())
     typer.echo(f"Error [{err.code}]: {message}", err=True)
+    # The log line carries the origin and, for server side failures, the cause's traceback.
+    refine_origin(err)
+    context = {"exc_info": cause} if (cause := cause_for_log(err)) else {}
+    log_app_error(err, **context)
     return typer.Exit(code=exit_code_for(err.kind))
 
 
@@ -53,8 +68,11 @@ def to_app_error(error: Exception) -> AppError:
     if isinstance(error, AppError):
         return error
     origin = origin_of_exception(error)
-    # Connectivity, deadlock and timeout failures map exactly like in the API.
-    spec = database_error_spec(error) if isinstance(error, DBAPIError) else None
+    # Connectivity, deadlock and timeout failures map exactly like the API handlers (which are
+    # registered for these two types only); other database errors stay internal.
+    spec = (
+        database_error_spec(error) if isinstance(error, OperationalError | InterfaceError) else None
+    )
     if spec is not None:
         return AppError(spec, cause_origin=origin)
     # Name the exception type only: its text may carry connection strings or SQL.

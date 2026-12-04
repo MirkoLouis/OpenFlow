@@ -5,7 +5,7 @@ import re
 import sys
 import uuid
 from collections.abc import MutableMapping
-from typing import Any
+from typing import Any, TextIO
 from uuid import UUID
 
 import structlog
@@ -21,10 +21,11 @@ REQUEST_ID_STATE_KEY = "request_id"
 ORG_ID_STATE_KEY = "org_id"
 
 
-def configure_logging(level: str) -> None:
-    """Configure structlog (and stdlib logging) to emit one JSON object per line."""
+def configure_logging(level: str, stream: TextIO | None = None) -> None:
+    """Configure structlog and stdlib logging: one JSON object per line, on stdout by default."""
     log_level = logging.getLevelNamesMapping().get(level.upper(), logging.INFO)
-    logging.basicConfig(format="%(message)s", stream=sys.stdout, level=log_level, force=True)
+    target = stream or sys.stdout
+    logging.basicConfig(format="%(message)s", stream=target, level=log_level, force=True)
     structlog.configure(
         processors=[
             structlog.contextvars.merge_contextvars,
@@ -34,7 +35,7 @@ def configure_logging(level: str) -> None:
             structlog.processors.JSONRenderer(),
         ],
         wrapper_class=structlog.make_filtering_bound_logger(log_level),
-        logger_factory=structlog.PrintLoggerFactory(),
+        logger_factory=structlog.PrintLoggerFactory(file=target),
         cache_logger_on_first_use=False,
     )
 

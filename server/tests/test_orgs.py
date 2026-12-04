@@ -372,5 +372,7 @@ def test_cli_unreachable_database_exits_dependency_without_traceback(
     )
     assert result.exit_code == 6
     assert result.stderr.startswith("Error [dependency.database_unavailable]:")
-    assert len(result.stderr.strip().splitlines()) == 1
-    assert "Traceback" not in result.output
+    # One human line; the JSON log line (with the traceback) follows it on stderr.
+    error_lines = [line for line in result.stderr.splitlines() if line.startswith("Error [")]
+    assert len(error_lines) == 1
+    assert "Traceback" not in error_lines[0] and "Traceback" not in result.stdout

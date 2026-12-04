@@ -20,6 +20,7 @@ AREAS = frozenset(
         "application",
         "auth",
         "authz",
+        "board",
         "candidate",
         "config",
         "demo",
@@ -232,6 +233,17 @@ DEMO_EXISTS = ErrorSpec(
 )
 PIPELINE_SEED_INVALID = ErrorSpec(
     "pipeline.seed_invalid", "internal", 500, "A shipped pipeline seed is invalid", "pipeline"
+)
+
+# --- board ---
+# A data problem (an application filed under a stage its pinned pipeline lacks): the request
+# still succeeds, the card is skipped and this is logged.
+BOARD_UNKNOWN_STAGE = ErrorSpec(
+    "board.unknown_stage",
+    "internal",
+    500,
+    "An application sits on a stage its pipeline does not define",
+    "board",
 )
 
 # --- infrastructure ---

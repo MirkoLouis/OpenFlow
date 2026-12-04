@@ -235,7 +235,10 @@ async def test_board_logs_and_skips_cards_with_unknown_stage(
     assert response.status_code == 200, response.text
     cards = [card["id"] for column in response.json()["columns"] for card in column["applications"]]
     assert cards == [str(good)]
-    unknown = [entry for entry in logs if entry["event"] == "board_card_unknown_stage"]
+    unknown = [entry for entry in logs if entry.get("code") == "board.unknown_stage"]
     assert len(unknown) == 1
-    assert (unknown[0]["log_level"], unknown[0]["stage_key"]) == ("error", "ghost_stage")
+    assert (unknown[0]["event"], unknown[0]["log_level"]) == ("app_error", "error")
+    assert (unknown[0]["kind"], unknown[0]["retryable"]) == ("internal", False)
+    assert unknown[0]["origin_function"] == "openflow.services.board.get_board"
+    assert unknown[0]["stage_key"] == "ghost_stage"
     assert unknown[0]["application_id"] == str(bad)

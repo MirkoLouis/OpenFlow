@@ -174,7 +174,7 @@ def test_cli_error_format_and_exit_code(cli_database_env: None) -> None:
     second = runner.invoke(app, ["seed-demo"])
     assert second.exit_code == 5
     assert second.stderr.startswith("Error [demo.exists]:")
-    assert "Traceback" not in second.output
+    assert "Traceback" not in second.stdout and "Traceback" not in second.stderr.splitlines()[0]
 
 
 def test_cli_database_unreachable_exit_6(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -185,4 +185,5 @@ def test_cli_database_unreachable_exit_6(monkeypatch: pytest.MonkeyPatch) -> Non
     result = CliRunner().invoke(app, ["seed-demo"])
     assert result.exit_code == 6
     assert result.stderr.startswith("Error [dependency.database_unavailable]:")
-    assert "Traceback" not in result.output
+    assert "Traceback" not in result.stdout
+    assert "Traceback" not in result.stderr.splitlines()[0]
