@@ -6,10 +6,11 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from openflow.core import error_catalog
 from openflow.core.authz import Principal, load_principal
-from openflow.core.errors import Conflict
+from openflow.core.errors import AppError
 from openflow.core.security import hash_password
-from openflow.engine.seeds import SeedPipeline, load_seed_pipelines
+from openflow.engine.seeds import SeedPipeline
 from openflow.repositories import pipelines as pipelines_repository
 from openflow.repositories import roles as roles_repository
 from openflow.repositories import users as users_repository
@@ -30,6 +31,7 @@ from openflow.services.demo_data import (
     DemoPipeline,
 )
 from openflow.services.orgs import create_org, require_password_length
+from openflow.services.pipelines import load_valid_seeds
 from openflow.services.roles import PRESET_ROLES
 
 OWNER_ROLE = "owner"
@@ -37,7 +39,9 @@ START_STAGE = "applied"
 REJECT_STAGE = "not_selected"
 HIRED_STAGE = "hired"
 # create_org conflicts that mean "the demo data is already there".
-DEMO_CONFLICT_CODES = frozenset({"slug_taken", "email_taken"})
+DEMO_CONFLICT_CODES = frozenset(
+    {error_catalog.ORG_SLUG_TAKEN.code, error_catalog.ORG_EMAIL_TAKEN.code}
+)
 
 
 @dataclass(frozen=True)
@@ -200,7 +204,7 @@ async def seed_demo_org(session: AsyncSession, slug: str, password: str) -> list
     principals = await load_principals(session, created.org_id, users)
     version_ids = await pipelines_repository.list_builtin_version_ids(session)
     # One job, with its candidates, per seed pipeline.
-    for seed in load_seed_pipelines(role_keys=set(PRESET_ROLES)):
+    for seed in load_valid_seeds(set(PRESET_ROLES)):
         job_id = await open_job(session, principals, seed, version_ids[seed.name], users)
         pipeline = DEMO_PIPELINES[seed.slug]
         for demo in pipeline.candidates:
@@ -209,7 +213,7 @@ async def seed_demo_org(session: AsyncSession, slug: str, password: str) -> list
 
 
 async def seed_demo(session: AsyncSession, password: str | None = None) -> DemoSummary:
-    """Seed every demo org in the caller's transaction; an existing demo aborts with Conflict.
+    """Seed every demo org in the caller's transaction; an existing demo aborts with demo.exists.
 
     The password is used as given (None generates a random one); a short one is rejected
     before anything is written.
@@ -222,13 +226,13 @@ async def seed_demo(session: AsyncSession, password: str | None = None) -> DemoS
     for slug in DEMO_ORG_SLUGS:
         try:
             emails.extend(await seed_demo_org(session, slug, password))
-        except Conflict as error:
+        except AppError as error:
             # Both a taken slug and a taken demo email mean the demo data is already there.
             if error.code not in DEMO_CONFLICT_CODES:
                 raise
-            raise Conflict(
+            raise AppError(
+                error_catalog.DEMO_EXISTS,
                 f"Demo organization {slug} already exists or its users' email addresses are "
                 "taken; seed-demo only runs once",
-                code="demo_exists",
             ) from error
     return DemoSummary(password=password, emails=emails)

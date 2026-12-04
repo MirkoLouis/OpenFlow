@@ -72,6 +72,7 @@ def test_settings() -> Settings:
         migration_database_url=require_test_database(required_env("TEST_MIGRATION_DATABASE_URL")),
         allowed_origins=["http://testserver"],
         cookie_secure=False,
+        expose_internal_origin=True,
     )
 
 

@@ -5,7 +5,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from openflow.core.db import set_org_context
-from openflow.core.errors import Conflict
+from openflow.core.errors import AppError
 from openflow.services.orgs import CreatedOrg, create_org
 from openflow.services.roles import (
     assert_not_removing_own_role_manage,
@@ -35,27 +35,27 @@ async def test_last_owner_cannot_be_removed(owner_session: AsyncSession) -> None
     await set_org_context(owner_session, created.org_id)
     # Deactivating the only owner leaves the org without one.
     await owner_session.execute(text("UPDATE users SET is_active = false"))
-    with pytest.raises(Conflict) as raised:
+    with pytest.raises(AppError) as raised:
         await assert_owner_invariant(owner_session, created.org_id)
-    assert raised.value.code == "last_owner"
+    assert raised.value.code == "role.last_owner"
 
 
 async def test_owner_role_unassigned_violates_invariant(owner_session: AsyncSession) -> None:
     created = await make_org(owner_session)
     await owner_session.execute(text("DELETE FROM user_roles"))
-    with pytest.raises(Conflict) as raised:
+    with pytest.raises(AppError) as raised:
         await assert_owner_invariant(owner_session, created.org_id)
-    assert raised.value.code == "last_owner"
+    assert raised.value.code == "role.last_owner"
 
 
 async def test_cannot_remove_own_role_manage(owner_session: AsyncSession) -> None:
     created = await make_org(owner_session)
     for new_keys in (["viewer"], ["recruiter", "evaluator"], []):
-        with pytest.raises(Conflict) as raised:
+        with pytest.raises(AppError) as raised:
             await assert_not_removing_own_role_manage(
                 owner_session, created.owner_user_id, new_keys
             )
-        assert raised.value.code == "self_lockout"
+        assert raised.value.code == "role.self_lockout"
 
 
 async def test_keeping_role_manage_is_allowed(owner_session: AsyncSession) -> None:

@@ -6,10 +6,10 @@ from typing import Any
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from openflow.core import audit
+from openflow.core import audit, error_catalog
 from openflow.core.authz import Principal
 from openflow.core.db import violated_constraint
-from openflow.core.errors import AppError, Conflict, Forbidden, NotFound
+from openflow.core.errors import AppError
 from openflow.engine.definition import PipelineDefinition
 from openflow.engine.gates import evaluate_gate
 from openflow.engine.validate import allowed_targets, forward_targets
@@ -54,21 +54,19 @@ async def create_application(
 ) -> ApplicationOut:
     """Apply a candidate to an open job in the principal's application.view scope."""
     if not principal.has(VIEW_PERMISSION):
-        raise Forbidden(
-            "You do not have permission to do this",
-            {"permission": VIEW_PERMISSION},
-            code="missing_permission",
+        raise AppError(
+            error_catalog.AUTHZ_MISSING_PERMISSION, details={"permission": VIEW_PERMISSION}
         )
     await scope.assert_job_in_scope(session, principal, VIEW_PERMISSION, body.job_id)
     # FOR SHARE: a concurrent close (which updates the row) waits, so it cannot slip past us.
     job = await jobs_repository.get_job(session, body.job_id, for_share=True)
     if job is None:
-        raise NotFound("Job not found")
+        raise AppError(error_catalog.RESOURCE_NOT_FOUND, "Job not found")
     if job.status != "open":
-        raise AppError("job_not_open", "Applications need an open job", 422, {"status": job.status})
+        raise AppError(error_catalog.APPLICATION_JOB_NOT_OPEN, details={"status": job.status})
     # The composite FK would reject another org's candidate with a 500; answer 404 instead.
     if await candidates_repository.get_candidate(session, body.candidate_id) is None:
-        raise NotFound("Candidate not found")
+        raise AppError(error_catalog.RESOURCE_NOT_FOUND, "Candidate not found")
     try:
         # The savepoint keeps the outer transaction usable after a unique violation.
         async with session.begin_nested():
@@ -85,9 +83,7 @@ async def create_application(
     except IntegrityError as error:
         if violated_constraint(error) != DUPLICATE_APPLICATION_CONSTRAINT:
             raise
-        raise Conflict(
-            "This candidate already applied to this job", code="duplicate_application"
-        ) from error
+        raise AppError(error_catalog.APPLICATION_DUPLICATE) from error
     await transitions_repository.insert_transition(
         session,
         org_id=principal.org_id,

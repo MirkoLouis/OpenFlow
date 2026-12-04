@@ -5,9 +5,9 @@ from uuid import UUID
 from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from openflow.core import audit
+from openflow.core import audit, error_catalog
 from openflow.core.authz import Principal
-from openflow.core.errors import AppError, Forbidden, NotFound
+from openflow.core.errors import AppError
 from openflow.engine.definition import PipelineDefinition
 from openflow.engine.forms import validate_submission
 from openflow.models.submission import FormSubmission
@@ -37,13 +37,11 @@ def to_out(row: submissions_repository.SubmissionViewRow) -> SubmissionOut:
 
 
 def stage_form_key(definition: PipelineDefinition, stage_key: str) -> str:
-    """The form key of the stage; raise 422 stage_has_no_form when it has none."""
+    """The form key of the stage; raise submission.stage_has_no_form when it has none."""
     stage = moves.find_stage(definition, stage_key)
     if stage is not None and stage.form_key is not None:
         return stage.form_key
-    raise AppError(
-        "stage_has_no_form", "This stage has no form to submit", 422, {"stage": stage_key}
-    )
+    raise AppError(error_catalog.SUBMISSION_STAGE_HAS_NO_FORM, details={"stage": stage_key})
 
 
 async def submit(
@@ -59,32 +57,33 @@ async def submit(
     application = await applications_repository.get_application_for_update(session, application_id)
     # Only reachable if the row vanished between the scope check and the lock.
     if application is None:
-        raise NotFound("Application not found")
+        raise AppError(error_catalog.RESOURCE_NOT_FOUND, "Application not found")
     if body.stage_key != application.current_stage_key:
         raise AppError(
-            "stage_not_current",
-            "Forms can only be submitted for the current stage",
-            422,
-            {"stage_key": body.stage_key, "current_stage_key": application.current_stage_key},
+            error_catalog.SUBMISSION_STAGE_NOT_CURRENT,
+            details={
+                "stage_key": body.stage_key,
+                "current_stage_key": application.current_stage_key,
+            },
         )
     loaded = await pipelines.get_version(session, application.pipeline_version_id)
     form_key = stage_form_key(loaded.definition, body.stage_key)
     if not moves.principal_holds_stage_role(principal, loaded.definition, body.stage_key):
-        raise Forbidden(
+        raise AppError(
+            error_catalog.AUTHZ_STAGE_ROLE_NOT_ALLOWED,
             "Your role may not submit forms for this stage",
             {
                 "stage": body.stage_key,
                 "allowed_roles": moves.stage_allowed_roles(loaded.definition, body.stage_key),
             },
-            code="stage_role_not_allowed",
         )
     errors = validate_submission(loaded.forms[form_key], body.data)
     if errors:
         raise AppError(
-            "invalid_submission",
-            "The submission does not match the form",
-            422,
-            {"fields": [{"path": error.path, "message": error.message} for error in errors]},
+            error_catalog.SUBMISSION_INVALID,
+            details={
+                "fields": [{"path": error.path, "message": error.message} for error in errors]
+            },
         )
     existing_id = await submissions_repository.find_own_id(
         session, application_id, body.stage_key, principal.user_id
@@ -132,7 +131,7 @@ async def list_submissions(
 ) -> list[SubmissionOut]:
     """Own submissions always, plus others' within the view_others scope."""
     if await applications_repository.get_application(session, application_id) is None:
-        raise NotFound("Application not found")
+        raise AppError(error_catalog.RESOURCE_NOT_FOUND, "Application not found")
     # Without view_others the scope clause is false(), leaving only the own rows.
     visible = or_(
         FormSubmission.evaluator_id == principal.user_id,

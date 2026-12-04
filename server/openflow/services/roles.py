@@ -6,8 +6,9 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from openflow.core import error_catalog
 from openflow.core.authz import merge_widest_scope
-from openflow.core.errors import Conflict
+from openflow.core.errors import AppError
 from openflow.core.permissions import REGISTRY, Scope, expand_dependencies
 from openflow.repositories import roles as roles_repository
 from openflow.schemas.roles import PermissionAreaOut, PermissionOut, RoleOut
@@ -127,19 +128,19 @@ async def create_preset_roles(session: AsyncSession, org_id: UUID) -> dict[str, 
 
 
 async def assert_owner_invariant(session: AsyncSession, org_id: UUID) -> None:
-    """Raise Conflict(last_owner) unless an active user of the org holds the owner role."""
+    """Raise role.last_owner unless an active user of the org holds the owner role."""
     holders = await roles_repository.count_active_holders(
         session, org_id=org_id, role_key=OWNER_ROLE_KEY
     )
     if holders > 0:
         return
-    raise Conflict("An organization must keep at least one active owner", code="last_owner")
+    raise AppError(error_catalog.ROLE_LAST_OWNER)
 
 
 async def assert_not_removing_own_role_manage(
     session: AsyncSession, actor_id: UUID, new_role_keys: list[str]
 ) -> None:
-    """Raise Conflict(self_lockout) if the actor's new roles would not grant role.manage."""
+    """Raise role.self_lockout if the actor's new roles would not grant role.manage."""
     keeps_access = await roles_repository.any_role_grants_permission(
         session,
         user_id=actor_id,
@@ -148,7 +149,7 @@ async def assert_not_removing_own_role_manage(
     )
     if keeps_access:
         return
-    raise Conflict("You cannot remove your own ability to manage roles", code="self_lockout")
+    raise AppError(error_catalog.ROLE_SELF_LOCKOUT)
 
 
 async def list_roles(session: AsyncSession, org_id: UUID) -> list[RoleOut]:

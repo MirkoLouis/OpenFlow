@@ -92,7 +92,7 @@ async def test_evaluator_board_only_assigned_jobs(
     assert allowed.status_code == 200
     forbidden = await client.get(f"/api/jobs/{jobs_a.tech_job_id}/board")
     assert forbidden.status_code == 403
-    assert error_code(forbidden) == "out_of_scope"
+    assert error_code(forbidden) == "authz.out_of_scope"
 
 
 async def test_board_unknown_and_other_org_job_is_404(
@@ -103,7 +103,7 @@ async def test_board_unknown_and_other_org_job_is_404(
     assert (await client.get(f"/api/jobs/{uuid4()}/board")).status_code == 404
     other = await client.get(f"/api/jobs/{jobs_b.deped_job_id}/board")
     assert other.status_code == 404
-    assert error_code(other) == "not_found"
+    assert error_code(other) == "resource.not_found"
 
 
 async def test_board_requires_application_view(login_as: LoginAs, jobs_a: SeededJobs) -> None:
@@ -179,7 +179,7 @@ async def test_application_detail_scope_and_visibility(
     evaluator = await login_as("evaluator")
     forbidden = await evaluator.get(f"/api/applications/{tech_id}")
     assert forbidden.status_code == 403
-    assert error_code(forbidden) == "out_of_scope"
+    assert error_code(forbidden) == "authz.out_of_scope"
     recruiter = await login_as("recruiter")
     hidden = await recruiter.get(f"/api/applications/{other_id}")
     assert hidden.status_code == 404

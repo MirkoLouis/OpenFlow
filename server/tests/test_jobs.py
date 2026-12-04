@@ -42,7 +42,7 @@ async def test_evaluator_sees_only_assigned_jobs(login_as: LoginAs, jobs_a: Seed
     assert [job["id"] for job in listing.json()] == [str(jobs_a.deped_job_id)]
     assert (await client.get(f"/api/jobs/{jobs_a.deped_job_id}")).status_code == 200
     outside = await client.get(f"/api/jobs/{jobs_a.tech_job_id}")
-    assert (outside.status_code, error_code(outside)) == (403, "out_of_scope")
+    assert (outside.status_code, error_code(outside)) == (403, "authz.out_of_scope")
 
 
 async def test_recruiter_sees_all_jobs(login_as: LoginAs, jobs_a: SeededJobs) -> None:
@@ -58,14 +58,14 @@ async def test_other_org_job_is_404(
     """Another org's job is invisible: 404 not_found."""
     client = await login_as("owner")
     response = await client.get(f"/api/jobs/{jobs_b.deped_job_id}")
-    assert (response.status_code, error_code(response)) == (404, "not_found")
+    assert (response.status_code, error_code(response)) == (404, "resource.not_found")
 
 
 async def test_hiring_manager_cannot_create_job(login_as: LoginAs, jobs_a: SeededJobs) -> None:
     """hiring_manager lacks job.create."""
     client = await login_as("hiring_manager")
     response = await client.post("/api/jobs", json=new_job_body(jobs_a.deped_version_id))
-    assert (response.status_code, error_code(response)) == (403, "missing_permission")
+    assert (response.status_code, error_code(response)) == (403, "authz.missing_permission")
 
 
 async def test_create_job_starts_draft_and_audits(
@@ -98,7 +98,7 @@ async def test_create_job_rejects_unknown_and_other_org_version(
     client = await login_as("recruiter")
     for version_id in (uuid4(), jobs_b.deped_version_id):
         response = await client.post("/api/jobs", json=new_job_body(version_id))
-        assert (response.status_code, error_code(response)) == (422, "unknown_pipeline_version")
+        assert (response.status_code, error_code(response)) == (422, "job.unknown_pipeline_version")
 
 
 async def test_job_status_transition_rules(login_as: LoginAs, jobs_a: SeededJobs) -> None:
@@ -107,12 +107,12 @@ async def test_job_status_transition_rules(login_as: LoginAs, jobs_a: SeededJobs
     created = (await client.post("/api/jobs", json=new_job_body(jobs_a.deped_version_id))).json()
     url = f"/api/jobs/{created['id']}"
     rejected = await client.patch(url, json={"status": "closed"})
-    assert (rejected.status_code, error_code(rejected)) == (422, "invalid_status_transition")
+    assert (rejected.status_code, error_code(rejected)) == (422, "job.invalid_status_transition")
     for status in ("open", "closed", "open"):
         response = await client.patch(url, json={"status": status})
         assert (response.status_code, response.json()["status"]) == (200, status)
     back = await client.patch(url, json={"status": "draft"})
-    assert error_code(back) == "invalid_status_transition"
+    assert error_code(back) == "job.invalid_status_transition"
 
 
 async def test_patch_status_needs_close_reopen(
@@ -134,14 +134,14 @@ async def test_patch_status_needs_close_reopen(
     edited = await client.patch(url, json={"title": "Teacher I (rev)"})
     assert (edited.status_code, edited.json()["title"]) == (200, "Teacher I (rev)")
     denied = await client.patch(url, json={"status": "closed"})
-    assert (denied.status_code, error_code(denied)) == (403, "missing_permission")
+    assert (denied.status_code, error_code(denied)) == (403, "authz.missing_permission")
 
 
 async def test_patch_without_job_edit_is_403(login_as: LoginAs, jobs_a: SeededJobs) -> None:
     """An evaluator has no job.edit."""
     client = await login_as("evaluator")
     response = await client.patch(f"/api/jobs/{jobs_a.deped_job_id}", json={"title": "x"})
-    assert (response.status_code, error_code(response)) == (403, "missing_permission")
+    assert (response.status_code, error_code(response)) == (403, "authz.missing_permission")
 
 
 async def test_replace_team_and_visibility(
@@ -171,7 +171,7 @@ async def test_team_rejects_unknown_and_other_org_users(
     response = await admin.put(
         f"/api/jobs/{jobs_a.deped_job_id}/team", json={"user_ids": [stranger, missing]}
     )
-    assert (response.status_code, error_code(response)) == (422, "unknown_users")
+    assert (response.status_code, error_code(response)) == (422, "job.unknown_users")
     assert sorted(response.json()["error"]["details"]["user_ids"]) == sorted([stranger, missing])
 
 
@@ -179,7 +179,7 @@ async def test_team_needs_manage_team(login_as: LoginAs, jobs_a: SeededJobs) -> 
     """hiring_manager has no job.manage_team."""
     client = await login_as("hiring_manager")
     response = await client.put(f"/api/jobs/{jobs_a.deped_job_id}/team", json={"user_ids": []})
-    assert (response.status_code, error_code(response)) == (403, "missing_permission")
+    assert (response.status_code, error_code(response)) == (403, "authz.missing_permission")
 
 
 async def test_pipeline_version_returns_definition_and_forms(
@@ -195,10 +195,10 @@ async def test_pipeline_version_returns_definition_and_forms(
     assert body["forms"]
     assert set(body["forms"][0]) == {"key", "title", "json_schema", "ui_schema"}
     other = await client.get(f"/api/pipeline-versions/{jobs_b.deped_version_id}")
-    assert (other.status_code, error_code(other)) == (404, "not_found")
+    assert (other.status_code, error_code(other)) == (404, "resource.not_found")
     evaluator = await login_as("evaluator")
     denied = await evaluator.get(f"/api/pipeline-versions/{jobs_a.deped_version_id}")
-    assert error_code(denied) == "missing_permission"
+    assert error_code(denied) == "authz.missing_permission"
 
 
 async def test_patch_out_of_scope_job_is_403_and_other_org_404(
@@ -208,9 +208,9 @@ async def test_patch_out_of_scope_job_is_403_and_other_org_404(
     await set_grant_scope(owner_engine, jobs_a.org_id, "recruiter", "job.edit", "assigned")
     client = await login_as("recruiter")
     outside = await client.patch(f"/api/jobs/{jobs_a.deped_job_id}", json={"title": "x"})
-    assert (outside.status_code, error_code(outside)) == (403, "out_of_scope")
+    assert (outside.status_code, error_code(outside)) == (403, "authz.out_of_scope")
     foreign = await client.patch(f"/api/jobs/{jobs_b.deped_job_id}", json={"title": "x"})
-    assert (foreign.status_code, error_code(foreign)) == (404, "not_found")
+    assert (foreign.status_code, error_code(foreign)) == (404, "resource.not_found")
 
 
 async def test_replace_team_out_of_scope_job_is_403_and_other_org_404(
@@ -220,9 +220,9 @@ async def test_replace_team_out_of_scope_job_is_403_and_other_org_404(
     await set_grant_scope(owner_engine, jobs_a.org_id, "recruiter", "job.manage_team", "assigned")
     client = await login_as("recruiter")
     outside = await client.put(f"/api/jobs/{jobs_a.deped_job_id}/team", json={"user_ids": []})
-    assert (outside.status_code, error_code(outside)) == (403, "out_of_scope")
+    assert (outside.status_code, error_code(outside)) == (403, "authz.out_of_scope")
     foreign = await client.put(f"/api/jobs/{jobs_b.deped_job_id}/team", json={"user_ids": []})
-    assert (foreign.status_code, error_code(foreign)) == (404, "not_found")
+    assert (foreign.status_code, error_code(foreign)) == (404, "resource.not_found")
 
 
 async def test_status_change_checks_close_reopen_scope(
@@ -235,7 +235,7 @@ async def test_status_change_checks_close_reopen_scope(
     # Field edits only need job.edit, which covers the job.
     assert (await client.patch(url, json={"title": "Edited"})).status_code == 200
     denied = await client.patch(url, json={"status": "closed"})
-    assert (denied.status_code, error_code(denied)) == (403, "out_of_scope")
+    assert (denied.status_code, error_code(denied)) == (403, "authz.out_of_scope")
 
 
 @pytest.mark.parametrize("title", ["", "   ", "\t\n"])
@@ -245,9 +245,9 @@ async def test_blank_titles_rejected(login_as: LoginAs, jobs_a: SeededJobs, titl
     created = await client.post(
         "/api/jobs", json={**new_job_body(jobs_a.deped_version_id), "title": title}
     )
-    assert (created.status_code, error_code(created)) == (422, "validation_error")
+    assert (created.status_code, error_code(created)) == (422, "request.validation_error")
     patched = await client.patch(f"/api/jobs/{jobs_a.deped_job_id}", json={"title": title})
-    assert (patched.status_code, error_code(patched)) == (422, "validation_error")
+    assert (patched.status_code, error_code(patched)) == (422, "request.validation_error")
 
 
 async def test_title_is_stripped(login_as: LoginAs, jobs_a: SeededJobs) -> None:
@@ -268,7 +268,7 @@ async def test_closes_at_must_not_precede_opens_at(login_as: LoginAs, jobs_a: Se
         "closes_at": "2026-01-01T00:00:00Z",
     }
     created = await client.post("/api/jobs", json=body)
-    assert (created.status_code, error_code(created)) == (422, "validation_error")
+    assert (created.status_code, error_code(created)) == (422, "request.validation_error")
     # Equal dates are allowed.
     ok = await client.post("/api/jobs", json={**body, "closes_at": "2026-02-01T00:00:00Z"})
     assert ok.status_code == 201
@@ -276,10 +276,10 @@ async def test_closes_at_must_not_precede_opens_at(login_as: LoginAs, jobs_a: Se
     both = await client.patch(
         url, json={"opens_at": "2026-03-01T00:00:00Z", "closes_at": "2026-02-01T00:00:00Z"}
     )
-    assert (both.status_code, error_code(both)) == (422, "validation_error")
+    assert (both.status_code, error_code(both)) == (422, "request.validation_error")
     # Only closes_at is sent: it is compared with the stored opens_at.
     one_sided = await client.patch(url, json={"closes_at": "2026-01-15T00:00:00Z"})
-    assert (one_sided.status_code, error_code(one_sided)) == (422, "validation_error")
+    assert (one_sided.status_code, error_code(one_sided)) == (422, "request.validation_error")
 
 
 async def test_replace_team_waits_for_the_job_row_lock(
@@ -300,9 +300,9 @@ async def test_naive_datetimes_are_422_not_500(login_as: LoginAs, jobs_a: Seeded
     client = await login_as("recruiter")
     body = {**new_job_body(jobs_a.deped_version_id), "opens_at": "2026-01-01T00:00:00"}
     created = await client.post("/api/jobs", json=body)
-    assert (created.status_code, error_code(created)) == (422, "validation_error")
+    assert (created.status_code, error_code(created)) == (422, "request.validation_error")
     mixed = await client.post("/api/jobs", json={**body, "closes_at": "2026-01-02T00:00:00Z"})
-    assert (mixed.status_code, error_code(mixed)) == (422, "validation_error")
+    assert (mixed.status_code, error_code(mixed)) == (422, "request.validation_error")
     url = f"/api/jobs/{jobs_a.deped_job_id}"
     patched = await client.patch(url, json={"closes_at": "2026-01-02T00:00:00"})
-    assert (patched.status_code, error_code(patched)) == (422, "validation_error")
+    assert (patched.status_code, error_code(patched)) == (422, "request.validation_error")

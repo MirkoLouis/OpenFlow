@@ -28,7 +28,7 @@ async def test_post_without_origin_rejected_when_cookie(
     await logged_in_without_origin(client_no_origin, org_a)
     response = await client_no_origin.post("/api/auth/logout")
     assert response.status_code == 403
-    assert response.json()["error"]["code"] == "bad_origin"
+    assert response.json()["error"]["code"] == "request.bad_origin"
     assert response.json()["error"]["details"] is None
     assert response.headers["x-request-id"]
 
@@ -41,7 +41,7 @@ async def test_post_with_foreign_origin_rejected(
     for origin in ("http://evil.test", "null", "http://testserver.evil.test"):
         response = await client_no_origin.post("/api/auth/logout", headers={"Origin": origin})
         assert response.status_code == 403
-        assert response.json()["error"]["code"] == "bad_origin"
+        assert response.json()["error"]["code"] == "request.bad_origin"
 
 
 async def test_post_with_allowed_origin_passes(

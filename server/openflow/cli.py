@@ -6,6 +6,7 @@ from typing import Annotated
 
 import typer
 
+from openflow.core import error_catalog
 from openflow.core.db import engine_for, session_factory_for
 from openflow.core.errors import AppError
 from openflow.services.demo import DemoSummary, seed_demo
@@ -114,7 +115,7 @@ def seed_demo_command(
         summary = asyncio.run(seed_demo_in_database(url, password))
     except AppError as error:
         # With --if-missing an existing demo is the expected steady state, not a failure.
-        if if_missing and error.code == "demo_exists":
+        if if_missing and error.code == error_catalog.DEMO_EXISTS.code:
             typer.echo("Demo data already present")
             return
         raise fail(f"Error: {error.message}") from error

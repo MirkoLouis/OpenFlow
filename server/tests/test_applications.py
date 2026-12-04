@@ -86,7 +86,7 @@ async def test_application_on_draft_job_rejected(login_as: LoginAs, jobs_a: Seed
     response = await client.post(
         "/api/applications", json={"job_id": draft["id"], "candidate_id": candidate_id}
     )
-    assert (response.status_code, error_code(response)) == (422, "job_not_open")
+    assert (response.status_code, error_code(response)) == (422, "application.job_not_open")
 
 
 async def test_duplicate_application_409(login_as: LoginAs, jobs_a: SeededJobs) -> None:
@@ -95,7 +95,7 @@ async def test_duplicate_application_409(login_as: LoginAs, jobs_a: SeededJobs) 
     body = {"job_id": str(jobs_a.deped_job_id), "candidate_id": await make_candidate(client)}
     assert (await client.post("/api/applications", json=body)).status_code == 201
     second = await client.post("/api/applications", json=body)
-    assert (second.status_code, error_code(second)) == (409, "duplicate_application")
+    assert (second.status_code, error_code(second)) == (409, "application.duplicate")
 
 
 async def test_hiring_manager_cannot_create_application(
@@ -109,7 +109,7 @@ async def test_hiring_manager_cannot_create_application(
         "/api/applications",
         json={"job_id": str(jobs_a.deped_job_id), "candidate_id": candidate_id},
     )
-    assert (response.status_code, error_code(response)) == (403, "missing_permission")
+    assert (response.status_code, error_code(response)) == (403, "authz.missing_permission")
 
 
 async def test_other_org_job_or_candidate_is_404(
@@ -122,12 +122,15 @@ async def test_other_org_job_or_candidate_is_404(
         "/api/applications",
         json={"job_id": str(jobs_b.deped_job_id), "candidate_id": own_candidate},
     )
-    assert (foreign_job.status_code, error_code(foreign_job)) == (404, "not_found")
+    assert (foreign_job.status_code, error_code(foreign_job)) == (404, "resource.not_found")
     foreign_candidate = await client.post(
         "/api/applications",
         json={"job_id": str(jobs_a.deped_job_id), "candidate_id": str(uuid4())},
     )
-    assert (foreign_candidate.status_code, error_code(foreign_candidate)) == (404, "not_found")
+    assert (foreign_candidate.status_code, error_code(foreign_candidate)) == (
+        404,
+        "resource.not_found",
+    )
 
 
 async def test_application_on_job_outside_view_scope_is_403(
@@ -141,7 +144,7 @@ async def test_application_on_job_outside_view_scope_is_403(
         "/api/applications",
         json={"job_id": str(jobs_a.deped_job_id), "candidate_id": candidate_id},
     )
-    assert (response.status_code, error_code(response)) == (403, "out_of_scope")
+    assert (response.status_code, error_code(response)) == (403, "authz.out_of_scope")
 
 
 async def test_create_application_waits_for_concurrent_job_update(
@@ -162,4 +165,4 @@ async def test_create_application_waits_for_concurrent_job_update(
         )
         await assert_still_blocked(request)
     response = await request
-    assert (response.status_code, error_code(response)) == (422, "job_not_open")
+    assert (response.status_code, error_code(response)) == (422, "application.job_not_open")

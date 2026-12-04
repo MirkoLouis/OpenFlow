@@ -15,6 +15,8 @@ let
     PGPORT = "54329";
     DATABASE_URL = "postgresql+psycopg://openflow_app:app_dev@127.0.0.1:54329/openflow";
     MIGRATION_DATABASE_URL = "postgresql+psycopg://openflow_owner:owner_dev@127.0.0.1:54329/openflow";
+    # Dev responses show the raising function of internal errors (production hides it)
+    EXPOSE_INTERNAL_ORIGIN = "true";
     ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173";
     TEST_DATABASE_URL = "postgresql+psycopg://openflow_app:app_dev@127.0.0.1:54329/openflow_test";
     TEST_MIGRATION_DATABASE_URL = "postgresql+psycopg://openflow_owner:owner_dev@127.0.0.1:54329/openflow_test";

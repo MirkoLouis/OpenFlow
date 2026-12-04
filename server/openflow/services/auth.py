@@ -6,10 +6,10 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from openflow.core import audit
+from openflow.core import audit, error_catalog
 from openflow.core.authz import Principal, load_principal
 from openflow.core.db import set_org_context
-from openflow.core.errors import TooManyRequests, Unauthorized
+from openflow.core.errors import AppError
 from openflow.core.rate_limit import LoginRateLimiter
 from openflow.core.security import hash_password, hash_token, verify_password
 from openflow.repositories import orgs as orgs_repository
@@ -73,10 +73,9 @@ async def login(
     # Check and reserve in one synchronous step before any await, so concurrent attempts
     # cannot all pass the check; a blocked caller learns nothing about the password.
     if not limiter.try_acquire(keys):
-        raise TooManyRequests(
-            "Too many failed attempts, try again later",
-            code="too_many_attempts",
-            retry_after_seconds=limiter.retry_after(keys),
+        raise AppError(
+            error_catalog.AUTH_TOO_MANY_ATTEMPTS,
+            headers={"Retry-After": str(limiter.retry_after(keys))},
         )
     candidate = await users_repository.find_login_candidate(session, email)
     password_ok = await run_in_threadpool(
@@ -84,7 +83,7 @@ async def login(
     )
     if candidate is None or not password_ok or not candidate.is_active:
         # The reservation made by try_acquire stands as the recorded failure.
-        raise Unauthorized("Invalid email or password", code="invalid_credentials")
+        raise AppError(error_catalog.AUTH_INVALID_CREDENTIALS)
     limiter.reset(keys)
     token = secrets.token_urlsafe(TOKEN_BYTES)
     principal = await load_principal(session, candidate.id, candidate.org_id)

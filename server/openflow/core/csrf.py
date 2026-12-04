@@ -6,7 +6,8 @@ from starlette.datastructures import Headers
 from starlette.requests import HTTPConnection
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from openflow.core.errors import error_response
+from openflow.core import error_catalog
+from openflow.core.errors import AppError, respond
 from openflow.core.security import SESSION_COOKIE
 
 # Methods that never change state and therefore need no origin check.
@@ -33,5 +34,5 @@ class OriginCheckMiddleware:
         if Headers(scope=scope).get("origin") in self.allowed_origins:
             await self.app(scope, receive, send)
             return
-        response = error_response(403, "bad_origin", "Request origin is not allowed")
+        response = respond(scope, AppError(error_catalog.REQUEST_BAD_ORIGIN))
         await response(scope, receive, send)

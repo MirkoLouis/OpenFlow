@@ -73,7 +73,7 @@ async def test_spa_api_paths_never_fall_back(client: httpx.AsyncClient, dist_dir
     for path in ("/api", "/api/", "/api/does-not-exist", "/api/does/not/exist"):
         response = await client.get(path)
         assert response.status_code == 404, path
-        assert response.json()["error"]["code"] == "not_found", path
+        assert response.json()["error"]["code"] == "http.not_found", path
     # Look-alike prefixes are ordinary SPA routes.
     assert (await client.get("/apis")).text == "<html>app</html>"
 
@@ -86,7 +86,7 @@ async def test_unknown_api_paths_404_for_every_method(
     for method in ("POST", "PUT", "PATCH", "DELETE"):
         response = await client.request(method, "/api/does-not-exist")
         assert response.status_code == 404, method
-        assert response.json()["error"]["code"] == "not_found", method
+        assert response.json()["error"]["code"] == "http.not_found", method
 
 
 async def test_known_api_route_wrong_method_stays_405(
@@ -96,7 +96,7 @@ async def test_known_api_route_wrong_method_stays_405(
     response = await client.get("/api/auth/login")
     assert response.status_code == 405
     assert "POST" in response.headers["allow"]
-    assert response.json()["error"]["code"] == "method_not_allowed"
+    assert response.json()["error"]["code"] == "http.method_not_allowed"
 
 
 async def test_spa_symlink_escape_not_served(client: httpx.AsyncClient, dist_dir: Path) -> None:

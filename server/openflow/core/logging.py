@@ -4,6 +4,9 @@ import logging
 import re
 import sys
 import uuid
+from collections.abc import MutableMapping
+from typing import Any
+from uuid import UUID
 
 import structlog
 from starlette.datastructures import Headers, MutableHeaders
@@ -14,6 +17,8 @@ REQUEST_ID_HEADER = "X-Request-ID"
 REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 # Key under which the id is stored in the ASGI scope state for error handlers.
 REQUEST_ID_STATE_KEY = "request_id"
+# Key under which the authenticated org id is stored, so error handlers can log it.
+ORG_ID_STATE_KEY = "org_id"
 
 
 def configure_logging(level: str) -> None:
@@ -32,6 +37,12 @@ def configure_logging(level: str) -> None:
         logger_factory=structlog.PrintLoggerFactory(),
         cache_logger_on_first_use=False,
     )
+
+
+def bind_org_id(scope: MutableMapping[str, Any], org_id: UUID) -> None:
+    """Record the caller's org in the log context and the scope state (read by error handlers)."""
+    structlog.contextvars.bind_contextvars(org_id=str(org_id))
+    scope.setdefault("state", {})[ORG_ID_STATE_KEY] = str(org_id)
 
 
 def resolve_request_id(candidate: str | None) -> str:
@@ -71,4 +82,4 @@ class RequestIdMiddleware:
             await self.app(scope, receive, send_with_request_id)
         finally:
             # Never leak the id into the next request handled on this task.
-            structlog.contextvars.unbind_contextvars("request_id")
+            structlog.contextvars.unbind_contextvars("request_id", "org_id")

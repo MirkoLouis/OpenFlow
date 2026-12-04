@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from typer.testing import CliRunner
 
 from openflow.cli import app
-from openflow.core.errors import Conflict
+from openflow.core.errors import AppError
 from openflow.services.demo import seed_demo
 from openflow.services.orgs import create_org
 from tests.conftest import LoginAs, OrgUsers, SeededJobs
@@ -137,7 +137,7 @@ async def test_deped_disqualified_blocked_then_rejected(
     await submit(evaluator, application_id, "initial_eval", {"criteria": criteria})
     blocked = await move(hr_admin, application_id, "assessment", version)
     assert blocked.status_code == 422
-    assert error_code(blocked) == "gate_failed"
+    assert error_code(blocked) == "move.gate_failed"
     assert blocked.json()["error"]["details"]["reasons"]
     rejected = await move(
         hr_admin, application_id, "not_selected", version, reason="Failed eligibility"
@@ -217,7 +217,7 @@ async def test_tech_single_interviewer_blocked(
     await submit(evaluator, application_id, "interview_loop", {"score": 5})
     blocked = await move(manager, application_id, "debrief", version)
     assert blocked.status_code == 422
-    assert error_code(blocked) == "gate_failed"
+    assert error_code(blocked) == "move.gate_failed"
     await submit(manager, application_id, "interview_loop", {"score": 4})
     assert (await move(manager, application_id, "debrief", version)).status_code == 200
 
@@ -236,7 +236,7 @@ async def test_tech_low_scores_blocked_then_rejected(
     await submit(evaluator, application_id, "interview_loop", {"score": 3})
     await submit(manager, application_id, "interview_loop", {"score": 3})
     blocked = await move(manager, application_id, "debrief", version)
-    assert error_code(blocked) == "gate_failed"
+    assert error_code(blocked) == "move.gate_failed"
     rejected = await move(manager, application_id, "not_selected", version, reason="Weak loop")
     assert rejected.status_code == 200, rejected.text
 
@@ -391,7 +391,7 @@ async def test_seed_demo_maps_a_taken_demo_email_to_demo_exists(
         owner_password="correct horse",
         owner_display_name="S",
     )
-    with pytest.raises(Conflict) as raised:
+    with pytest.raises(AppError) as raised:
         await seed_demo(owner_session)
-    assert raised.value.code == "demo_exists"
+    assert raised.value.code == "demo.exists"
     assert "demo-a" in raised.value.message

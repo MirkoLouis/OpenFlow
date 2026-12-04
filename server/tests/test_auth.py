@@ -72,8 +72,12 @@ async def test_bad_password_and_unknown_email_same_response(
         "/api/auth/login", json={"email": "nobody@x.test", "password": "whatever1"}
     )
     assert wrong_password.status_code == unknown_email.status_code == 401
-    assert wrong_password.json() == unknown_email.json()
-    assert wrong_password.json()["error"]["code"] == "invalid_credentials"
+    # Identical apart from the per-request id.
+    bodies = [response.json()["error"] for response in (wrong_password, unknown_email)]
+    for body in bodies:
+        assert body.pop("request_id")
+    assert bodies[0] == bodies[1]
+    assert wrong_password.json()["error"]["code"] == "auth.invalid_credentials"
     assert "set-cookie" not in wrong_password.headers
 
 
@@ -88,7 +92,7 @@ async def test_inactive_user_cannot_login(
     await owner_session.commit()
     response = await login(client, org_a)
     assert response.status_code == 401
-    assert response.json()["error"]["code"] == "invalid_credentials"
+    assert response.json()["error"]["code"] == "auth.invalid_credentials"
 
 
 async def test_expired_session_rejected(
@@ -104,7 +108,7 @@ async def test_expired_session_rejected(
     await owner_session.commit()
     response = await client.get("/api/auth/me")
     assert response.status_code == 401
-    assert response.json()["error"]["code"] == "not_authenticated"
+    assert response.json()["error"]["code"] == "auth.not_authenticated"
 
 
 async def test_logout_revokes_session(
@@ -159,7 +163,7 @@ async def test_rate_limit_after_five_failures(client: httpx.AsyncClient, org_a: 
         assert (await login(client, org_a, "wrong password")).status_code == 401
     blocked = await login(client, org_a)
     assert blocked.status_code == 429
-    assert blocked.json()["error"]["code"] == "too_many_attempts"
+    assert blocked.json()["error"]["code"] == "auth.too_many_attempts"
     assert 1 <= int(blocked.headers["retry-after"]) <= 300
 
 
@@ -203,7 +207,7 @@ async def test_roles_endpoint_requires_role_manage(
     for path in ("/api/roles", "/api/permissions"):
         response = await client.get(path)
         assert response.status_code == 403
-        assert response.json()["error"]["code"] == "missing_permission"
+        assert response.json()["error"]["code"] == "authz.missing_permission"
 
 
 async def test_permissions_catalog_grouped_by_area(

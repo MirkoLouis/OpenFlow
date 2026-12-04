@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from openflow.cli import app
 from openflow.core.db import set_org_context
-from openflow.core.errors import Conflict, ValidationFailed
+from openflow.core.errors import AppError
 from openflow.core.permissions import REGISTRY
 from openflow.core.security import hash_password, verify_password
 from openflow.repositories import pipelines as pipelines_repository
@@ -220,9 +220,9 @@ async def test_create_org_duplicate_is_atomic(
     # Pin the second org id so its (RLS-hidden) rows can be counted afterwards.
     second_id = uuid.uuid4()
     monkeypatch.setattr(orgs_service, "new_org_id", lambda: second_id)
-    with pytest.raises(Conflict) as raised:
+    with pytest.raises(AppError) as raised:
         await make_org(owner_session, slug="org-a", email="b@x.test")
-    assert raised.value.code == "slug_taken"
+    assert raised.value.code == "org.slug_taken"
     # Nothing of the failed attempt remains, and the first org is untouched.
     for table in COUNTED_TABLES:
         assert await count_rows(owner_session, second_id, table) == 0, table
@@ -261,9 +261,9 @@ async def test_create_org_duplicate_email_other_slug(
     first = await make_org(owner_session)
     second_id = uuid.uuid4()
     monkeypatch.setattr(orgs_service, "new_org_id", lambda: second_id)
-    with pytest.raises(Conflict) as raised:
+    with pytest.raises(AppError) as raised:
         await make_org(owner_session, slug="org-b", email="A@X.test")
-    assert raised.value.code == "email_taken"
+    assert raised.value.code == "org.email_taken"
     assert raised.value.status == 409
     assert await count_rows(owner_session, first.org_id, "users") == 1
     assert await count_rows(owner_session, second_id, "orgs") == 0
@@ -294,7 +294,7 @@ async def test_create_org_validates_input(
         "email": "a@x.test",
         "password": "correct horse",
     } | overrides
-    with pytest.raises(ValidationFailed) as raised:
+    with pytest.raises(AppError) as raised:
         await create_org(
             owner_session,
             name=arguments["name"],
@@ -303,6 +303,7 @@ async def test_create_org_validates_input(
             owner_password=arguments["password"],
             owner_display_name="A",
         )
+    assert raised.value.code == "request.validation_error"
     assert fragment in raised.value.message.lower()
 
 
