@@ -59,12 +59,12 @@ async def create_org_in_database(
         await engine.dispose()
 
 
-async def seed_demo_in_database(url: str) -> DemoSummary:
+async def seed_demo_in_database(url: str, password: str | None = None) -> DemoSummary:
     """Seed both demo orgs in one transaction (all or nothing) and return the summary."""
     engine = engine_for(url)
     try:
         async with session_factory_for(engine)() as session, session.begin():
-            return await seed_demo(session)
+            return await seed_demo(session, password)
     finally:
         await engine.dispose()
 
@@ -95,17 +95,37 @@ def create_org_command(
 
 
 @app.command("seed-demo")
-def seed_demo_command() -> None:
+def seed_demo_command(
+    if_missing: Annotated[
+        bool, typer.Option("--if-missing", help="Exit 0 when the demo data already exists.")
+    ] = False,
+    password: Annotated[
+        str | None,
+        typer.Option(
+            "--password",
+            envvar="DEMO_PASSWORD",
+            help="Password for every demo user (default: random).",
+        ),
+    ] = None,
+) -> None:
     """Create the demo-a and demo-b orgs with one user per role and sample candidates."""
     url = migration_database_url()
     try:
-        summary = asyncio.run(seed_demo_in_database(url))
+        summary = asyncio.run(seed_demo_in_database(url, password))
     except AppError as error:
+        # With --if-missing an existing demo is the expected steady state, not a failure.
+        if if_missing and error.code == "demo_exists":
+            typer.echo("Demo data already present")
+            return
         raise fail(f"Error: {error.message}") from error
     except Exception as error:
         # Anything else (e.g. database unreachable): one line, no traceback.
         raise fail(f"Error: {type(error).__name__}: {first_line(error)}") from error
-    typer.echo("Demo users (the password is shown once):")
+    # A chosen password is known to the caller, so the "shown once" header is for random ones.
+    if password is None:
+        typer.echo("Demo users (the password is shown once):")
+    else:
+        typer.echo("Demo users:")
     for email in summary.emails:
         typer.echo(f"  {email}")
     typer.echo(f"Password: {summary.password}")
