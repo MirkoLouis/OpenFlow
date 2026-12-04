@@ -34,7 +34,7 @@ describe("RequireAuth", () => {
     it("redirects to /login?next= on 401", async () => {
         mockFetch({
             status: 401,
-            body: { error: { code: "not_authenticated", message: "no", details: null } },
+            body: { error: { code: "auth.not_authenticated", message: "no", details: null } },
         });
         const { router } = renderProtected("/secret?tab=1");
         expect(await screen.findByText("Login page")).toBeInTheDocument();

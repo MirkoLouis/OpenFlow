@@ -24,7 +24,7 @@ describe("MoveButtons", () => {
             "GET /api/auth/me": { status: 200, body: meFixture() },
             [MOVE_ROUTE]: {
                 status: 422,
-                body: errorBody("gate_failed", {
+                body: errorBody("move.gate_failed", {
                     reasons: ["Average score is below 3", "No scorecard"],
                 }),
             },
@@ -43,7 +43,7 @@ describe("MoveButtons", () => {
     it("MoveButtons shows reload message on 409", async () => {
         mockFetchRoutes({
             "GET /api/auth/me": { status: 200, body: meFixture() },
-            [MOVE_ROUTE]: { status: 409, body: errorBody("version_conflict") },
+            [MOVE_ROUTE]: { status: 409, body: errorBody("move.version_conflict") },
         });
         renderButtons();
         const user = userEvent.setup();
@@ -88,7 +88,7 @@ describe("MoveButtons", () => {
         const spy = mockFetchRoutes({
             "GET /api/auth/me": { status: 200, body: meFixture(["application.override_gate"]) },
             [MOVE_ROUTE]: [
-                { status: 422, body: errorBody("gate_failed", { reasons: ["No scorecard"] }) },
+                { status: 422, body: errorBody("move.gate_failed", { reasons: ["No scorecard"] }) },
                 {
                     status: 200,
                     body: {

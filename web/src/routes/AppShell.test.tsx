@@ -57,7 +57,7 @@ describe("AppShell", () => {
             { status: 200, body: meBody },
             {
                 status: 401,
-                body: { error: { code: "not_authenticated", message: "no", details: null } },
+                body: { error: { code: "auth.not_authenticated", message: "no", details: null } },
             },
         );
         const { router, queryClient } = renderShell();

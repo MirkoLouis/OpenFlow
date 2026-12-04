@@ -1,13 +1,33 @@
 import { z } from "zod";
+import { ERROR_CODES } from "./errorCodes";
 
-// Error body shape returned by the backend: {"error": {code, message, details}}.
+// Where on the server an error was raised (function is null when hidden).
+export interface ErrorOrigin {
+    module: string;
+    function: string | null;
+}
+
+// Error body shape returned by the backend. The extended fields are optional so
+// an older server that only sends {code, message, details} still parses.
 const errorBodySchema = z.object({
     error: z.object({
         code: z.string(),
         message: z.string(),
         details: z.unknown().nullish(),
+        kind: z.string().optional(),
+        retryable: z.boolean().optional(),
+        origin: z.object({ module: z.string(), function: z.string().nullable() }).optional(),
+        request_id: z.string().optional(),
     }),
 });
+
+// Optional taxonomy fields carried by an ApiError.
+export interface ApiErrorExtras {
+    kind?: string;
+    retryable?: boolean;
+    origin?: ErrorOrigin;
+    requestId?: string;
+}
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -16,13 +36,27 @@ export class ApiError extends Error {
     readonly status: number;
     readonly code: string;
     readonly details: unknown;
+    readonly kind?: string;
+    readonly retryable?: boolean;
+    readonly origin?: ErrorOrigin;
+    readonly requestId?: string;
 
-    constructor(status: number, code: string, message: string, details: unknown = null) {
+    constructor(
+        status: number,
+        code: string,
+        message: string,
+        details: unknown = null,
+        extras: ApiErrorExtras = {},
+    ) {
         super(message);
         this.name = "ApiError";
         this.status = status;
         this.code = code;
         this.details = details;
+        this.kind = extras.kind;
+        this.retryable = extras.retryable;
+        this.origin = extras.origin;
+        this.requestId = extras.requestId;
     }
 }
 
@@ -37,18 +71,23 @@ async function readJsonBody(response: Response): Promise<unknown> {
     }
 }
 
-// Converts a non-2xx response into an ApiError, falling back to unknown_error.
+// Converts a non-2xx response into an ApiError, falling back to the client-side unknown code.
 async function toApiError(response: Response): Promise<ApiError> {
     const parsed = errorBodySchema.safeParse(await readJsonBody(response));
     if (!parsed.success) {
         return new ApiError(
             response.status,
-            "unknown_error",
+            ERROR_CODES.unknown,
             `Request failed (${response.status})`,
         );
     }
-    const { code, message, details } = parsed.data.error;
-    return new ApiError(response.status, code, message, details ?? null);
+    const { code, message, details, kind, retryable, origin, request_id } = parsed.data.error;
+    return new ApiError(response.status, code, message, details ?? null, {
+        kind,
+        retryable,
+        origin,
+        requestId: request_id,
+    });
 }
 
 // Builds the fetch options: cookies always, JSON content type only when there is a body.
@@ -67,7 +106,7 @@ async function request<T>(method: HttpMethod, path: string, body?: unknown): Pro
     try {
         response = await fetch(path, buildRequestInit(method, body));
     } catch {
-        throw new ApiError(0, "network_error", "Could not reach the server.");
+        throw new ApiError(0, ERROR_CODES.network, "Could not reach the server.");
     }
     if (!response.ok) throw await toApiError(response);
     if (response.status === 204) return undefined as T;

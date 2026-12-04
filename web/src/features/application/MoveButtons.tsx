@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { errorMessage, gateFailureReasons, hasErrorCode } from "../../lib/apiErrors";
+import { ERROR_CODES, errorMessage, gateFailureReasons, hasErrorCode } from "../../lib/apiErrors";
 import { useMe } from "../auth/useMe";
 import {
     useMoveApplication,
@@ -125,7 +125,7 @@ export function MoveButtons({ application }: { application: ApplicationDetail })
                 </div>
             )}
 
-            {hasErrorCode(move.error, "version_conflict") && (
+            {hasErrorCode(move.error, ERROR_CODES.moveVersionConflict) && (
                 <div role="alert" className="rounded bg-amber-50 p-3 text-sm text-amber-900">
                     <p>Someone else moved this applicant. Reload to see the latest.</p>
                     <button
@@ -138,7 +138,7 @@ export function MoveButtons({ application }: { application: ApplicationDetail })
                 </div>
             )}
 
-            {hasErrorCode(move.error, "gate_failed") && (
+            {hasErrorCode(move.error, ERROR_CODES.moveGateFailed) && (
                 <div role="alert" className="rounded bg-red-50 p-3 text-sm text-red-800">
                     <p>This move is blocked by the stage gate:</p>
                     <ul className="list-disc pl-5">
@@ -163,8 +163,8 @@ export function MoveButtons({ application }: { application: ApplicationDetail })
             )}
 
             {move.isError &&
-                !hasErrorCode(move.error, "version_conflict") &&
-                !hasErrorCode(move.error, "gate_failed") && (
+                !hasErrorCode(move.error, ERROR_CODES.moveVersionConflict) &&
+                !hasErrorCode(move.error, ERROR_CODES.moveGateFailed) && (
                     <p role="alert" className="rounded bg-red-50 p-2 text-sm text-red-700">
                         {errorMessage(
                             move.error,
