@@ -277,9 +277,9 @@ async def test_closes_at_must_not_precede_opens_at(login_as: LoginAs, jobs_a: Se
         url, json={"opens_at": "2026-03-01T00:00:00Z", "closes_at": "2026-02-01T00:00:00Z"}
     )
     assert (both.status_code, error_code(both)) == (422, "request.validation_error")
-    # Only closes_at is sent: it is compared with the stored opens_at.
+    # Only closes_at is sent: the service compares it with the stored opens_at.
     one_sided = await client.patch(url, json={"closes_at": "2026-01-15T00:00:00Z"})
-    assert (one_sided.status_code, error_code(one_sided)) == (422, "request.validation_error")
+    assert (one_sided.status_code, error_code(one_sided)) == (422, "job.invalid_schedule")
 
 
 async def test_replace_team_waits_for_the_job_row_lock(

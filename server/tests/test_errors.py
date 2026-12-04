@@ -3,18 +3,22 @@
 import re
 from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
 import pytest_asyncio
 import structlog
-from sqlalchemy.exc import OperationalError
+from psycopg import errors as pg_errors
+from sqlalchemy.exc import DBAPIError, IntegrityError, InterfaceError, OperationalError
 
 from openflow.core import error_catalog, errors
+from openflow.core.authz import Principal
 from openflow.core.config import Settings
 from openflow.core.error_catalog import CATALOG, ErrorSpec
 from openflow.core.errors import AppError
 from openflow.main import create_app
+from openflow.services import moves
 from tests.conftest import LoginAs, SeededUser
 
 LogEvents = list[dict[str, Any]]
@@ -35,12 +39,52 @@ async def database_down() -> None:
     raise OperationalError("SELECT 1", {}, Exception("connection refused"))
 
 
+async def override_without_permission() -> None:
+    """Test route: a principal without grants tries to override a gate."""
+    nobody = Principal(uuid4(), uuid4(), frozenset(), {})
+    moves.authorize_gate_override(nobody, "reason")
+
+
+def database_failure_route(error: Exception) -> Callable[[], Any]:
+    """A test route that raises the given database exception."""
+
+    async def fail() -> None:
+        """Raise the wrapped database error."""
+        raise error
+
+    return fail
+
+
+def wrapped(sqlstate_class: type[Exception], *, invalidated: bool = False) -> DBAPIError:
+    """An OperationalError wrapping a psycopg error of the given SQLSTATE class."""
+    error = OperationalError("SELECT 1", {}, sqlstate_class("boom"))
+    error.connection_invalidated = invalidated
+    return error
+
+
+DATABASE_FAILURES: dict[str, Exception] = {
+    "deadlock": wrapped(pg_errors.DeadlockDetected),
+    "serialization": wrapped(pg_errors.SerializationFailure),
+    "lock": wrapped(pg_errors.LockNotAvailable),
+    "cancel": wrapped(pg_errors.QueryCanceled),
+    "connection": wrapped(pg_errors.ConnectionException),
+    "invalidated": wrapped(pg_errors.OperationalError, invalidated=True),
+    "interface": InterfaceError("SELECT 1", {}, Exception("connection closed")),
+    "other_operational": wrapped(pg_errors.DiskFull),
+    "integrity": IntegrityError("INSERT", {}, pg_errors.UniqueViolation("dup")),
+}
+
+
 def build_client(settings: Settings) -> tuple[httpx.AsyncClient, Callable[[], Any]]:
     """An ASGI client over an app with the three test routes (unhandled errors do not re-raise)."""
     app = create_app(settings)
     app.add_api_route("/__test/gate", raise_gate_failed)
     app.add_api_route("/__test/boom", boom)
+    app.add_api_route("/__test/override", override_without_permission)
     app.add_api_route("/__test/db", database_down)
+    # One route per synthetic database failure.
+    for name, failure in DATABASE_FAILURES.items():
+        app.add_api_route(f"/__test/db/{name}", database_failure_route(failure))
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     http_client = httpx.AsyncClient(
         transport=transport,
@@ -228,3 +272,74 @@ async def test_rate_limited_kind_and_retry_after(
     assert response.status_code == 429 and body["code"] == "auth.too_many_attempts"
     assert body["kind"] == "rate_limited" and body["retryable"] is True
     assert int(response.headers["Retry-After"]) > 0
+
+
+@pytest.mark.parametrize(
+    ("name", "status", "code"),
+    [
+        ("deadlock", 503, "dependency.database_conflict"),
+        ("serialization", 503, "dependency.database_conflict"),
+        ("lock", 503, "dependency.database_timeout"),
+        ("cancel", 503, "dependency.database_timeout"),
+        ("connection", 503, "dependency.database_unavailable"),
+        ("invalidated", 503, "dependency.database_unavailable"),
+        ("interface", 503, "dependency.database_unavailable"),
+        ("other_operational", 500, "internal.unexpected"),
+        ("integrity", 500, "internal.unexpected"),
+    ],
+)
+async def test_database_failure_mapping(
+    taxonomy_client: httpx.AsyncClient, name: str, status: int, code: str
+) -> None:
+    """Only connectivity, deadlock and timeout failures are dependency errors."""
+    response = await taxonomy_client.get(f"/__test/db/{name}")
+    body = response.json()["error"]
+    assert (response.status_code, body["code"]) == (status, code)
+    assert body["retryable"] is (status == 503)
+
+
+async def test_validation_error_origin_is_the_endpoint(
+    login_as: LoginAs,
+) -> None:
+    """A 422 on a request body names the matched route's endpoint."""
+    recruiter = await login_as("recruiter")
+    response = await recruiter.post("/api/jobs", json={})
+    body = response.json()["error"]
+    assert body["code"] == "request.validation_error"
+    assert body["origin"]["module"] == "request"
+    assert body["origin"]["function"].startswith("openflow.api.routers.jobs.")
+
+
+async def test_unknown_route_origin_function_is_null(client: httpx.AsyncClient) -> None:
+    """With no matched route and no application frame, origin.function is null."""
+    body = (await client.get("/api/nope")).json()["error"]
+    assert body["origin"]["function"] is None
+
+
+async def test_helper_built_error_reports_the_raising_function(
+    taxonomy_client: httpx.AsyncClient,
+) -> None:
+    """A move without permission names the function that raised, not the helper."""
+    body = (await taxonomy_client.get("/__test/override")).json()["error"]
+    assert body["code"] == "authz.missing_permission"
+    assert body["origin"]["function"] == "openflow.services.moves.authorize_gate_override"
+
+
+def test_unraised_error_keeps_construction_origin() -> None:
+    """An error that is never raised keeps the frame that built it."""
+    err = AppError(error_catalog.REQUEST_BAD_ORIGIN)
+    assert err.origin.function == (
+        "tests.test_errors.test_unraised_error_keeps_construction_origin"
+    )
+
+
+def test_new_business_codes_registered() -> None:
+    """Business rules have their own codes, separate from request validation."""
+    for code in (
+        "job.invalid_schedule",
+        "org.invalid_name",
+        "org.invalid_slug",
+        "org.invalid_email",
+        "org.password_too_short",
+    ):
+        assert CATALOG[code].kind == "validation" and CATALOG[code].http_status == 422

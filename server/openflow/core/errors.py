@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import Scope
 
@@ -37,11 +37,16 @@ HTTP_STATUS_SPECS: dict[int, ErrorSpec] = {
 }
 
 
+# SQLSTATEs: deadlock_detected and serialization_failure; lock_not_available and query_canceled.
+DATABASE_CONFLICT_SQLSTATES = frozenset({"40P01", "40001"})
+DATABASE_TIMEOUT_SQLSTATES = frozenset({"55P03", "57014"})
+
+
 class Origin(NamedTuple):
     """Where an error came from: the owning module and the raising function."""
 
     module: str
-    function: str
+    function: str | None
 
 
 def qualified_function_name(module_name: str, qualname: str) -> str:
@@ -84,13 +89,15 @@ class AppError(Exception):
         self.message = resolved_message
         self.details = details
         self.headers = headers
+        # An explicit origin is final; otherwise the handler refines it from the traceback.
+        self.origin_is_final = cause_origin is not None
         function = cause_origin.function if cause_origin else raise_site_function()
         self.origin = Origin(spec.module, function)
 
 
-def origin_of_exception(exc: BaseException) -> Origin:
-    """The innermost traceback frame in application code, as an internal origin."""
-    function = "unknown"
+def innermost_app_function(exc: BaseException) -> str | None:
+    """The innermost traceback frame in application code, or None when there is none."""
+    function = None
     traceback = exc.__traceback__
     # Walk outermost to innermost; the last application frame wins.
     while traceback is not None:
@@ -99,6 +106,23 @@ def origin_of_exception(exc: BaseException) -> Origin:
         if module_name.startswith(APP_PACKAGE_PREFIXES):
             function = qualified_function_name(module_name, frame.f_code.co_qualname)
         traceback = traceback.tb_next
+    return function
+
+
+def endpoint_function(scope: Scope) -> str | None:
+    """The matched route's endpoint as a dotted name, or None when no route matched."""
+    endpoint = scope.get("endpoint")
+    if endpoint is None:
+        return None
+    return qualified_function_name(endpoint.__module__, endpoint.__qualname__)
+
+
+def origin_of_exception(exc: BaseException, scope: Scope | None = None) -> Origin:
+    """An internal origin: the innermost application frame, else the matched endpoint."""
+    function = innermost_app_function(exc)
+    # Framework raised errors (validation, 404/405) have no application frame.
+    if function is None and scope is not None:
+        function = endpoint_function(scope)
     return Origin(error_catalog.INTERNAL_UNEXPECTED.module, function)
 
 
@@ -174,6 +198,10 @@ def spec_for_status(status_code: int) -> ErrorSpec:
 async def handle_app_error(request: Request, exc: Exception) -> JSONResponse:
     """Render an AppError using its own spec, message, details and headers."""
     assert isinstance(exc, AppError)
+    # The raise statement is the origin, not the helper that built the error.
+    raised_in = innermost_app_function(exc)
+    if raised_in is not None and not exc.origin_is_final:
+        exc.origin = Origin(exc.spec.module, raised_in)
     return respond(request.scope, exc)
 
 
@@ -184,7 +212,7 @@ async def handle_http_exception(request: Request, exc: Exception) -> JSONRespons
         spec_for_status(exc.status_code),
         str(exc.detail),
         headers=dict(exc.headers) if exc.headers else None,
-        cause_origin=origin_of_exception(exc),
+        cause_origin=origin_of_exception(exc, request.scope),
     )
     return respond(request.scope, err)
 
@@ -196,22 +224,40 @@ async def handle_validation_error(request: Request, exc: Exception) -> JSONRespo
     err = AppError(
         error_catalog.REQUEST_VALIDATION_ERROR,
         details=details,
-        cause_origin=origin_of_exception(exc),
+        cause_origin=origin_of_exception(exc, request.scope),
     )
     return respond(request.scope, err)
 
 
+def database_error_spec(exc: DBAPIError) -> ErrorSpec | None:
+    """The dependency spec for a database failure, or None when it is not a dependency problem."""
+    sqlstate = getattr(exc.orig, "sqlstate", None)
+    # No SQLSTATE means no connection was established; class 08 is a connection exception.
+    if exc.connection_invalidated or sqlstate is None or sqlstate.startswith("08"):
+        return error_catalog.DEPENDENCY_DATABASE_UNAVAILABLE
+    if sqlstate in DATABASE_CONFLICT_SQLSTATES:
+        return error_catalog.DEPENDENCY_DATABASE_CONFLICT
+    if sqlstate in DATABASE_TIMEOUT_SQLSTATES:
+        return error_catalog.DEPENDENCY_DATABASE_TIMEOUT
+    return None
+
+
 async def handle_database_error(request: Request, exc: Exception) -> JSONResponse:
-    """Map lost database connectivity to a retryable dependency error."""
-    err = AppError(
-        error_catalog.DEPENDENCY_DATABASE_UNAVAILABLE, cause_origin=origin_of_exception(exc)
-    )
+    """Map connectivity, deadlock and timeout failures to retryable dependency errors."""
+    assert isinstance(exc, DBAPIError)
+    spec = database_error_spec(exc)
+    # Any other database failure is a defect on our side.
+    if spec is None:
+        return await handle_unexpected_error(request, exc)
+    err = AppError(spec, cause_origin=origin_of_exception(exc, request.scope))
     return respond(request.scope, err, cause=exc)
 
 
 async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
     """Log unhandled exceptions with their origin and return a generic 500 without internals."""
-    err = AppError(error_catalog.INTERNAL_UNEXPECTED, cause_origin=origin_of_exception(exc))
+    err = AppError(
+        error_catalog.INTERNAL_UNEXPECTED, cause_origin=origin_of_exception(exc, request.scope)
+    )
     return respond(request.scope, err, cause=exc)
 
 

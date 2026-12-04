@@ -43,27 +43,22 @@ def new_org_id() -> UUID:
 
 
 def require_password_length(password: str) -> None:
-    """Raise request.validation_error when the password is shorter than the minimum."""
+    """Raise org.password_too_short when the password is shorter than the minimum."""
     if len(password) < PASSWORD_MIN_LENGTH:
         raise AppError(
-            error_catalog.REQUEST_VALIDATION_ERROR,
+            error_catalog.ORG_PASSWORD_TOO_SHORT,
             f"Password must be at least {PASSWORD_MIN_LENGTH} characters",
         )
 
 
 def validate_org_input(name: str, slug: str, owner_email: str, owner_password: str) -> None:
-    """Raise request.validation_error for a bad name, slug, email or password."""
+    """Raise the org.invalid_* error for a bad name, slug or email, then check the password."""
     if not name:
-        raise AppError(
-            error_catalog.REQUEST_VALIDATION_ERROR, "Organization name must not be empty"
-        )
+        raise AppError(error_catalog.ORG_INVALID_NAME)
     if len(slug) > SLUG_MAX_LENGTH or not SLUG_PATTERN.fullmatch(slug):
-        raise AppError(
-            error_catalog.REQUEST_VALIDATION_ERROR,
-            "Slug must be lowercase letters, digits and single hyphens (max 63 characters)",
-        )
+        raise AppError(error_catalog.ORG_INVALID_SLUG)
     if "@" not in owner_email.strip("@"):
-        raise AppError(error_catalog.REQUEST_VALIDATION_ERROR, "Owner email address is not valid")
+        raise AppError(error_catalog.ORG_INVALID_EMAIL)
     require_password_length(owner_password)
 
 

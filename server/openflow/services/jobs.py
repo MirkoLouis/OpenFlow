@@ -92,7 +92,7 @@ def check_merged_dates(job: Job, changes: dict[str, Any]) -> None:
     # Only compare when both end up set.
     if opens_at is None or closes_at is None or closes_at >= opens_at:
         return
-    raise AppError(error_catalog.REQUEST_VALIDATION_ERROR, "closes_at must not be before opens_at")
+    raise AppError(error_catalog.JOB_INVALID_SCHEDULE)
 
 
 async def update_job(

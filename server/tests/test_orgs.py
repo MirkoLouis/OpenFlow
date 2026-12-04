@@ -303,7 +303,13 @@ async def test_create_org_validates_input(
             owner_password=arguments["password"],
             owner_display_name="A",
         )
-    assert raised.value.code == "request.validation_error"
+    expected = {
+        "slug": "org.invalid_slug",
+        "name": "org.invalid_name",
+        "email": "org.invalid_email",
+        "password": "org.password_too_short",
+    }
+    assert raised.value.code == expected[fragment]
     assert fragment in raised.value.message.lower()
 
 

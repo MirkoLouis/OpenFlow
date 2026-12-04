@@ -141,6 +141,9 @@ JOB_INVALID_STATUS_TRANSITION = ErrorSpec(
     "This job status change is not allowed",
     "job",
 )
+JOB_INVALID_SCHEDULE = ErrorSpec(
+    "job.invalid_schedule", "validation", 422, "closes_at must not be before opens_at", "job"
+)
 JOB_UNKNOWN_USERS = ErrorSpec(
     "job.unknown_users", "validation", 422, "Some users do not exist in this organization", "job"
 )
@@ -177,6 +180,22 @@ ROLE_SELF_LOCKOUT = ErrorSpec(
     "You cannot remove your own ability to manage roles",
     "role",
 )
+ORG_INVALID_NAME = ErrorSpec(
+    "org.invalid_name", "validation", 422, "Organization name must not be empty", "org"
+)
+ORG_INVALID_SLUG = ErrorSpec(
+    "org.invalid_slug",
+    "validation",
+    422,
+    "Slug must be lowercase letters, digits and single hyphens (max 63 characters)",
+    "org",
+)
+ORG_INVALID_EMAIL = ErrorSpec(
+    "org.invalid_email", "validation", 422, "Owner email address is not valid", "org"
+)
+ORG_PASSWORD_TOO_SHORT = ErrorSpec(
+    "org.password_too_short", "validation", 422, "Password is too short", "org"
+)
 ORG_SLUG_TAKEN = ErrorSpec(
     "org.slug_taken", "conflict", 409, "That organization slug is already taken", "org"
 )
@@ -196,6 +215,22 @@ INTERNAL_UNEXPECTED = ErrorSpec(
 )
 DEPENDENCY_DATABASE_UNAVAILABLE = ErrorSpec(
     "dependency.database_unavailable", "dependency", 503, "Database unavailable", "dependency"
+)
+
+# 503 for both: the request may succeed unchanged when retried.
+DEPENDENCY_DATABASE_CONFLICT = ErrorSpec(
+    "dependency.database_conflict",
+    "dependency",
+    503,
+    "The database rolled the request back (deadlock or serialization failure)",
+    "dependency",
+)
+DEPENDENCY_DATABASE_TIMEOUT = ErrorSpec(
+    "dependency.database_timeout",
+    "dependency",
+    503,
+    "The database did not answer in time",
+    "dependency",
 )
 
 # --- plain HTTP status errors raised by Starlette/FastAPI themselves ---
