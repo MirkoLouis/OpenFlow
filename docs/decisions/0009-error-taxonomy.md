@@ -57,8 +57,10 @@ decision, so the taxonomy has to exist before the job runner does.
 - **Database mapping.** SQLAlchemy `DBAPIError`s are mapped by SQLSTATE in
   one place (`database_error_spec`), shared by the API handler and the
   CLI:
-    - no SQLSTATE, class 08 (connection exception) or a connection
-      invalidated by the pool: `dependency.database_unavailable` (503);
+    - no SQLSTATE, class 08 (connection exception), 57P01/57P02/57P03
+      (admin or crash shutdown, cannot connect now), 53300 (too many
+      connections) or a connection invalidated by the pool:
+      `dependency.database_unavailable` (503);
     - 40P01 (deadlock) and 40001 (serialization failure):
       `dependency.database_conflict` (503, not 409: the same request
       succeeds unchanged when retried);
@@ -66,6 +68,11 @@ decision, so the taxonomy has to exist before the job runner does.
       `dependency.database_timeout` (503);
     - anything else, including integrity errors that no service
       translated: `internal.unexpected` (500).
+
+  The mapping applies to `OperationalError` and `InterfaceError` only, in
+  the API handlers and the CLI alike; `ProgrammingError`, `DataError` and
+  the rest are defects and stay `internal.unexpected`. The health
+  endpoint has no handling of its own and goes through the same handler.
 - **Schedule rule.** `closes_at` before `opens_at` is `job.invalid_schedule`
   when only one date is in a patch and the other is stored. When both
   dates are in one request body, the Pydantic schema validator rejects it
@@ -74,7 +81,26 @@ decision, so the taxonomy has to exist before the job runner does.
 - **CLI.** Failures print `Error [<code>]: <message>` to stderr and exit
   by kind: validation 2, not_found 3, permission 4, conflict 5,
   dependency 6, rate_limited 7, internal 1. Unexpected exceptions print
-  the exception type only, never its text.
+  the exception type only, never its text. Every CLI error is also
+  logged as one JSON `app_error` line on stderr (stdout stays clean for
+  results such as the org id), with the origin and, for server side
+  failures, the cause's traceback. Exit 2 for validation collides with
+  the exit code Click/Typer use for command line usage errors (unknown
+  option, missing argument); the `Error [<code>]` prefix tells them
+  apart.
+- **Known limits.**
+    - A failure after the response has started (streaming or a
+      `FileResponse` failing mid-send) cannot be turned into an error
+      envelope and produces no `app_error` line.
+    - `origin.function` is exposed in production for every kind except
+      `internal`; this is deliberate (expected, client-addressable
+      failures).
+    - `engine/` is outside the raise guard on purpose: it is a pure
+      module whose exceptions are converted to `AppError` at the service
+      and CLI boundary.
+    - The guard tests are static and have known bypasses (a string held
+      in a variable passed to `AppError`, re-raising a lowercase
+      variable); meta-tests prove they fire on the direct violations.
 - **Guard tests** (`tests/test_error_guards.py`) keep the taxonomy from
   eroding: no raw string codes passed to `AppError`, no raises outside
   the taxonomy in `services/`, `api/`, `repositories/`, `core/` and
@@ -129,6 +155,7 @@ Starlette/FastAPI (unknown routes, wrong methods, oversize bodies).
 | `org.email_taken` | conflict | 409 | no | org | `email_taken` |
 | `demo.exists` | conflict | 409 | no | demo | `demo_exists` |
 | `pipeline.seed_invalid` | internal | 500 | no | pipeline | (engine `SeedError`, uncaught) |
+| `board.unknown_stage` | internal | 500 | no | board | (bare log event `board_card_unknown_stage`) |
 | `config.missing_setting` | internal | 500 | no | config | (none, new) |
 | `internal.unexpected` | internal | 500 | no | internal | `internal_error` |
 | `dependency.database_unavailable` | dependency | 503 | yes | dependency | `database_unavailable` |
