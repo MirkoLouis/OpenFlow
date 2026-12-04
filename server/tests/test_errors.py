@@ -11,6 +11,7 @@ import pytest_asyncio
 import structlog
 from psycopg import errors as pg_errors
 from sqlalchemy.exc import DBAPIError, IntegrityError, InterfaceError, OperationalError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from openflow.core import error_catalog, errors
 from openflow.core.authz import Principal
@@ -373,3 +374,34 @@ async def test_server_side_app_error_logs_its_cause(
     assert server_side["origin_function"].endswith("raise_with_cause")
     client_side = next(e for e in capture_logs if e["code"] == "move.gate_failed")
     assert "exc_info" not in client_side
+
+
+@pytest.mark.parametrize(
+    ("failure", "status", "code"),
+    [
+        (wrapped(pg_errors.AdminShutdown), 503, "dependency.database_unavailable"),
+        (wrapped(pg_errors.DiskFull), 500, "internal.unexpected"),
+    ],
+)
+async def test_health_database_failure_uses_the_shared_mapping(
+    client: httpx.AsyncClient,
+    capture_logs: LogEvents,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: DBAPIError,
+    status: int,
+    code: str,
+) -> None:
+    """Health maps via the shared handler: one app_error line carrying the cause, no extras."""
+
+    async def failing_execute(*args: Any, **kwargs: Any) -> None:
+        """Stand in for a database that failed mid-request."""
+        raise failure
+
+    monkeypatch.setattr(AsyncSession, "execute", failing_execute)
+    response = await client.get("/api/health")
+    assert (response.status_code, response.json()["error"]["code"]) == (status, code)
+    # Exactly one log event: the app_error line, with the cause and the health origin.
+    assert [e["event"] for e in capture_logs] == ["app_error"]
+    assert capture_logs[0]["exc_info"] is failure
+    # The test module counts as application code, so the innermost frame is the stand-in.
+    assert capture_logs[0]["origin_function"].endswith("failing_execute")

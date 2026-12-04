@@ -1,14 +1,24 @@
-"""Guards for raw string codes and non-taxonomy raises in the backend, plus CLI mapping."""
+"""Guards for raw string codes and non-taxonomy raises in the backend, plus CLI mapping.
+
+The guards are static (AST) checks with known bypasses: a string held in a variable and passed
+to `AppError(code_variable)` counts as a spec variable, and re-raising a lowercase variable
+(`raise error`) is allowed whatever it holds. Review catches those; the meta-tests below prove
+the guards fire on the direct violations they are meant to stop.
+"""
 
 import ast
+import json
+import typing
 from pathlib import Path
 
 import pytest
+from sqlalchemy.exc import DataError, ProgrammingError
 from typer.testing import CliRunner
 
-from openflow.cli import app
+import openflow.cli
+from openflow.cli import EXIT_CODES, app, to_app_error
 from openflow.core import error_catalog
-from openflow.core.error_catalog import AREAS, CATALOG, ErrorSpec
+from openflow.core.error_catalog import AREAS, CATALOG, ErrorKind, ErrorSpec
 from openflow.core.errors import spec_for_status
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent / "openflow"
@@ -75,24 +85,34 @@ def taxonomy_helper_names(files: list[Path]) -> set[str]:
     return names
 
 
+def string_code_offenders(source: str, path: str) -> list[str]:
+    """`path:line` of AppError(...) calls in the source whose first argument is not a spec."""
+    offenders: list[str] = []
+    for node in ast.walk(ast.parse(source, filename=path)):
+        if not isinstance(node, ast.Call) or called_name(node.func) != "AppError":
+            continue
+        spec_argument = node.args[0] if node.args else None
+        # A spec given by keyword is as good as a positional one.
+        if spec_argument is None:
+            spec_argument = next((kw.value for kw in node.keywords if kw.arg == "spec"), None)
+        # Allowed: error_catalog.<NAME>, a variable bound to a spec, or a spec-returning call.
+        allowed = spec_argument is not None and (
+            is_error_catalog_attribute(spec_argument)
+            or isinstance(spec_argument, ast.Name | ast.Call)
+        )
+        if not allowed:
+            offenders.append(f"{path}:{node.lineno}")
+    return offenders
+
+
 def test_no_string_codes_in_app_error_calls() -> None:
     """The first argument of every AppError(...) is a registered spec, never a literal code."""
+    assert package_files(), "no package files scanned"
     offenders: list[str] = []
     for path in package_files():
-        for node in ast.walk(parse_file(path)):
-            if not isinstance(node, ast.Call) or called_name(node.func) != "AppError":
-                continue
-            spec_argument = node.args[0] if node.args else None
-            # A spec given by keyword is as good as a positional one.
-            if spec_argument is None:
-                spec_argument = next((kw.value for kw in node.keywords if kw.arg == "spec"), None)
-            # Allowed: error_catalog.<NAME>, a variable bound to a spec, or a spec-returning call.
-            allowed = spec_argument is not None and (
-                is_error_catalog_attribute(spec_argument)
-                or isinstance(spec_argument, ast.Name | ast.Call)
-            )
-            if not allowed:
-                offenders.append(f"{path.relative_to(PACKAGE_ROOT)}:{node.lineno}")
+        offenders.extend(
+            string_code_offenders(path.read_text(), str(path.relative_to(PACKAGE_ROOT)))
+        )
     assert not offenders, f"AppError needs an error_catalog spec as first argument: {offenders}"
 
 
@@ -114,6 +134,15 @@ def is_taxonomy_raise(node: ast.Raise, helpers: set[str]) -> bool:
     return name in {"AppError", "Exit"} or name in helpers
 
 
+def raise_offenders(source: str, path: str, helpers: set[str]) -> list[str]:
+    """`path:line` of raise statements in the source that are outside the taxonomy."""
+    return [
+        f"{path}:{node.lineno}"
+        for node in ast.walk(ast.parse(source, filename=path))
+        if isinstance(node, ast.Raise) and not is_taxonomy_raise(node, helpers)
+    ]
+
+
 def test_no_non_taxonomy_raises() -> None:
     """Only AppError, typer.Exit, AppError helpers and re-raises appear in application code."""
     # The catalog validates its own integrity with ValueError; it cannot import AppError.
@@ -121,10 +150,38 @@ def test_no_non_taxonomy_raises() -> None:
     helpers = taxonomy_helper_names(files)
     offenders: list[str] = []
     for path in files:
-        for node in ast.walk(parse_file(path)):
-            if isinstance(node, ast.Raise) and not is_taxonomy_raise(node, helpers):
-                offenders.append(f"{path.relative_to(PACKAGE_ROOT)}:{node.lineno}")
+        offenders.extend(
+            raise_offenders(path.read_text(), str(path.relative_to(PACKAGE_ROOT)), helpers)
+        )
     assert not offenders, f"raise a catalog AppError instead: {offenders}"
+
+
+@pytest.mark.parametrize("scope", RAISE_SCOPES)
+def test_guard_scope_scans_a_non_empty_file_set(scope: str) -> None:
+    """Each raise scope contributes files, so the guard cannot pass vacuously."""
+    scanned = [
+        path for path in raise_scope_files() if scope in path.relative_to(PACKAGE_ROOT).parts
+    ]
+    assert scanned, scope
+
+
+def test_string_code_guard_fires_on_a_planted_snippet() -> None:
+    """A literal code in AppError(...) is reported, a catalog spec is not."""
+    assert string_code_offenders('raise AppError("some.code", "m")', "planted.py") == [
+        "planted.py:1"
+    ]
+    assert string_code_offenders("raise AppError(error_catalog.MOVE_GATE_FAILED)", "ok.py") == []
+
+
+def test_raise_guard_fires_on_planted_snippets() -> None:
+    """A builtin exception raise is reported; taxonomy raises and re-raises are not."""
+    bad = "def f():\n    raise ValueError('x')\n"
+    good = (
+        "def f():\n    raise AppError(error_catalog.MOVE_GATE_FAILED)\n"
+        "def g():\n    try:\n        pass\n    except Exception as error:\n        raise error\n"
+    )
+    assert raise_offenders(bad, "planted.py", set()) == ["planted.py:2"]
+    assert raise_offenders(good, "ok.py", set()) == []
 
 
 def referenced_spec_constants() -> set[str]:
@@ -187,3 +244,79 @@ def test_cli_database_unreachable_exit_6(monkeypatch: pytest.MonkeyPatch) -> Non
     assert result.stderr.startswith("Error [dependency.database_unavailable]:")
     assert "Traceback" not in result.stdout
     assert "Traceback" not in result.stderr.splitlines()[0]
+
+
+def app_error_lines(stderr: str) -> list[dict[str, object]]:
+    """The JSON log lines of a CLI run's stderr that are app_error events."""
+    events: list[dict[str, object]] = []
+    for line in stderr.splitlines():
+        if not line.startswith("{"):
+            continue
+        event = json.loads(line)
+        if event.get("event") == "app_error":
+            events.append(event)
+    return events
+
+
+def test_cli_unexpected_failure_is_logged_with_origin(
+    cli_database_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unexpected exception logs one JSON app_error on stderr; the Error line stays short."""
+
+    async def explode(*args: object, **kwargs: object) -> None:
+        """Stand in for the seeding service failing in an unforeseen way."""
+        raise RuntimeError("secret detail postgresql://user:pw@host/db")
+
+    monkeypatch.setattr(openflow.cli, "seed_demo", explode)
+    result = CliRunner().invoke(app, ["seed-demo"])
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    lines = app_error_lines(result.stderr)
+    assert len(lines) == 1
+    event = lines[0]
+    assert event["code"] == "internal.unexpected" and event["level"] == "error"
+    assert event["origin_function"] == "openflow.cli.seed_demo_in_database"
+    assert event["request_id"] is None and event["org_id"] is None
+    assert "RuntimeError" in str(event["exception"])
+    error_line = next(line for line in result.stderr.splitlines() if line.startswith("Error ["))
+    assert error_line == "Error [internal.unexpected]: Internal server error (RuntimeError)"
+    assert "Traceback" not in error_line and "secret" not in error_line
+
+
+@pytest.mark.parametrize("error_type", [ProgrammingError, DataError])
+def test_cli_non_connectivity_database_errors_are_internal(
+    cli_database_env: None, monkeypatch: pytest.MonkeyPatch, error_type: type[Exception]
+) -> None:
+    """In a CLI command, non-connectivity database errors are internal.unexpected, exit 1."""
+
+    async def fail(*args: object, **kwargs: object) -> None:
+        """Stand in for a query that the database rejected as a defect."""
+        raise error_type("SELECT 1", {}, Exception("boom"))
+
+    monkeypatch.setattr(openflow.cli, "seed_demo", fail)
+    result = CliRunner().invoke(app, ["seed-demo"])
+    assert result.exit_code == 1
+    assert result.stderr.startswith("Error [internal.unexpected]:")
+    assert to_app_error(error_type("SELECT 1", {}, Exception("x"))).code == "internal.unexpected"
+
+
+@pytest.mark.parametrize(
+    ("kind", "exit_code"),
+    [
+        ("validation", 2),
+        ("not_found", 3),
+        ("permission", 4),
+        ("conflict", 5),
+        ("dependency", 6),
+        ("rate_limited", 7),
+        ("internal", 1),
+    ],
+)
+def test_every_error_kind_has_the_documented_exit_code(kind: ErrorKind, exit_code: int) -> None:
+    """EXIT_CODES gives each kind its documented code."""
+    assert EXIT_CODES[kind] == exit_code
+
+
+def test_exit_code_table_covers_exactly_the_error_kinds() -> None:
+    """No kind lacks an exit code and none is stale."""
+    assert set(EXIT_CODES) == set(typing.get_args(ErrorKind))

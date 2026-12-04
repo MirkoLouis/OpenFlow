@@ -58,8 +58,9 @@ def fail_with(err: AppError) -> typer.Exit:
     typer.echo(f"Error [{err.code}]: {message}", err=True)
     # The log line carries the origin and, for server side failures, the cause's traceback.
     refine_origin(err)
+    # No request exists here: ids are explicitly null, never read from a leftover log context.
     context = {"exc_info": cause} if (cause := cause_for_log(err)) else {}
-    log_app_error(err, **context)
+    log_app_error(err, request_id=None, org_id=None, **context)
     return typer.Exit(code=exit_code_for(err.kind))
 
 
