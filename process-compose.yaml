@@ -35,7 +35,7 @@ processes:
 
   # Prints the login hint once seeding is done
   banner:
-    command: "echo 'OpenFlow dev: http://localhost:5173 — log in as <role>@demo-a.test / openflow-demo (roles: owner, hr_admin, recruiter, hiring_manager, evaluator, viewer)'"
+    command: "echo \"OpenFlow dev: http://localhost:5173 — log in as <role>@demo-a.test / $DEMO_PASSWORD (roles: owner, hr_admin, recruiter, hiring_manager, evaluator, viewer)\""
     depends_on:
       seed:
         condition: process_completed_successfully
