@@ -1,0 +1,41 @@
+# Shared dev environment: packages and variables for the dev shell and the apps.
+{ pkgs }:
+let
+  # Variables exported by the dev shell and by `nix run .#dev` / `.#demo`.
+  # Values may use shell expressions ($PWD, ${VAR:+...}); they are double-quoted on export.
+  env = {
+    UV_PYTHON_DOWNLOADS = "never";
+    # Manylinux wheels (greenlet) need libstdc++ on the loader path
+    LD_LIBRARY_PATH = "${pkgs.stdenv.cc.cc.lib}/lib\${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}";
+    UV_PYTHON = "${pkgs.python314}/bin/python3.14";
+    # Project-local Postgres: paths depend on the working directory (the repo root)
+    PGDATA = "$PWD/.pgdata";
+    PGHOST = "$PWD/.pgdata";
+    PGPORT = "54329";
+    DATABASE_URL = "postgresql+psycopg://openflow_app:app_dev@127.0.0.1:54329/openflow";
+    MIGRATION_DATABASE_URL = "postgresql+psycopg://openflow_owner:owner_dev@127.0.0.1:54329/openflow";
+    ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173";
+    TEST_DATABASE_URL = "postgresql+psycopg://openflow_app:app_dev@127.0.0.1:54329/openflow_test";
+    TEST_MIGRATION_DATABASE_URL = "postgresql+psycopg://openflow_owner:owner_dev@127.0.0.1:54329/openflow_test";
+    # Password for the seeded demo users (seed-demo reads it)
+    DEMO_PASSWORD = "openflow-demo";
+  };
+in
+{
+  packages = [
+    pkgs.python314
+    pkgs.uv
+    pkgs.nodejs_22
+    pkgs.postgresql_18
+    pkgs.process-compose
+    pkgs.ruff
+    pkgs.pyright
+  ];
+
+  inherit env;
+
+  # `env` rendered as `export K="V"` lines
+  exports = pkgs.lib.concatStringsSep "\n" (
+    pkgs.lib.mapAttrsToList (name: value: ''export ${name}="${value}"'') env
+  );
+}

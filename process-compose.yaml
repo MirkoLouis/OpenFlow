@@ -26,6 +26,20 @@ processes:
       db-bootstrap:
         condition: process_completed_successfully
 
+  # Demo organisations and users; skipped when they already exist
+  seed:
+    command: cd server && uv run openflow seed-demo --if-missing
+    depends_on:
+      migrate:
+        condition: process_completed_successfully
+
+  # Prints the login hint once seeding is done
+  banner:
+    command: "echo 'OpenFlow dev: http://localhost:5173 — log in as <role>@demo-a.test / openflow-demo (roles: owner, hr_admin, recruiter, hiring_manager, evaluator, viewer)'"
+    depends_on:
+      seed:
+        condition: process_completed_successfully
+
   # FastAPI app; starts once migrations have run
   api:
     command: cd server && uv run uvicorn openflow.main:create_app --factory --reload --port 8000
