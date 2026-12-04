@@ -1,7 +1,6 @@
 """Application errors, origin capture and handlers that render the taxonomy error envelope."""
 
 import sys
-from dataclasses import replace
 from typing import Any, NamedTuple
 
 import structlog
@@ -187,12 +186,14 @@ def respond(scope: Scope, err: AppError, cause: BaseException | None = None) -> 
 
 
 def spec_for_status(status_code: int) -> ErrorSpec:
-    """The spec for a plain HTTP status; unknown statuses get http.error with that status."""
+    """The registered spec for a plain HTTP status; unknown ones use a fallback by class."""
     known = HTTP_STATUS_SPECS.get(status_code)
     if known is not None:
         return known
-    kind: ErrorKind = "internal" if status_code >= 500 else "validation"
-    return replace(error_catalog.HTTP_ERROR, http_status=status_code, kind=kind)
+    # Unknown server side statuses are internal, unknown client side ones are http.error.
+    if status_code >= 500:
+        return error_catalog.HTTP_SERVER_ERROR
+    return error_catalog.HTTP_ERROR
 
 
 async def handle_app_error(request: Request, exc: Exception) -> JSONResponse:
@@ -214,6 +215,8 @@ async def handle_http_exception(request: Request, exc: Exception) -> JSONRespons
         headers=dict(exc.headers) if exc.headers else None,
         cause_origin=origin_of_exception(exc, request.scope),
     )
+    # Fallback specs carry a generic status; the response keeps the one that was raised.
+    err.status = exc.status_code
     return respond(request.scope, err)
 
 

@@ -332,7 +332,7 @@ def test_cli_create_org(cli_database_env: None) -> None:
     assert UUID(result.stdout.strip().splitlines()[-1]).version == 7
 
 
-def test_cli_create_org_duplicate_exits_one(cli_database_env: None) -> None:
+def test_cli_create_org_duplicate_exits_conflict(cli_database_env: None) -> None:
     arguments = ["create-org", "--name", "X", "--slug", "dup", "--owner-email", "dup@x.test"]
     runner = CliRunner()
     first = runner.invoke(app, arguments, input="pw-long-enough\npw-long-enough\n")
@@ -342,7 +342,7 @@ def test_cli_create_org_duplicate_exits_one(cli_database_env: None) -> None:
         [*arguments[:-1], "other@x.test"],
         input="pw-long-enough\npw-long-enough\n",
     )
-    assert second.exit_code == 1
+    assert second.exit_code == 5
     assert "slug" in second.stderr.lower()
     assert "Traceback" not in second.output
 
@@ -358,10 +358,10 @@ def test_cli_requires_migration_database_url(monkeypatch: pytest.MonkeyPatch) ->
     assert "MIGRATION_DATABASE_URL" in result.stderr
 
 
-def test_cli_unreachable_database_exits_one_without_traceback(
+def test_cli_unreachable_database_exits_dependency_without_traceback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An unexpected failure (database down) is one stderr line and exit 1."""
+    """A database that is down is one stderr line and exit 6 (dependency)."""
     monkeypatch.setenv(
         "MIGRATION_DATABASE_URL", "postgresql+psycopg://u:p@127.0.0.1:1/openflow_test"
     )
@@ -370,7 +370,7 @@ def test_cli_unreachable_database_exits_one_without_traceback(
         ["create-org", "--name", "X", "--slug", "x", "--owner-email", "x@x.test"],
         input="pw-long-enough\npw-long-enough\n",
     )
-    assert result.exit_code == 1
-    assert result.stderr.startswith("Error:")
+    assert result.exit_code == 6
+    assert result.stderr.startswith("Error [dependency.database_unavailable]:")
     assert len(result.stderr.strip().splitlines()) == 1
     assert "Traceback" not in result.output

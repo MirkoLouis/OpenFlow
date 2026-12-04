@@ -318,7 +318,7 @@ async def test_seed_demo_runs_once(
     )
     assert login.status_code == 200, login.text
     second = await asyncio.to_thread(runner.invoke, app, ["seed-demo"])
-    assert second.exit_code == 1
+    assert second.exit_code == 5
     assert "demo-a" in second.stderr
     assert "Traceback" not in second.output
 
@@ -367,10 +367,10 @@ async def test_seed_demo_if_missing_is_idempotent(
 async def test_seed_demo_rejects_short_password(
     cli_database_env: None, owner_engine: AsyncEngine
 ) -> None:
-    """A too-short password exits 1 before anything is written."""
+    """A too-short password exits 2 (validation) before anything is written."""
     runner = CliRunner()
     result = await asyncio.to_thread(runner.invoke, app, ["seed-demo", "--password", "short"])
-    assert result.exit_code == 1
+    assert result.exit_code == 2
     assert "at least 8 characters" in result.output
     async with owner_engine.begin() as connection:
         found = await connection.execute(

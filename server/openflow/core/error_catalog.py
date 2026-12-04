@@ -14,6 +14,28 @@ ErrorKind = Literal[
 CODE_PATTERN = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 # Kinds whose errors are worth retrying unless the spec says otherwise.
 RETRYABLE_KINDS = frozenset({"dependency", "rate_limited"})
+# The areas (spec.module values) errors belong to; a new area is declared here first.
+AREAS = frozenset(
+    {
+        "application",
+        "auth",
+        "authz",
+        "candidate",
+        "config",
+        "demo",
+        "dependency",
+        "http",
+        "internal",
+        "job",
+        "move",
+        "org",
+        "pipeline",
+        "request",
+        "resource",
+        "role",
+        "submission",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -75,6 +97,9 @@ AUTHZ_STAGE_ROLE_NOT_ALLOWED = ErrorSpec(
     403,
     "Your role may not do this at this stage",
     "authz",
+)
+AUTHZ_UNKNOWN_PERMISSION_KEY = ErrorSpec(
+    "authz.unknown_permission_key", "internal", 500, "Unknown permission key", "authz"
 )
 
 # --- requests and generic resources ---
@@ -210,6 +235,9 @@ PIPELINE_SEED_INVALID = ErrorSpec(
 )
 
 # --- infrastructure ---
+CONFIG_MISSING_SETTING = ErrorSpec(
+    "config.missing_setting", "internal", 500, "A required setting is missing", "config"
+)
 INTERNAL_UNEXPECTED = ErrorSpec(
     "internal.unexpected", "internal", 500, "Internal server error", "internal"
 )
@@ -254,7 +282,8 @@ HTTP_VALIDATION_ERROR = ErrorSpec(
 HTTP_TOO_MANY_REQUESTS = ErrorSpec(
     "http.too_many_requests", "rate_limited", 429, "Too many requests", "http"
 )
-# Any other status Starlette raises; the handler adjusts status and kind to the real one.
+# Fallbacks for statuses without a spec of their own; the handler keeps the real status.
 HTTP_ERROR = ErrorSpec("http.error", "validation", 400, "HTTP error", "http")
+HTTP_SERVER_ERROR = ErrorSpec("http.server_error", "internal", 500, "HTTP server error", "http")
 
 CATALOG: Mapping[str, ErrorSpec] = build_catalog(list(globals().values()))

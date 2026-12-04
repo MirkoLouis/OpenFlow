@@ -90,7 +90,7 @@ def require(key: str) -> Callable[..., Awaitable[Principal]]:
     """Dependency factory: authenticate, then demand the permission (any scope)."""
     # Fail at route definition time on a typo; explicit raise survives python -O.
     if key not in REGISTRY:
-        raise ValueError(f"unknown permission key: {key}")
+        raise AppError(error_catalog.AUTHZ_UNKNOWN_PERMISSION_KEY, f"unknown permission key: {key}")
 
     async def check_permission(
         principal: Annotated[Principal, Depends(get_principal)],

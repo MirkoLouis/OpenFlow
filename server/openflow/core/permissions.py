@@ -4,6 +4,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
+from openflow.core import error_catalog
+from openflow.core.errors import AppError
+
 Scope = Literal["all", "assigned", "own"]
 
 # Dependencies that the generic "x.<verb> -> x.view" rule does not express.
@@ -252,7 +255,9 @@ def expand_dependencies(keys: Iterable[str]) -> set[str]:
         if key in expanded:
             continue
         if key not in REGISTRY:
-            raise ValueError(f"unknown permission key: {key}")
+            raise AppError(
+                error_catalog.AUTHZ_UNKNOWN_PERMISSION_KEY, f"unknown permission key: {key}"
+            )
         expanded.add(key)
         pending.extend(REGISTRY[key].depends_on)
     return expanded
