@@ -29,7 +29,7 @@ from openflow.services.demo_data import (
     DemoCandidate,
     DemoPipeline,
 )
-from openflow.services.orgs import PASSWORD_MIN_LENGTH, ValidationFailed, create_org
+from openflow.services.orgs import create_org, require_password_length
 from openflow.services.roles import PRESET_ROLES
 
 OWNER_ROLE = "owner"
@@ -216,8 +216,7 @@ async def seed_demo(session: AsyncSession, password: str | None = None) -> DemoS
     """
     if password is None:
         password = new_demo_password()
-    if len(password) < PASSWORD_MIN_LENGTH:
-        raise ValidationFailed(f"Password must be at least {PASSWORD_MIN_LENGTH} characters")
+    require_password_length(password)
     emails: list[str] = []
     # Both orgs share one password and one transaction, so a clash leaves nothing behind.
     for slug in DEMO_ORG_SLUGS:
