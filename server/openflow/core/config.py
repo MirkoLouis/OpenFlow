@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     # Required (fail fast); NoDecode keeps the raw comma-separated string for the validator.
     allowed_origins: Annotated[list[str], NoDecode]
     web_dist_dir: str | None = None
+    # Dev and tests show the raising function of internal errors in responses; production hides it.
+    expose_internal_origin: bool = False
 
     @field_validator("log_level", mode="before")
     @classmethod

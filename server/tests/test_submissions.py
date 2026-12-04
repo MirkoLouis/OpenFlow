@@ -86,7 +86,7 @@ async def test_invalid_submission_field_paths(
     client = await login_as("evaluator")
     body = qualified_body(education={"status": "DISQUALIFIED"})
     response = await submit(client, application_id, body)
-    assert (response.status_code, error_code(response)) == (422, "invalid_submission")
+    assert (response.status_code, error_code(response)) == (422, "submission.invalid")
     fields = response.json()["error"]["details"]["fields"]
     assert fields[0]["path"] == "criteria.education.reason"
     assert fields[0]["message"]
@@ -101,7 +101,7 @@ async def test_submit_for_non_current_stage_rejected(
     application_id, _ = await seed_application(owner_engine, jobs_a, FORM_STAGE)
     client = await login_as("evaluator")
     response = await submit(client, application_id, qualified_body("assessment"))
-    assert (response.status_code, error_code(response)) == (422, "stage_not_current")
+    assert (response.status_code, error_code(response)) == (422, "submission.stage_not_current")
 
 
 async def test_stage_without_form_rejected(
@@ -111,7 +111,7 @@ async def test_stage_without_form_rejected(
     application_id, _ = await seed_application(owner_engine, jobs_a, "applied")
     client = await login_as("evaluator")
     response = await submit(client, application_id, {"stage_key": "applied", "data": {}})
-    assert (response.status_code, error_code(response)) == (422, "stage_has_no_form")
+    assert (response.status_code, error_code(response)) == (422, "submission.stage_has_no_form")
 
 
 async def test_stage_role_not_allowed(
@@ -121,7 +121,7 @@ async def test_stage_role_not_allowed(
     application_id, _ = await seed_application(owner_engine, jobs_a, FORM_STAGE)
     client = await login_as("hiring_manager")
     response = await submit(client, application_id, qualified_body())
-    assert (response.status_code, error_code(response)) == (403, "stage_role_not_allowed")
+    assert (response.status_code, error_code(response)) == (403, "authz.stage_role_not_allowed")
 
 
 async def test_out_of_scope_and_other_org(
@@ -132,9 +132,9 @@ async def test_out_of_scope_and_other_org(
     other_org_application, _ = await seed_application(owner_engine, jobs_b, FORM_STAGE)
     client = await login_as("evaluator")
     scoped = await submit(client, tech_application, qualified_body())
-    assert (scoped.status_code, error_code(scoped)) == (403, "out_of_scope")
+    assert (scoped.status_code, error_code(scoped)) == (403, "authz.out_of_scope")
     hidden = await submit(client, other_org_application, qualified_body())
-    assert (hidden.status_code, error_code(hidden)) == (404, "not_found")
+    assert (hidden.status_code, error_code(hidden)) == (404, "resource.not_found")
 
 
 async def test_resubmit_requires_edit_after_submit(
@@ -145,7 +145,7 @@ async def test_resubmit_requires_edit_after_submit(
     evaluator = await login_as("evaluator")
     assert (await submit(evaluator, application_id, qualified_body())).status_code == 201
     denied = await submit(evaluator, application_id, qualified_body())
-    assert (denied.status_code, error_code(denied)) == (403, "missing_permission")
+    assert (denied.status_code, error_code(denied)) == (403, "authz.missing_permission")
 
     admin = await login_as("hr_admin")
     first = await submit(admin, application_id, qualified_body())
@@ -240,7 +240,7 @@ async def test_get_other_org_application_404(
     application_id, _ = await seed_application(owner_engine, jobs_b, FORM_STAGE)
     client = await login_as("evaluator")
     response = await client.get(f"/api/applications/{application_id}/submissions")
-    assert (response.status_code, error_code(response)) == (404, "not_found")
+    assert (response.status_code, error_code(response)) == (404, "resource.not_found")
 
 
 async def test_list_without_view_own_is_403(
@@ -260,7 +260,7 @@ async def test_list_without_view_own_is_403(
         )
     client = await login_as("hiring_manager")
     response = await client.get(f"/api/applications/{application_id}/submissions")
-    assert (response.status_code, error_code(response)) == (403, "missing_permission")
+    assert (response.status_code, error_code(response)) == (403, "authz.missing_permission")
 
 
 async def test_evaluator_keeps_own_rows_after_leaving_the_job_team(
@@ -292,7 +292,7 @@ async def test_order_out_of_scope_before_stage_not_current(
     application_id, _ = await seed_application(owner_engine, jobs_a, "applied", tech=True)
     client = await login_as("evaluator")
     response = await submit(client, application_id, qualified_body())
-    assert (response.status_code, error_code(response)) == (403, "out_of_scope")
+    assert (response.status_code, error_code(response)) == (403, "authz.out_of_scope")
 
 
 async def test_order_stage_not_current_before_stage_role(
@@ -302,7 +302,7 @@ async def test_order_stage_not_current_before_stage_role(
     application_id, _ = await seed_application(owner_engine, jobs_a, FORM_STAGE)
     client = await login_as("hiring_manager")
     response = await submit(client, application_id, qualified_body("assessment"))
-    assert (response.status_code, error_code(response)) == (422, "stage_not_current")
+    assert (response.status_code, error_code(response)) == (422, "submission.stage_not_current")
 
 
 async def test_order_stage_role_before_body_validation(
@@ -313,7 +313,7 @@ async def test_order_stage_role_before_body_validation(
     client = await login_as("hiring_manager")
     body = qualified_body(education={"status": "DISQUALIFIED"})
     response = await submit(client, application_id, body)
-    assert (response.status_code, error_code(response)) == (403, "stage_role_not_allowed")
+    assert (response.status_code, error_code(response)) == (403, "authz.stage_role_not_allowed")
 
 
 async def test_order_body_validation_before_edit_permission(
@@ -325,7 +325,7 @@ async def test_order_body_validation_before_edit_permission(
     assert (await submit(evaluator, application_id, qualified_body())).status_code == 201
     body = qualified_body(education={"status": "DISQUALIFIED"})
     response = await submit(evaluator, application_id, body)
-    assert (response.status_code, error_code(response)) == (422, "invalid_submission")
+    assert (response.status_code, error_code(response)) == (422, "submission.invalid")
 
 
 async def test_out_of_scope_caller_does_not_lock_the_application(
@@ -345,4 +345,7 @@ async def test_out_of_scope_caller_does_not_lock_the_application(
         done, _ = await asyncio.wait({request}, timeout=3)
         # It must finish (403) without waiting for the lock held above.
         assert done, "the out-of-scope request blocked on the row lock"
-    assert (request.result().status_code, error_code(request.result())) == (403, "out_of_scope")
+    assert (request.result().status_code, error_code(request.result())) == (
+        403,
+        "authz.out_of_scope",
+    )

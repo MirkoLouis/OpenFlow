@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 
 from openflow.core.authz import Principal, merge_widest_scope, require
+from openflow.core.errors import AppError
 from openflow.core.permissions import REGISTRY, expand_dependencies
 
 EXPECTED_AREA_COUNTS = {
@@ -76,7 +77,7 @@ def test_expand_dependencies_explicit_rules() -> None:
 
 def test_expand_dependencies_rejects_unknown_key() -> None:
     """Unknown keys are an error, not silently dropped."""
-    with pytest.raises(ValueError):
+    with pytest.raises(AppError):
         expand_dependencies({"nope.nothing"})
 
 
@@ -98,7 +99,7 @@ def test_principal_has_and_scope() -> None:
 
 def test_require_rejects_unknown_key_at_definition_time() -> None:
     """A typo in a permission key fails when the route is defined, not when it is hit."""
-    with pytest.raises(ValueError):
+    with pytest.raises(AppError):
         require("job.vieww")
 
 

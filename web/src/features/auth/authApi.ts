@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ApiError, apiClient } from "../../lib/apiClient";
+import { ERROR_CODES } from "../../lib/apiErrors";
 
 // Mirrors server MeResponse (server/openflow/schemas/auth.py); types derive from it.
 export const meSchema = z.object({
@@ -17,7 +18,7 @@ export const ME_QUERY_KEY = ["me"] as const;
 function parseMe(payload: unknown): Me {
     const parsed = meSchema.safeParse(payload);
     if (parsed.success) return parsed.data;
-    throw new ApiError(200, "unknown_error", "Unexpected response from the server.");
+    throw new ApiError(200, ERROR_CODES.unknown, "Unexpected response from the server.");
 }
 
 // Loads the current user; a 401 means nobody is logged in, reported as null.

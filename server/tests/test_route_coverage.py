@@ -139,4 +139,4 @@ async def test_protected_route_without_session_401(client: httpx.AsyncClient) ->
     """A protected route without a session cookie answers 401 not_authenticated."""
     response = await client.get("/api/auth/me")
     assert response.status_code == 401
-    assert response.json()["error"]["code"] == "not_authenticated"
+    assert response.json()["error"]["code"] == "auth.not_authenticated"

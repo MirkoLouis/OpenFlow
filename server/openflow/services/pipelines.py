@@ -8,11 +8,11 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from openflow.core import audit
-from openflow.core.errors import NotFound
+from openflow.core import audit, error_catalog
+from openflow.core.errors import AppError
 from openflow.engine.definition import PipelineDefinition
 from openflow.engine.forms import FormDefinitionDoc
-from openflow.engine.seeds import load_seed_pipelines
+from openflow.engine.seeds import SeedError, SeedPipeline, load_seed_pipelines
 from openflow.repositories import pipelines as pipelines_repository
 from openflow.schemas.pipelines import FormOut, PipelineVersionOut
 
@@ -76,7 +76,7 @@ async def _load_version(
 
 
 async def get_version(session: AsyncSession, version_id: UUID) -> LoadedVersion:
-    """Load a pipeline version visible to the current org; raise NotFound otherwise.
+    """Load a pipeline version visible to the current org; raise resource.not_found otherwise.
 
     A cached entry is served only after a cheap RLS-filtered probe shows the caller's org can
     see the row. On a cache miss the single row read doubles as the visibility check, so the
@@ -87,7 +87,7 @@ async def get_version(session: AsyncSession, version_id: UUID) -> LoadedVersion:
     if cached is not None:
         probed_org = await pipelines_repository.find_version_org(session, version_id)
         if probed_org is None:
-            raise NotFound("Pipeline version not found")
+            raise AppError(error_catalog.RESOURCE_NOT_FOUND, "Pipeline version not found")
         # The probe org owns the entry: refresh recency and return.
         if probed_org == cached[0]:
             _version_cache.move_to_end(version_id)
@@ -95,10 +95,20 @@ async def get_version(session: AsyncSession, version_id: UUID) -> LoadedVersion:
     row = await pipelines_repository.get_version_row(session, version_id)
     # Not visible (missing or another org's): nothing is cached.
     if row is None:
-        raise NotFound("Pipeline version not found")
+        raise AppError(error_catalog.RESOURCE_NOT_FOUND, "Pipeline version not found")
     loaded = await _load_version(session, row)
     _cache_put(version_id, row.org_id, loaded)
     return loaded
+
+
+def load_valid_seeds(role_keys: set[str]) -> list[SeedPipeline]:
+    """Load the shipped seeds, converting the engine's SeedError into pipeline.seed_invalid."""
+    try:
+        return load_seed_pipelines(role_keys=role_keys)
+    except SeedError as error:
+        raise AppError(
+            error_catalog.PIPELINE_SEED_INVALID, str(error), {"problems": error.problems}
+        ) from error
 
 
 async def install_seed_pipelines(
@@ -107,12 +117,12 @@ async def install_seed_pipelines(
     """Install every shipped seed as a built-in template with version 1 and its forms.
 
     The tenant context must already be set to org_id. Definitions are re-validated against
-    the org's actual role keys (SeedError on problems). One audit row is written per seed
-    (action `pipeline.seed_install`) so each installed version is individually traceable.
+    the org's actual role keys (pipeline.seed_invalid on problems). One audit row is written
+    per seed (action `pipeline.seed_install`) so each installed version is individually traceable.
     Returns seed slug -> pipeline version id.
     """
     role_keys = await pipelines_repository.list_role_keys(session)
-    seeds = load_seed_pipelines(role_keys=role_keys)
+    seeds = load_valid_seeds(role_keys)
     version_ids: dict[str, UUID] = {}
     # One template, one version and its forms per seed.
     for seed in seeds:

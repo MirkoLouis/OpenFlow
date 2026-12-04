@@ -5,11 +5,11 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from openflow.core import error_catalog
 from openflow.core.authz import Principal
-from openflow.core.errors import NotFound
+from openflow.core.errors import AppError, log_app_error
 from openflow.engine.definition import PipelineDefinition
 from openflow.repositories import applications as applications_repository
 from openflow.repositories import candidates as candidates_repository
@@ -35,8 +35,6 @@ from openflow.services.applications import (
 from openflow.services.candidates import to_candidate_out
 from openflow.services.moves import current_gate, find_stage, load_gate_submissions
 from openflow.services.pipelines import LoadedVersion, get_version
-
-logger = structlog.get_logger(__name__)
 
 VIEW_PERMISSION = "application.view"
 SECONDS_PER_DAY = 86400
@@ -79,7 +77,7 @@ async def get_board(session: AsyncSession, principal: Principal, job_id: UUID) -
     await scope.assert_job_in_scope(session, principal, VIEW_PERMISSION, job_id)
     job = await jobs_repository.get_job(session, job_id)
     if job is None:
-        raise NotFound("Job not found")
+        raise AppError(error_catalog.RESOURCE_NOT_FOUND, "Job not found")
     loaded = await get_version(session, job.pipeline_version_id)
     columns = column_skeleton(loaded.definition)
     by_key = {column.stage_key: column for column in columns}
@@ -93,8 +91,8 @@ async def get_board(session: AsyncSession, principal: Principal, job_id: UUID) -
         # A stage the pinned definition does not know is a data problem: log it loudly and
         # leave the card out, so one bad row cannot break the whole board.
         if column is None:
-            logger.error(
-                "board_card_unknown_stage",
+            log_app_error(
+                AppError(error_catalog.BOARD_UNKNOWN_STAGE),
                 application_id=str(application_id),
                 stage_key=stage_key,
                 job_id=str(job_id),
@@ -134,11 +132,11 @@ async def get_application_detail(
     await scope.assert_application_in_scope(session, principal, VIEW_PERMISSION, application_id)
     application = await applications_repository.get_application(session, application_id)
     if application is None:
-        raise NotFound("Application not found")
+        raise AppError(error_catalog.RESOURCE_NOT_FOUND, "Application not found")
     job = await jobs_repository.get_job(session, application.job_id)
     candidate = await candidates_repository.get_candidate(session, application.candidate_id)
     if job is None or candidate is None:
-        raise NotFound("Application not found")
+        raise AppError(error_catalog.RESOURCE_NOT_FOUND, "Application not found")
     loaded = await get_version(session, application.pipeline_version_id)
     gate = current_gate(loaded.definition, application.current_stage_key)
     # Gate submissions are only needed when the current stage has a gate.

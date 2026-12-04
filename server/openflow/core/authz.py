@@ -8,8 +8,10 @@ from uuid import UUID
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from openflow.core import error_catalog
 from openflow.core.db import DbSession, set_org_context
-from openflow.core.errors import Forbidden, Unauthorized
+from openflow.core.errors import AppError
+from openflow.core.logging import bind_org_id
 from openflow.core.permissions import REGISTRY, Scope
 from openflow.core.security import SESSION_COOKIE, hash_token
 from openflow.repositories import roles, sessions
@@ -54,9 +56,9 @@ def combine_grants(rows: list[tuple[str, str]]) -> dict[str, Scope]:
     return grants
 
 
-def not_authenticated() -> Unauthorized:
+def not_authenticated() -> AppError:
     """The single 401 used for every authentication failure (no detail leaks)."""
-    return Unauthorized("Authentication required", code="not_authenticated")
+    return AppError(error_catalog.AUTH_NOT_AUTHENTICATED)
 
 
 async def load_principal(session: AsyncSession, user_id: UUID, org_id: UUID) -> Principal:
@@ -77,6 +79,8 @@ async def get_principal(request: Request, session: DbSession) -> Principal:
     if resolved is None:
         raise not_authenticated()
     user_id, org_id = resolved
+    # Error logs of this request carry the caller's org.
+    bind_org_id(request.scope, org_id)
     principal = await load_principal(session, user_id, org_id)
     await sessions.touch_last_seen(session, token_hash)
     return principal
@@ -86,18 +90,14 @@ def require(key: str) -> Callable[..., Awaitable[Principal]]:
     """Dependency factory: authenticate, then demand the permission (any scope)."""
     # Fail at route definition time on a typo; explicit raise survives python -O.
     if key not in REGISTRY:
-        raise ValueError(f"unknown permission key: {key}")
+        raise AppError(error_catalog.AUTHZ_UNKNOWN_PERMISSION_KEY, f"unknown permission key: {key}")
 
     async def check_permission(
         principal: Annotated[Principal, Depends(get_principal)],
     ) -> Principal:
         """Return the principal, or 403 missing_permission naming the key."""
         if not principal.has(key):
-            raise Forbidden(
-                "You do not have permission to do this",
-                {"permission": key},
-                code="missing_permission",
-            )
+            raise AppError(error_catalog.AUTHZ_MISSING_PERMISSION, details={"permission": key})
         return principal
 
     check_permission.__openflow_permission__ = key  # pyright: ignore[reportFunctionMemberAccess]

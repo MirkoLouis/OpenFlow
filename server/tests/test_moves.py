@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from openflow.core.authz import load_principal
 from openflow.core.db import session_factory_for, set_org_context
-from openflow.core.errors import AppError, Conflict
+from openflow.core.errors import AppError
 from openflow.repositories import applications as applications_repository
 from openflow.schemas.moves import MoveResult
 from openflow.services import applications as applications_service
@@ -138,7 +138,7 @@ async def test_disallowed_transition_422(
     application_id, _ = await seed_application(owner_engine, jobs_a, "applied")
     client = await login_as("hr_admin")
     response = await move(client, application_id, "ranking")
-    assert (response.status_code, error_code(response)) == (422, "transition_not_allowed")
+    assert (response.status_code, error_code(response)) == (422, "move.transition_not_allowed")
 
 
 async def test_gate_failed_422_with_reasons(
@@ -148,7 +148,7 @@ async def test_gate_failed_422_with_reasons(
     application_id, _ = await seed_application(owner_engine, jobs_a, "initial_eval")
     client = await login_as("hr_admin")
     response = await move(client, application_id, "assessment")
-    assert (response.status_code, error_code(response)) == (422, "gate_failed")
+    assert (response.status_code, error_code(response)) == (422, "move.gate_failed")
     assert response.json()["error"]["details"]["reasons"] == [
         "No submissions for form 'deped_qs_eval'"
     ]
@@ -177,10 +177,10 @@ async def test_reject_needs_reason_and_permission(
     application_id, _ = await seed_application(owner_engine, jobs_a, "applied")
     evaluator = await login_as("evaluator")
     denied = await move(evaluator, application_id, "not_selected", reason="No")
-    assert (denied.status_code, error_code(denied)) == (403, "missing_permission")
+    assert (denied.status_code, error_code(denied)) == (403, "authz.missing_permission")
     recruiter = await login_as("recruiter")
     blank = await move(recruiter, application_id, "not_selected", reason="   ")
-    assert (blank.status_code, error_code(blank)) == (422, "reason_required")
+    assert (blank.status_code, error_code(blank)) == (422, "move.reason_required")
     accepted = await move(recruiter, application_id, "not_selected", reason="Not qualified")
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["to_stage"] == "not_selected"
@@ -203,7 +203,7 @@ async def test_stage_role_not_allowed_403(
     application_id, _ = await seed_application(owner_engine, jobs_a, "initial_eval")
     client = await login_as("recruiter")
     response = await move(client, application_id, "assessment")
-    assert (response.status_code, error_code(response)) == (403, "stage_role_not_allowed")
+    assert (response.status_code, error_code(response)) == (403, "authz.stage_role_not_allowed")
 
 
 async def test_out_of_scope_403(
@@ -213,7 +213,7 @@ async def test_out_of_scope_403(
     application_id, _ = await seed_application(owner_engine, jobs_a, "applied", tech=True)
     client = await login_as("hiring_manager")
     response = await move(client, application_id, "app_review")
-    assert (response.status_code, error_code(response)) == (403, "out_of_scope")
+    assert (response.status_code, error_code(response)) == (403, "authz.out_of_scope")
 
 
 async def test_other_org_application_404(
@@ -223,7 +223,7 @@ async def test_other_org_application_404(
     application_id, _ = await seed_application(owner_engine, jobs_b, "applied")
     client = await login_as("hr_admin")
     response = await move(client, application_id, "initial_eval")
-    assert (response.status_code, error_code(response)) == (404, "not_found")
+    assert (response.status_code, error_code(response)) == (404, "resource.not_found")
 
 
 async def test_view_scope_checked_before_version(
@@ -233,7 +233,7 @@ async def test_view_scope_checked_before_version(
     application_id, _ = await seed_application(owner_engine, jobs_a, "applied", tech=True)
     client = await login_as("evaluator")
     response = await move(client, application_id, "app_review", version=99)
-    assert (response.status_code, error_code(response)) == (403, "out_of_scope")
+    assert (response.status_code, error_code(response)) == (403, "authz.out_of_scope")
 
 
 async def test_out_of_scope_mover_does_not_lock_the_application(
@@ -253,7 +253,10 @@ async def test_out_of_scope_mover_does_not_lock_the_application(
         done, _ = await asyncio.wait({request}, timeout=3)
         # It must finish (403) without waiting for the lock held above.
         assert done, "the out-of-scope request blocked on the row lock"
-    assert (request.result().status_code, error_code(request.result())) == (403, "out_of_scope")
+    assert (request.result().status_code, error_code(request.result())) == (
+        403,
+        "authz.out_of_scope",
+    )
 
 
 async def test_stale_version_409(
@@ -263,7 +266,7 @@ async def test_stale_version_409(
     application_id, _ = await seed_application(owner_engine, jobs_a, "waitlist")
     client = await login_as("recruiter")
     response = await move(client, application_id, "ranking", version=7)
-    assert (response.status_code, error_code(response)) == (409, "version_conflict")
+    assert (response.status_code, error_code(response)) == (409, "move.version_conflict")
     assert await stage_and_version(owner_engine, jobs_a.org_id, application_id) == ("waitlist", 1)
 
 
@@ -274,12 +277,12 @@ async def test_override_gate_requires_permission_and_reason(
     application_id, _ = await seed_application(owner_engine, jobs_a, "assessment")
     recruiter = await login_as("recruiter")
     denied = await move(recruiter, application_id, "ranking", override_gate=True, reason="Ok")
-    assert (denied.status_code, error_code(denied)) == (403, "missing_permission")
+    assert (denied.status_code, error_code(denied)) == (403, "authz.missing_permission")
     hr_admin = await login_as("hr_admin")
     blank = await move(hr_admin, application_id, "ranking", override_gate=True, reason=" ")
-    assert (blank.status_code, error_code(blank)) == (422, "override_reason_required")
+    assert (blank.status_code, error_code(blank)) == (422, "move.override_reason_required")
     missing = await move(hr_admin, application_id, "ranking", override_gate=True)
-    assert (missing.status_code, error_code(missing)) == (422, "override_reason_required")
+    assert (missing.status_code, error_code(missing)) == (422, "move.override_reason_required")
 
 
 async def test_override_gate_recorded(
@@ -343,7 +346,7 @@ async def test_move_from_terminal_rejected(
     application_id, _ = await seed_application(owner_engine, jobs_a, "hired")
     client = await login_as("hr_admin")
     response = await move(client, application_id, "ranking")
-    assert (response.status_code, error_code(response)) == (422, "transition_not_allowed")
+    assert (response.status_code, error_code(response)) == (422, "move.transition_not_allowed")
 
 
 async def test_allowed_moves_for_filters_and_flags_gate(
@@ -400,7 +403,7 @@ async def test_move_from_rejected_or_withdrawn_is_not_allowed(
     client = await login_as("hr_admin")
     for target in ("applied", "initial_eval", "hired"):
         response = await move(client, application_id, target)
-        assert (response.status_code, error_code(response)) == (422, "transition_not_allowed")
+        assert (response.status_code, error_code(response)) == (422, "move.transition_not_allowed")
 
 
 async def test_move_to_hired_evaluates_the_gate_of_the_gated_stage(
@@ -444,7 +447,7 @@ async def test_move_to_hired_evaluates_the_gate_of_the_gated_stage(
                 expected_version=1,
                 reason=None,
             )
-    assert raised.value.code == "gate_failed"
+    assert raised.value.code == "move.gate_failed"
     assert await stage_and_version(owner_engine, jobs_a.org_id, application_id) == (
         "appointment",
         1,
@@ -461,7 +464,7 @@ async def test_order_stale_version_before_disallowed_transition(
     application_id, _ = await seed_application(owner_engine, jobs_a, "applied")
     client = await login_as("hr_admin")
     response = await move(client, application_id, "ranking", version=9)
-    assert (response.status_code, error_code(response)) == (409, "version_conflict")
+    assert (response.status_code, error_code(response)) == (409, "move.version_conflict")
 
 
 async def test_order_disallowed_transition_before_missing_permission(
@@ -471,7 +474,7 @@ async def test_order_disallowed_transition_before_missing_permission(
     application_id, _ = await seed_application(owner_engine, jobs_a, "applied")
     client = await login_as("viewer")
     response = await move(client, application_id, "ranking")
-    assert (response.status_code, error_code(response)) == (422, "transition_not_allowed")
+    assert (response.status_code, error_code(response)) == (422, "move.transition_not_allowed")
 
 
 async def test_order_missing_permission_before_stage_role(
@@ -481,7 +484,7 @@ async def test_order_missing_permission_before_stage_role(
     application_id, _ = await seed_application(owner_engine, jobs_a, "initial_eval")
     client = await login_as("viewer")
     response = await move(client, application_id, "assessment")
-    assert (response.status_code, error_code(response)) == (403, "missing_permission")
+    assert (response.status_code, error_code(response)) == (403, "authz.missing_permission")
 
 
 async def test_order_target_scope_before_stage_role(
@@ -492,7 +495,7 @@ async def test_order_target_scope_before_stage_role(
     application_id, _ = await seed_application(owner_engine, jobs_a, "interview_loop", tech=True)
     client = await login_as("recruiter")
     response = await move(client, application_id, "debrief")
-    assert (response.status_code, error_code(response)) == (403, "out_of_scope")
+    assert (response.status_code, error_code(response)) == (403, "authz.out_of_scope")
 
 
 async def test_order_gate_failure_before_override_permission(
@@ -502,7 +505,7 @@ async def test_order_gate_failure_before_override_permission(
     application_id, _ = await seed_application(owner_engine, jobs_a, "assessment")
     client = await login_as("recruiter")
     response = await move(client, application_id, "ranking")
-    assert (response.status_code, error_code(response)) == (422, "gate_failed")
+    assert (response.status_code, error_code(response)) == (422, "move.gate_failed")
 
 
 async def test_order_reject_permission_before_reason(
@@ -512,7 +515,7 @@ async def test_order_reject_permission_before_reason(
     application_id, _ = await seed_application(owner_engine, jobs_a, "applied")
     client = await login_as("evaluator")
     response = await move(client, application_id, "not_selected", reason="  ")
-    assert (response.status_code, error_code(response)) == (403, "missing_permission")
+    assert (response.status_code, error_code(response)) == (403, "authz.missing_permission")
 
 
 async def test_order_stage_role_before_reject_reason(
@@ -522,7 +525,7 @@ async def test_order_stage_role_before_reject_reason(
     application_id, _ = await seed_application(owner_engine, jobs_a, "initial_eval")
     client = await login_as("recruiter")
     response = await move(client, application_id, "not_selected")
-    assert (response.status_code, error_code(response)) == (403, "stage_role_not_allowed")
+    assert (response.status_code, error_code(response)) == (403, "authz.stage_role_not_allowed")
 
 
 async def test_concurrent_moves_one_wins(
@@ -580,8 +583,9 @@ async def test_concurrent_moves_one_wins(
     await first_holds_lock.wait()
     second = asyncio.create_task(attempt(False))
     results = await asyncio.gather(first, second, return_exceptions=True)
-    assert sorted(type(r).__name__ for r in results) == ["Conflict", "MoveResult"]
-    assert isinstance(results[1], Conflict)
+    assert isinstance(results[0], MoveResult)
+    # The second session lost the race on the row version.
+    assert isinstance(results[1], AppError) and results[1].code == "move.version_conflict"
     assert await transition_count(owner_engine, jobs_a.org_id, application_id) == 2
 
 

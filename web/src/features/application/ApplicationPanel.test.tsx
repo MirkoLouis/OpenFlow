@@ -56,14 +56,14 @@ describe("ApplicationPanel", () => {
         expect(within(other).getByLabelText("Notes")).toHaveValue("Other notes");
     });
 
-    it("saves the own submission and maps invalid_submission field errors", async () => {
+    it("saves the own submission and maps submission.invalid field errors", async () => {
         const spy = mockFetchRoutes({
             "GET /api/auth/me": { status: 200, body: meFixture(["evaluation.submit"]) },
             "GET /api/applications/app-1": { status: 200, body: applicationFixture },
             "GET /api/applications/app-1/submissions": { status: 200, body: [] },
             "POST /api/applications/app-1/submissions": {
                 status: 422,
-                body: errorBody("invalid_submission", {
+                body: errorBody("submission.invalid", {
                     fields: [{ path: "notes", message: "is too long" }],
                 }),
             },
@@ -144,7 +144,7 @@ describe("ApplicationPanel", () => {
             "GET /api/applications/app-1": { status: 200, body: applicationFixture },
             "GET /api/applications/app-1/submissions": {
                 status: 403,
-                body: errorBody("missing_permission"),
+                body: errorBody("authz.missing_permission"),
             },
         });
         renderWithProviders(routes, PATH);
@@ -155,7 +155,7 @@ describe("ApplicationPanel", () => {
     it("renders the error state", async () => {
         mockFetchRoutes({
             "GET /api/auth/me": { status: 200, body: meFixture() },
-            "GET /api/applications/app-1": { status: 404, body: errorBody("not_found") },
+            "GET /api/applications/app-1": { status: 404, body: errorBody("resource.not_found") },
         });
         renderWithProviders(routes, PATH);
         expect(await screen.findByRole("alert")).toHaveTextContent(

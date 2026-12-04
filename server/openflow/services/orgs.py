@@ -8,9 +8,9 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from openflow.core import audit
+from openflow.core import audit, error_catalog
 from openflow.core.db import set_org_context, violated_constraint
-from openflow.core.errors import Conflict, ValidationFailed
+from openflow.core.errors import AppError
 from openflow.core.security import hash_password
 from openflow.repositories import orgs as orgs_repository
 from openflow.repositories import roles as roles_repository
@@ -22,10 +22,10 @@ SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SLUG_MAX_LENGTH = 63
 PASSWORD_MIN_LENGTH = 8
 
-# Unique constraint name -> (conflict code, message); the global unique indexes ignore RLS.
+# Unique constraint name -> conflict spec; the global unique indexes ignore RLS.
 UNIQUE_CONFLICTS = {
-    "orgs_slug_key": ("slug_taken", "That organization slug is already taken"),
-    "users_email_key": ("email_taken", "That email address is already registered"),
+    "orgs_slug_key": error_catalog.ORG_SLUG_TAKEN,
+    "users_email_key": error_catalog.ORG_EMAIL_TAKEN,
 }
 
 
@@ -43,31 +43,31 @@ def new_org_id() -> UUID:
 
 
 def require_password_length(password: str) -> None:
-    """Raise ValidationFailed when the password is shorter than the minimum."""
+    """Raise org.password_too_short when the password is shorter than the minimum."""
     if len(password) < PASSWORD_MIN_LENGTH:
-        raise ValidationFailed(f"Password must be at least {PASSWORD_MIN_LENGTH} characters")
+        raise AppError(
+            error_catalog.ORG_PASSWORD_TOO_SHORT,
+            f"Password must be at least {PASSWORD_MIN_LENGTH} characters",
+        )
 
 
 def validate_org_input(name: str, slug: str, owner_email: str, owner_password: str) -> None:
-    """Raise ValidationFailed for a bad name, slug, email or password."""
+    """Raise the org.invalid_* error for a bad name, slug or email, then check the password."""
     if not name:
-        raise ValidationFailed("Organization name must not be empty")
+        raise AppError(error_catalog.ORG_INVALID_NAME)
     if len(slug) > SLUG_MAX_LENGTH or not SLUG_PATTERN.fullmatch(slug):
-        raise ValidationFailed(
-            "Slug must be lowercase letters, digits and single hyphens (max 63 characters)"
-        )
+        raise AppError(error_catalog.ORG_INVALID_SLUG)
     if "@" not in owner_email.strip("@"):
-        raise ValidationFailed("Owner email address is not valid")
+        raise AppError(error_catalog.ORG_INVALID_EMAIL)
     require_password_length(owner_password)
 
 
-def conflict_for(error: IntegrityError) -> Conflict | None:
-    """Map a unique-constraint violation to its Conflict, or None for other integrity errors."""
-    known = UNIQUE_CONFLICTS.get(violated_constraint(error) or "")
-    if known is None:
+def conflict_for(error: IntegrityError) -> AppError | None:
+    """Map a unique-constraint violation to its conflict error, or None for other errors."""
+    spec = UNIQUE_CONFLICTS.get(violated_constraint(error) or "")
+    if spec is None:
         return None
-    code, message = known
-    return Conflict(message, code=code)
+    return AppError(spec)
 
 
 async def insert_org_rows(

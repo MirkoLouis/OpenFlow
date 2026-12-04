@@ -35,7 +35,7 @@ async def test_duplicate_candidate_email_409_with_id(login_as: LoginAs) -> None:
     client = await login_as("recruiter")
     first = (await create_candidate(client, "Ann@X.test")).json()
     second = await create_candidate(client, "ann@x.TEST")
-    assert (second.status_code, error_code(second)) == (409, "duplicate_candidate")
+    assert (second.status_code, error_code(second)) == (409, "candidate.duplicate")
     assert second.json()["error"]["details"]["candidate_id"] == first["id"]
 
 
@@ -49,7 +49,7 @@ async def test_same_email_allowed_in_other_org(login_as: LoginAs, org_users: Org
 async def test_viewer_cannot_create_candidate(login_as: LoginAs) -> None:
     """viewer lacks candidate.create."""
     response = await create_candidate(await login_as("viewer"))
-    assert (response.status_code, error_code(response)) == (403, "missing_permission")
+    assert (response.status_code, error_code(response)) == (403, "authz.missing_permission")
 
 
 async def attach_candidate_to_deped_job(
@@ -94,7 +94,7 @@ async def test_candidate_view_assigned_scope(
     candidate_id = (await create_candidate(await login_as("recruiter"))).json()["id"]
     evaluator = await login_as("evaluator")
     outside = await evaluator.get(f"/api/candidates/{candidate_id}")
-    assert (outside.status_code, error_code(outside)) == (403, "out_of_scope")
+    assert (outside.status_code, error_code(outside)) == (403, "authz.out_of_scope")
     await attach_candidate_to_deped_job(owner_engine, jobs_a, candidate_id)
     assert (await evaluator.get(f"/api/candidates/{candidate_id}")).status_code == 200
 
@@ -103,7 +103,7 @@ async def test_other_org_candidate_is_404(login_as: LoginAs) -> None:
     """Another org's candidate is invisible."""
     candidate_id = (await create_candidate(await login_as("recruiter", org="b"))).json()["id"]
     response = await (await login_as("owner")).get(f"/api/candidates/{candidate_id}")
-    assert (response.status_code, error_code(response)) == (404, "not_found")
+    assert (response.status_code, error_code(response)) == (404, "resource.not_found")
 
 
 async def test_candidate_view_own_scope(
@@ -114,6 +114,6 @@ async def test_candidate_view_own_scope(
     owner_made = (await create_candidate(await login_as("owner"))).json()["id"]
     recruiter = await login_as("recruiter")
     outside = await recruiter.get(f"/api/candidates/{owner_made}")
-    assert (outside.status_code, error_code(outside)) == (403, "out_of_scope")
+    assert (outside.status_code, error_code(outside)) == (403, "authz.out_of_scope")
     own = (await create_candidate(recruiter, email="mine@x.test")).json()["id"]
     assert (await recruiter.get(f"/api/candidates/{own}")).status_code == 200

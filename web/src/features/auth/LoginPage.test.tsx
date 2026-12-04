@@ -36,7 +36,7 @@ describe("LoginPage", () => {
     it("LoginPage shows invalid credentials message", async () => {
         mockFetch({
             status: 401,
-            body: { error: { code: "invalid_credentials", message: "bad", details: null } },
+            body: { error: { code: "auth.invalid_credentials", message: "bad", details: null } },
         });
         renderLogin();
         await submitCredentials("a@b.test", "wrong-password");
@@ -58,7 +58,9 @@ describe("LoginPage", () => {
     it("LoginPage shows the rate limit message on 429", async () => {
         mockFetch({
             status: 429,
-            body: { error: { code: "too_many_attempts", message: "slow down", details: null } },
+            body: {
+                error: { code: "auth.too_many_attempts", message: "slow down", details: null },
+            },
         });
         renderLogin();
         await submitCredentials("a@b.test", "secret");
@@ -70,7 +72,9 @@ describe("LoginPage", () => {
     it("LoginPage shows the rate limit message for any 429 code", async () => {
         mockFetch({
             status: 429,
-            body: { error: { code: "rate_limited", message: "slow down", details: null } },
+            body: {
+                error: { code: "http.too_many_requests", message: "slow down", details: null },
+            },
         });
         renderLogin();
         await submitCredentials("a@b.test", "secret");

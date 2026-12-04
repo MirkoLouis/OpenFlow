@@ -10,7 +10,7 @@ import { ScoreWidget } from "./widgets/ScoreWidget";
 import { SelectWidget } from "./widgets/SelectWidget";
 import { TextWidget } from "./widgets/TextWidget";
 
-// A field error reported by the server (invalid_submission details.fields).
+// A field error reported by the server (submission.invalid details.fields).
 export interface ServerFieldError {
     path: string;
     message: string;

@@ -4,6 +4,7 @@ import { useForm } from "react-hook-form";
 import { useNavigate, useSearchParams } from "react-router";
 import { z } from "zod";
 import { ApiError } from "../../lib/apiClient";
+import { ERROR_CODES } from "../../lib/apiErrors";
 import { ME_QUERY_KEY, login } from "./authApi";
 import { resolveNextPath } from "./nextPath";
 
@@ -16,7 +17,7 @@ type LoginFormValues = z.infer<typeof loginFormSchema>;
 
 // Maps a failed login to the message shown to the user.
 function describeLoginError(error: unknown): string {
-    if (error instanceof ApiError && error.code === "invalid_credentials") {
+    if (error instanceof ApiError && error.code === ERROR_CODES.authInvalidCredentials) {
         return "Wrong email or password.";
     }
     // Any 429 is rate limiting, whatever code the server attaches.

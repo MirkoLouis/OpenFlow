@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from openflow.cli import app
 from openflow.core.db import set_org_context
-from openflow.core.errors import Conflict, ValidationFailed
+from openflow.core.errors import AppError
 from openflow.core.permissions import REGISTRY
 from openflow.core.security import hash_password, verify_password
 from openflow.repositories import pipelines as pipelines_repository
@@ -220,9 +220,9 @@ async def test_create_org_duplicate_is_atomic(
     # Pin the second org id so its (RLS-hidden) rows can be counted afterwards.
     second_id = uuid.uuid4()
     monkeypatch.setattr(orgs_service, "new_org_id", lambda: second_id)
-    with pytest.raises(Conflict) as raised:
+    with pytest.raises(AppError) as raised:
         await make_org(owner_session, slug="org-a", email="b@x.test")
-    assert raised.value.code == "slug_taken"
+    assert raised.value.code == "org.slug_taken"
     # Nothing of the failed attempt remains, and the first org is untouched.
     for table in COUNTED_TABLES:
         assert await count_rows(owner_session, second_id, table) == 0, table
@@ -261,9 +261,9 @@ async def test_create_org_duplicate_email_other_slug(
     first = await make_org(owner_session)
     second_id = uuid.uuid4()
     monkeypatch.setattr(orgs_service, "new_org_id", lambda: second_id)
-    with pytest.raises(Conflict) as raised:
+    with pytest.raises(AppError) as raised:
         await make_org(owner_session, slug="org-b", email="A@X.test")
-    assert raised.value.code == "email_taken"
+    assert raised.value.code == "org.email_taken"
     assert raised.value.status == 409
     assert await count_rows(owner_session, first.org_id, "users") == 1
     assert await count_rows(owner_session, second_id, "orgs") == 0
@@ -294,7 +294,7 @@ async def test_create_org_validates_input(
         "email": "a@x.test",
         "password": "correct horse",
     } | overrides
-    with pytest.raises(ValidationFailed) as raised:
+    with pytest.raises(AppError) as raised:
         await create_org(
             owner_session,
             name=arguments["name"],
@@ -303,6 +303,13 @@ async def test_create_org_validates_input(
             owner_password=arguments["password"],
             owner_display_name="A",
         )
+    expected = {
+        "slug": "org.invalid_slug",
+        "name": "org.invalid_name",
+        "email": "org.invalid_email",
+        "password": "org.password_too_short",
+    }
+    assert raised.value.code == expected[fragment]
     assert fragment in raised.value.message.lower()
 
 
@@ -325,7 +332,7 @@ def test_cli_create_org(cli_database_env: None) -> None:
     assert UUID(result.stdout.strip().splitlines()[-1]).version == 7
 
 
-def test_cli_create_org_duplicate_exits_one(cli_database_env: None) -> None:
+def test_cli_create_org_duplicate_exits_conflict(cli_database_env: None) -> None:
     arguments = ["create-org", "--name", "X", "--slug", "dup", "--owner-email", "dup@x.test"]
     runner = CliRunner()
     first = runner.invoke(app, arguments, input="pw-long-enough\npw-long-enough\n")
@@ -335,7 +342,7 @@ def test_cli_create_org_duplicate_exits_one(cli_database_env: None) -> None:
         [*arguments[:-1], "other@x.test"],
         input="pw-long-enough\npw-long-enough\n",
     )
-    assert second.exit_code == 1
+    assert second.exit_code == 5
     assert "slug" in second.stderr.lower()
     assert "Traceback" not in second.output
 
@@ -351,10 +358,10 @@ def test_cli_requires_migration_database_url(monkeypatch: pytest.MonkeyPatch) ->
     assert "MIGRATION_DATABASE_URL" in result.stderr
 
 
-def test_cli_unreachable_database_exits_one_without_traceback(
+def test_cli_unreachable_database_exits_dependency_without_traceback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An unexpected failure (database down) is one stderr line and exit 1."""
+    """A database that is down is one stderr line and exit 6 (dependency)."""
     monkeypatch.setenv(
         "MIGRATION_DATABASE_URL", "postgresql+psycopg://u:p@127.0.0.1:1/openflow_test"
     )
@@ -363,7 +370,9 @@ def test_cli_unreachable_database_exits_one_without_traceback(
         ["create-org", "--name", "X", "--slug", "x", "--owner-email", "x@x.test"],
         input="pw-long-enough\npw-long-enough\n",
     )
-    assert result.exit_code == 1
-    assert result.stderr.startswith("Error:")
-    assert len(result.stderr.strip().splitlines()) == 1
-    assert "Traceback" not in result.output
+    assert result.exit_code == 6
+    assert result.stderr.startswith("Error [dependency.database_unavailable]:")
+    # One human line; the JSON log line (with the traceback) follows it on stderr.
+    error_lines = [line for line in result.stderr.splitlines() if line.startswith("Error [")]
+    assert len(error_lines) == 1
+    assert "Traceback" not in error_lines[0] and "Traceback" not in result.stdout

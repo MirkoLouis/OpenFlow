@@ -1,0 +1,301 @@
+"""The error catalog: every error code the app can raise, declared once as an ErrorSpec."""
+
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Any, Literal
+
+ErrorKind = Literal[
+    "validation", "not_found", "permission", "conflict", "internal", "dependency", "rate_limited"
+]
+
+# Dotted <area>.<name>, lower snake case on both sides.
+CODE_PATTERN = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+# Kinds whose errors are worth retrying unless the spec says otherwise.
+RETRYABLE_KINDS = frozenset({"dependency", "rate_limited"})
+# The areas (spec.module values) errors belong to; a new area is declared here first.
+AREAS = frozenset(
+    {
+        "application",
+        "auth",
+        "authz",
+        "board",
+        "candidate",
+        "config",
+        "demo",
+        "dependency",
+        "http",
+        "internal",
+        "job",
+        "move",
+        "org",
+        "pipeline",
+        "request",
+        "resource",
+        "role",
+        "submission",
+    }
+)
+
+
+@dataclass(frozen=True)
+class ErrorSpec:
+    """One registered error: stable code, kind, HTTP status, default message, owning module."""
+
+    code: str
+    kind: ErrorKind
+    http_status: int
+    message: str
+    module: str
+    retryable: bool | None = None
+
+    def __post_init__(self) -> None:
+        """Validate the code pattern and resolve retryable from the kind when unset."""
+        if not CODE_PATTERN.fullmatch(self.code):
+            raise ValueError(f"error code must look like 'area.name': {self.code!r}")
+        # Frozen dataclass: write the resolved value through object.__setattr__.
+        if self.retryable is None:
+            object.__setattr__(self, "retryable", self.kind in RETRYABLE_KINDS)
+
+
+def build_catalog(candidates: Iterable[Any]) -> Mapping[str, ErrorSpec]:
+    """Index the ErrorSpec instances by code; a duplicate code raises."""
+    catalog: dict[str, ErrorSpec] = {}
+    # Non-spec values (imports, helpers) are skipped.
+    for candidate in candidates:
+        if not isinstance(candidate, ErrorSpec):
+            continue
+        if candidate.code in catalog:
+            raise ValueError(f"duplicate error code: {candidate.code}")
+        catalog[candidate.code] = candidate
+    return MappingProxyType(catalog)
+
+
+# --- authentication and authorization ---
+AUTH_NOT_AUTHENTICATED = ErrorSpec(
+    "auth.not_authenticated", "permission", 401, "Authentication required", "auth"
+)
+AUTH_INVALID_CREDENTIALS = ErrorSpec(
+    "auth.invalid_credentials", "permission", 401, "Invalid email or password", "auth"
+)
+AUTH_TOO_MANY_ATTEMPTS = ErrorSpec(
+    "auth.too_many_attempts",
+    "rate_limited",
+    429,
+    "Too many failed attempts, try again later",
+    "auth",
+)
+AUTHZ_MISSING_PERMISSION = ErrorSpec(
+    "authz.missing_permission", "permission", 403, "You do not have permission to do this", "authz"
+)
+AUTHZ_OUT_OF_SCOPE = ErrorSpec(
+    "authz.out_of_scope", "permission", 403, "This resource is outside your scope", "authz"
+)
+AUTHZ_STAGE_ROLE_NOT_ALLOWED = ErrorSpec(
+    "authz.stage_role_not_allowed",
+    "permission",
+    403,
+    "Your role may not do this at this stage",
+    "authz",
+)
+AUTHZ_UNKNOWN_PERMISSION_KEY = ErrorSpec(
+    "authz.unknown_permission_key", "internal", 500, "Unknown permission key", "authz"
+)
+
+# --- requests and generic resources ---
+REQUEST_BAD_ORIGIN = ErrorSpec(
+    "request.bad_origin", "permission", 403, "Request origin is not allowed", "request"
+)
+REQUEST_VALIDATION_ERROR = ErrorSpec(
+    "request.validation_error", "validation", 422, "Request validation failed", "request"
+)
+RESOURCE_NOT_FOUND = ErrorSpec("resource.not_found", "not_found", 404, "Not found", "resource")
+
+# --- moving applications ---
+MOVE_GATE_FAILED = ErrorSpec(
+    "move.gate_failed", "validation", 422, "The gate for this stage is not satisfied", "move"
+)
+MOVE_VERSION_CONFLICT = ErrorSpec(
+    "move.version_conflict", "conflict", 409, "The application was changed by someone else", "move"
+)
+MOVE_TRANSITION_NOT_ALLOWED = ErrorSpec(
+    "move.transition_not_allowed",
+    "validation",
+    422,
+    "This move is not allowed from the current stage",
+    "move",
+)
+MOVE_OVERRIDE_REASON_REQUIRED = ErrorSpec(
+    "move.override_reason_required",
+    "validation",
+    422,
+    "Overriding a failed gate needs a reason",
+    "move",
+)
+MOVE_REASON_REQUIRED = ErrorSpec(
+    "move.reason_required", "validation", 422, "Rejecting an application needs a reason", "move"
+)
+
+# --- form submissions ---
+SUBMISSION_INVALID = ErrorSpec(
+    "submission.invalid", "validation", 422, "The submission does not match the form", "submission"
+)
+SUBMISSION_STAGE_HAS_NO_FORM = ErrorSpec(
+    "submission.stage_has_no_form",
+    "validation",
+    422,
+    "This stage has no form to submit",
+    "submission",
+)
+SUBMISSION_STAGE_NOT_CURRENT = ErrorSpec(
+    "submission.stage_not_current",
+    "validation",
+    422,
+    "Forms can only be submitted for the current stage",
+    "submission",
+)
+
+# --- jobs, applications, candidates ---
+JOB_UNKNOWN_PIPELINE_VERSION = ErrorSpec(
+    "job.unknown_pipeline_version", "validation", 422, "The pipeline version does not exist", "job"
+)
+JOB_INVALID_STATUS_TRANSITION = ErrorSpec(
+    "job.invalid_status_transition",
+    "validation",
+    422,
+    "This job status change is not allowed",
+    "job",
+)
+JOB_INVALID_SCHEDULE = ErrorSpec(
+    "job.invalid_schedule", "validation", 422, "closes_at must not be before opens_at", "job"
+)
+JOB_UNKNOWN_USERS = ErrorSpec(
+    "job.unknown_users", "validation", 422, "Some users do not exist in this organization", "job"
+)
+APPLICATION_JOB_NOT_OPEN = ErrorSpec(
+    "application.job_not_open", "validation", 422, "Applications need an open job", "application"
+)
+APPLICATION_DUPLICATE = ErrorSpec(
+    "application.duplicate",
+    "conflict",
+    409,
+    "This candidate already applied to this job",
+    "application",
+)
+CANDIDATE_DUPLICATE = ErrorSpec(
+    "candidate.duplicate",
+    "conflict",
+    409,
+    "A candidate with this email already exists",
+    "candidate",
+)
+
+# --- roles, organizations, demo data, pipelines ---
+ROLE_LAST_OWNER = ErrorSpec(
+    "role.last_owner",
+    "conflict",
+    409,
+    "An organization must keep at least one active owner",
+    "role",
+)
+ROLE_SELF_LOCKOUT = ErrorSpec(
+    "role.self_lockout",
+    "conflict",
+    409,
+    "You cannot remove your own ability to manage roles",
+    "role",
+)
+ORG_INVALID_NAME = ErrorSpec(
+    "org.invalid_name", "validation", 422, "Organization name must not be empty", "org"
+)
+ORG_INVALID_SLUG = ErrorSpec(
+    "org.invalid_slug",
+    "validation",
+    422,
+    "Slug must be lowercase letters, digits and single hyphens (max 63 characters)",
+    "org",
+)
+ORG_INVALID_EMAIL = ErrorSpec(
+    "org.invalid_email", "validation", 422, "Owner email address is not valid", "org"
+)
+ORG_PASSWORD_TOO_SHORT = ErrorSpec(
+    "org.password_too_short", "validation", 422, "Password is too short", "org"
+)
+ORG_SLUG_TAKEN = ErrorSpec(
+    "org.slug_taken", "conflict", 409, "That organization slug is already taken", "org"
+)
+ORG_EMAIL_TAKEN = ErrorSpec(
+    "org.email_taken", "conflict", 409, "That email address is already registered", "org"
+)
+DEMO_EXISTS = ErrorSpec(
+    "demo.exists", "conflict", 409, "Demo data already exists; seed-demo only runs once", "demo"
+)
+PIPELINE_SEED_INVALID = ErrorSpec(
+    "pipeline.seed_invalid", "internal", 500, "A shipped pipeline seed is invalid", "pipeline"
+)
+
+# --- board ---
+# A data problem (an application filed under a stage its pinned pipeline lacks): the request
+# still succeeds, the card is skipped and this is logged.
+BOARD_UNKNOWN_STAGE = ErrorSpec(
+    "board.unknown_stage",
+    "internal",
+    500,
+    "An application sits on a stage its pipeline does not define",
+    "board",
+)
+
+# --- infrastructure ---
+CONFIG_MISSING_SETTING = ErrorSpec(
+    "config.missing_setting", "internal", 500, "A required setting is missing", "config"
+)
+INTERNAL_UNEXPECTED = ErrorSpec(
+    "internal.unexpected", "internal", 500, "Internal server error", "internal"
+)
+DEPENDENCY_DATABASE_UNAVAILABLE = ErrorSpec(
+    "dependency.database_unavailable", "dependency", 503, "Database unavailable", "dependency"
+)
+
+# 503 for both: the request may succeed unchanged when retried.
+DEPENDENCY_DATABASE_CONFLICT = ErrorSpec(
+    "dependency.database_conflict",
+    "dependency",
+    503,
+    "The database rolled the request back (deadlock or serialization failure)",
+    "dependency",
+)
+DEPENDENCY_DATABASE_TIMEOUT = ErrorSpec(
+    "dependency.database_timeout",
+    "dependency",
+    503,
+    "The database did not answer in time",
+    "dependency",
+)
+
+# --- plain HTTP status errors raised by Starlette/FastAPI themselves ---
+HTTP_BAD_REQUEST = ErrorSpec("http.bad_request", "validation", 400, "Bad request", "http")
+HTTP_UNAUTHORIZED = ErrorSpec("http.unauthorized", "permission", 401, "Unauthorized", "http")
+HTTP_FORBIDDEN = ErrorSpec("http.forbidden", "permission", 403, "Forbidden", "http")
+HTTP_NOT_FOUND = ErrorSpec("http.not_found", "not_found", 404, "Not found", "http")
+HTTP_METHOD_NOT_ALLOWED = ErrorSpec(
+    "http.method_not_allowed", "validation", 405, "Method not allowed", "http"
+)
+HTTP_CONFLICT = ErrorSpec("http.conflict", "conflict", 409, "Conflict", "http")
+HTTP_PAYLOAD_TOO_LARGE = ErrorSpec(
+    "http.payload_too_large", "validation", 413, "Payload too large", "http"
+)
+HTTP_UNSUPPORTED_MEDIA_TYPE = ErrorSpec(
+    "http.unsupported_media_type", "validation", 415, "Unsupported media type", "http"
+)
+HTTP_VALIDATION_ERROR = ErrorSpec(
+    "http.validation_error", "validation", 422, "Validation failed", "http"
+)
+HTTP_TOO_MANY_REQUESTS = ErrorSpec(
+    "http.too_many_requests", "rate_limited", 429, "Too many requests", "http"
+)
+# Fallbacks for statuses without a spec of their own; the handler keeps the real status.
+HTTP_ERROR = ErrorSpec("http.error", "validation", 400, "HTTP error", "http")
+HTTP_SERVER_ERROR = ErrorSpec("http.server_error", "internal", 500, "HTTP server error", "http")
+
+CATALOG: Mapping[str, ErrorSpec] = build_catalog(list(globals().values()))

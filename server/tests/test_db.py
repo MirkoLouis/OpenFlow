@@ -7,9 +7,10 @@ import pytest_asyncio
 from fastapi import FastAPI
 from sqlalchemy import text
 
+from openflow.core import error_catalog
 from openflow.core.config import Settings
 from openflow.core.db import DbSession
-from openflow.core.errors import Conflict
+from openflow.core.errors import AppError
 from openflow.main import create_app
 
 
@@ -29,7 +30,7 @@ def build_test_app(settings: Settings) -> FastAPI:
     async def write_then_raise(session: DbSession) -> None:
         """Create a temp table, then fail with an AppError so the transaction rolls back."""
         await session.execute(text("CREATE TEMP TABLE rollback_probe (x int)"))
-        raise Conflict("boom")
+        raise AppError(error_catalog.HTTP_CONFLICT, "boom")
 
     async def probe_exists(session: DbSession) -> dict[str, bool]:
         """Report whether the rollback probe table survived on the pooled connection."""
@@ -61,7 +62,7 @@ async def test_commit_failure_is_reported_not_2xx(test_client: httpx.AsyncClient
     """A failing COMMIT must yield an error-shape response before the 2xx is sent."""
     response = await test_client.get("/api/test/commit-failure")
     assert response.status_code == 500
-    assert response.json()["error"]["code"] == "internal_error"
+    assert response.json()["error"]["code"] == "internal.unexpected"
     assert "traceback" not in response.text.lower()
 
 
@@ -69,7 +70,7 @@ async def test_rollback_on_app_error(test_client: httpx.AsyncClient) -> None:
     """An AppError raised by the route rolls the transaction back and renders its shape."""
     response = await test_client.get("/api/test/write-then-raise")
     assert response.status_code == 409
-    assert response.json()["error"]["code"] == "conflict"
+    assert response.json()["error"]["code"] == "http.conflict"
     # The pooled connection is reused, so a surviving temp table would be visible here.
     probe = await test_client.get("/api/test/probe")
     assert probe.json() == {"exists": False}

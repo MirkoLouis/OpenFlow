@@ -6,9 +6,9 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from openflow.core import audit
+from openflow.core import audit, error_catalog
 from openflow.core.authz import Principal
-from openflow.core.errors import AppError, Conflict, Forbidden, NotFound
+from openflow.core.errors import AppError
 from openflow.engine.definition import GateCondition, PipelineDefinition, StageDefinition
 from openflow.engine.gates import GateResult, evaluate_gate
 from openflow.engine.validate import allowed_targets, forward_targets, gate_forms
@@ -33,13 +33,9 @@ def permission_for_target(to_stage: str) -> str:
     return SYSTEM_STAGE_PERMISSIONS.get(to_stage, MOVE_PERMISSION)
 
 
-def missing_permission(permission: str) -> Forbidden:
+def missing_permission(permission: str) -> AppError:
     """The 403 naming the permission the principal lacks."""
-    return Forbidden(
-        "You do not have permission to do this",
-        {"permission": permission},
-        code="missing_permission",
-    )
+    return AppError(error_catalog.AUTHZ_MISSING_PERMISSION, details={"permission": permission})
 
 
 def find_stage(definition: PipelineDefinition, stage_key: str) -> StageDefinition | None:
@@ -114,10 +110,10 @@ async def authorize_move(
     await scope.assert_application_in_scope(session, principal, permission, application_id)
     if stage_role_allows(principal, definition, from_stage, to_stage):
         return
-    raise Forbidden(
+    raise AppError(
+        error_catalog.AUTHZ_STAGE_ROLE_NOT_ALLOWED,
         "Your role may not move applications out of this stage",
         {"stage": from_stage, "allowed_roles": stage_allowed_roles(definition, from_stage)},
-        code="stage_role_not_allowed",
     )
 
 
@@ -126,17 +122,12 @@ def authorize_gate_override(principal: Principal, reason: str | None) -> None:
     if not principal.has(OVERRIDE_PERMISSION):
         raise missing_permission(OVERRIDE_PERMISSION)
     if not reason:
-        raise AppError("override_reason_required", "Overriding a failed gate needs a reason", 422)
+        raise AppError(error_catalog.MOVE_OVERRIDE_REASON_REQUIRED)
 
 
 def gate_failed(result: GateResult) -> AppError:
     """The 422 carrying the gate's plain-English failure reasons."""
-    return AppError(
-        "gate_failed",
-        "The gate for this stage is not satisfied",
-        422,
-        {"reasons": list(result.failures)},
-    )
+    return AppError(error_catalog.MOVE_GATE_FAILED, details={"reasons": list(result.failures)})
 
 
 async def move_application(
@@ -157,21 +148,17 @@ async def move_application(
     application = await applications_repository.get_application_for_update(session, application_id)
     # Only reachable if the row vanished between the scope check and the lock.
     if application is None:
-        raise NotFound("Application not found")
+        raise AppError(error_catalog.RESOURCE_NOT_FOUND, "Application not found")
     if application.version != expected_version:
-        raise Conflict(
-            "The application was changed by someone else",
-            {"current_version": application.version},
-            code="version_conflict",
+        raise AppError(
+            error_catalog.MOVE_VERSION_CONFLICT, details={"current_version": application.version}
         )
     loaded = await pipelines.get_version(session, application.pipeline_version_id)
     from_stage = application.current_stage_key
     if to_stage not in allowed_targets(loaded.definition, from_stage):
         raise AppError(
-            "transition_not_allowed",
-            "This move is not allowed from the current stage",
-            422,
-            {"from_stage": from_stage, "to_stage": to_stage},
+            error_catalog.MOVE_TRANSITION_NOT_ALLOWED,
+            details={"from_stage": from_stage, "to_stage": to_stage},
         )
     await authorize_move(
         session,
@@ -192,7 +179,7 @@ async def move_application(
         override_gate,
     )
     if to_stage == REJECT_STAGE and not clean_reason:
-        raise AppError("reason_required", "Rejecting an application needs a reason", 422)
+        raise AppError(error_catalog.MOVE_REASON_REQUIRED)
     return await _apply_move(
         session,
         principal,

@@ -103,7 +103,7 @@ async def test_no_cookie_is_401(principal_client: httpx.AsyncClient) -> None:
     """Missing cookie yields 401 not_authenticated."""
     response = await principal_client.get("/api/_test/principal")
     assert response.status_code == 401
-    assert response.json()["error"]["code"] == "not_authenticated"
+    assert response.json()["error"]["code"] == "auth.not_authenticated"
 
 
 async def test_unknown_token_is_401(principal_client: httpx.AsyncClient) -> None:
@@ -111,7 +111,7 @@ async def test_unknown_token_is_401(principal_client: httpx.AsyncClient) -> None
     principal_client.cookies.set(SESSION_COOKIE, "not-a-real-token")
     response = await principal_client.get("/api/_test/principal")
     assert response.status_code == 401
-    assert response.json()["error"]["code"] == "not_authenticated"
+    assert response.json()["error"]["code"] == "auth.not_authenticated"
 
 
 async def test_valid_session_with_permission_is_200(
@@ -162,7 +162,7 @@ async def test_missing_permission_is_403(
     response = await principal_client.get("/api/_test/principal")
     assert response.status_code == 403
     error = response.json()["error"]
-    assert error["code"] == "missing_permission"
+    assert error["code"] == "authz.missing_permission"
     assert error["details"] == {"permission": "job.view"}
 
 
@@ -174,4 +174,4 @@ async def test_expired_session_is_401(
     principal_client.cookies.set(SESSION_COOKIE, token)
     response = await principal_client.get("/api/_test/principal")
     assert response.status_code == 401
-    assert response.json()["error"]["code"] == "not_authenticated"
+    assert response.json()["error"]["code"] == "auth.not_authenticated"

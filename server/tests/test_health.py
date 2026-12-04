@@ -22,15 +22,23 @@ async def test_unknown_route_uses_error_shape(client: httpx.AsyncClient) -> None
     response = await client.get("/api/nope")
     assert response.status_code == 404
     body = response.json()
-    assert body["error"]["code"] == "not_found"
-    assert set(body["error"]) == {"code", "message", "details"}
+    assert body["error"]["code"] == "http.not_found"
+    assert set(body["error"]) == {
+        "code",
+        "message",
+        "details",
+        "kind",
+        "retryable",
+        "origin",
+        "request_id",
+    }
 
 
 async def test_method_not_allowed_uses_error_shape(client: httpx.AsyncClient) -> None:
     """HTTP 405 maps to method_not_allowed in the error envelope."""
     response = await client.post("/api/health")
     assert response.status_code == 405
-    assert response.json()["error"]["code"] == "method_not_allowed"
+    assert response.json()["error"]["code"] == "http.method_not_allowed"
 
 
 async def test_hostile_request_id_is_replaced(client: httpx.AsyncClient) -> None:

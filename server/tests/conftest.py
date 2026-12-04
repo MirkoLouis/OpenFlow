@@ -3,7 +3,7 @@
 import asyncio
 import json
 import os
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import cache
@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from alembic import command
 from openflow.core.config import Settings
 from openflow.core.db import engine_for, session_factory_for, set_org_context
+from openflow.core.logging import configure_logging
 from openflow.core.security import hash_password
 from openflow.main import create_app
 from openflow.repositories import roles as roles_repository
@@ -72,6 +73,7 @@ def test_settings() -> Settings:
         migration_database_url=require_test_database(required_env("TEST_MIGRATION_DATABASE_URL")),
         allowed_origins=["http://testserver"],
         cookie_secure=False,
+        expose_internal_origin=True,
     )
 
 
@@ -149,6 +151,13 @@ async def owner_session(owner_engine: AsyncEngine) -> AsyncIterator[AsyncSession
     async with session_factory_for(owner_engine)() as session:
         yield session
         await session.rollback()
+
+
+@pytest.fixture(autouse=True)
+def restore_logging() -> Iterator[None]:
+    """Point structlog back at stdout after a CLI run configured it for the runner's stderr."""
+    yield
+    configure_logging("INFO")
 
 
 @pytest.fixture

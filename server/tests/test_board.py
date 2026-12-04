@@ -92,7 +92,7 @@ async def test_evaluator_board_only_assigned_jobs(
     assert allowed.status_code == 200
     forbidden = await client.get(f"/api/jobs/{jobs_a.tech_job_id}/board")
     assert forbidden.status_code == 403
-    assert error_code(forbidden) == "out_of_scope"
+    assert error_code(forbidden) == "authz.out_of_scope"
 
 
 async def test_board_unknown_and_other_org_job_is_404(
@@ -103,7 +103,7 @@ async def test_board_unknown_and_other_org_job_is_404(
     assert (await client.get(f"/api/jobs/{uuid4()}/board")).status_code == 404
     other = await client.get(f"/api/jobs/{jobs_b.deped_job_id}/board")
     assert other.status_code == 404
-    assert error_code(other) == "not_found"
+    assert error_code(other) == "resource.not_found"
 
 
 async def test_board_requires_application_view(login_as: LoginAs, jobs_a: SeededJobs) -> None:
@@ -179,7 +179,7 @@ async def test_application_detail_scope_and_visibility(
     evaluator = await login_as("evaluator")
     forbidden = await evaluator.get(f"/api/applications/{tech_id}")
     assert forbidden.status_code == 403
-    assert error_code(forbidden) == "out_of_scope"
+    assert error_code(forbidden) == "authz.out_of_scope"
     recruiter = await login_as("recruiter")
     hidden = await recruiter.get(f"/api/applications/{other_id}")
     assert hidden.status_code == 404
@@ -235,7 +235,10 @@ async def test_board_logs_and_skips_cards_with_unknown_stage(
     assert response.status_code == 200, response.text
     cards = [card["id"] for column in response.json()["columns"] for card in column["applications"]]
     assert cards == [str(good)]
-    unknown = [entry for entry in logs if entry["event"] == "board_card_unknown_stage"]
+    unknown = [entry for entry in logs if entry.get("code") == "board.unknown_stage"]
     assert len(unknown) == 1
-    assert (unknown[0]["log_level"], unknown[0]["stage_key"]) == ("error", "ghost_stage")
+    assert (unknown[0]["event"], unknown[0]["log_level"]) == ("app_error", "error")
+    assert (unknown[0]["kind"], unknown[0]["retryable"]) == ("internal", False)
+    assert unknown[0]["origin_function"] == "openflow.services.board.get_board"
+    assert unknown[0]["stage_key"] == "ghost_stage"
     assert unknown[0]["application_id"] == str(bad)

@@ -7,17 +7,79 @@ describe("apiClient", () => {
         mockFetch({
             status: 422,
             body: {
-                error: { code: "gate_failed", message: "Gate failed", details: { reasons: ["x"] } },
+                error: {
+                    code: "move.gate_failed",
+                    message: "Gate failed",
+                    details: { reasons: ["x"] },
+                },
             },
         });
         const failure = apiClient.post("/api/x", {});
         await expect(failure).rejects.toBeInstanceOf(ApiError);
         await expect(failure).rejects.toMatchObject({
             status: 422,
-            code: "gate_failed",
+            code: "move.gate_failed",
             message: "Gate failed",
             details: { reasons: ["x"] },
         });
+    });
+
+    it("parses kind, retryable, origin and request id from the envelope", async () => {
+        mockFetch({
+            status: 503,
+            body: {
+                error: {
+                    code: "dependency.database_unavailable",
+                    message: "Database unavailable",
+                    details: null,
+                    kind: "dependency",
+                    retryable: true,
+                    origin: { module: "core.db", function: null },
+                    request_id: "req-1",
+                },
+            },
+        });
+        await expect(apiClient.get("/api/x")).rejects.toMatchObject({
+            status: 503,
+            code: "dependency.database_unavailable",
+            kind: "dependency",
+            retryable: true,
+            origin: { module: "core.db", function: null },
+            requestId: "req-1",
+        });
+    });
+
+    it("keeps the real code when request_id and origin are null", async () => {
+        mockFetch({
+            status: 409,
+            body: {
+                error: {
+                    code: "move.version_conflict",
+                    message: "Stale",
+                    details: null,
+                    kind: "conflict",
+                    retryable: false,
+                    origin: null,
+                    request_id: null,
+                },
+            },
+        });
+        const failure = await apiClient.get("/api/x").catch((error: unknown) => error);
+        expect(failure).toBeInstanceOf(ApiError);
+        expect((failure as ApiError).code).toBe("move.version_conflict");
+        expect((failure as ApiError).requestId).toBeUndefined();
+        expect((failure as ApiError).origin).toBeUndefined();
+    });
+
+    it("parses an older envelope without the extended fields", async () => {
+        mockFetch({
+            status: 404,
+            body: { error: { code: "resource.not_found", message: "nope", details: null } },
+        });
+        const failure = await apiClient.get("/api/x").catch((error: unknown) => error);
+        expect(failure).toBeInstanceOf(ApiError);
+        expect((failure as ApiError).kind).toBeUndefined();
+        expect((failure as ApiError).requestId).toBeUndefined();
     });
 
     it("sends credentials include and JSON headers", async () => {

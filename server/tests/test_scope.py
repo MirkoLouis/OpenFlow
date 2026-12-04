@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from openflow.core.authz import Principal
 from openflow.core.db import session_factory_for, set_org_context
-from openflow.core.errors import Forbidden, NotFound
+from openflow.core.errors import AppError
 from openflow.core.permissions import Scope
 from openflow.models.job import Job
 from openflow.services import scope
@@ -121,11 +121,12 @@ async def test_assert_application_in_scope(
     member = principal_for(org_users[("a", "evaluator")], "application.view", "assigned")
     await run_assertion(owner_engine, member, application_id)
     outsider = principal_for(org_users[("a", "recruiter")], "application.view", "assigned")
-    with pytest.raises(Forbidden) as excinfo:
+    with pytest.raises(AppError) as excinfo:
         await run_assertion(owner_engine, outsider, application_id)
-    assert excinfo.value.code == "out_of_scope"
-    with pytest.raises(NotFound):
+    assert excinfo.value.code == "authz.out_of_scope"
+    with pytest.raises(AppError) as missing:
         await run_assertion(owner_engine, member, uuid4())
+    assert missing.value.code == "resource.not_found"
 
 
 async def test_org_b_application_is_404_for_org_a(
@@ -134,8 +135,9 @@ async def test_org_b_application_is_404_for_org_a(
     """RLS hides another org's application: not_found, never out_of_scope."""
     application_id = await application_id_for(owner_engine, jobs_b, org_users[("b", "owner")])
     principal = principal_for(org_users[("a", "owner")], "application.view", "all")
-    with pytest.raises(NotFound):
+    with pytest.raises(AppError) as hidden:
         await run_assertion(owner_engine, principal, application_id)
+    assert hidden.value.code == "resource.not_found"
 
 
 async def test_own_scope_uses_created_by(
@@ -148,8 +150,9 @@ async def test_own_scope_uses_created_by(
         owner_engine, principal_for(creator, "application.view", "own"), application_id
     )
     other = principal_for(org_users[("a", "hr_admin")], "application.view", "own")
-    with pytest.raises(Forbidden):
+    with pytest.raises(AppError) as excluded:
         await run_assertion(owner_engine, other, application_id)
+    assert excluded.value.code == "authz.out_of_scope"
 
 
 async def test_submission_clause_builds_for_every_scope(org_users: OrgUsers) -> None:

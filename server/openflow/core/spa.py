@@ -6,11 +6,12 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse
-from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.routing import BaseRoute, Match
 from starlette.types import Message
 
+from openflow.core import error_catalog
 from openflow.core.authz import public_route
+from openflow.core.errors import AppError
 
 # Hashed build output never changes under the same name, so it can be cached for a year.
 ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
@@ -72,8 +73,8 @@ def mount_spa(app: FastAPI, dist_dir: Path) -> None:
         allow = await allowed_methods_header(request)
         # A route that matches the path but not the method means 405, as without the SPA.
         if allow is not None:
-            raise StarletteHTTPException(405, "Method Not Allowed", {"Allow": allow})
-        raise StarletteHTTPException(status_code=404, detail="Not found")
+            raise AppError(error_catalog.HTTP_METHOD_NOT_ALLOWED, headers={"Allow": allow})
+        raise AppError(error_catalog.HTTP_NOT_FOUND)
 
     async def serve_spa(relative_path: str) -> FileResponse:
         """Serve a built file, or index.html for client side routes."""

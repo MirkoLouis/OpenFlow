@@ -9,8 +9,8 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from openflow.core.db import session_factory_for, set_org_context
-from openflow.core.errors import NotFound
-from openflow.engine.seeds import SeedError, load_seed_pipelines
+from openflow.core.errors import AppError
+from openflow.engine.seeds import load_seed_pipelines
 from openflow.repositories import pipelines as pipelines_repository
 from openflow.services.pipelines import clear_version_cache, get_version, install_seed_pipelines
 from tests.conftest import SeededUser, TwoOrgs, set_context
@@ -322,18 +322,18 @@ async def test_get_version_is_cached_per_org(
         assert await get_version(session, version_id) is first
         # Same session, other org context: the cached entry must not be served.
         await set_org_context(session, org_b.org_id)
-        with pytest.raises(NotFound):
+        with pytest.raises(AppError, match="not found"):
             await get_version(session, version_id)
 
 
 async def test_get_version_unknown_id_not_found(
     owner_engine: AsyncEngine, org_a: SeededUser
 ) -> None:
-    """An id that does not exist raises NotFound."""
+    """An id that does not exist raises resource.not_found."""
     clear_version_cache()
     async with session_factory_for(owner_engine)() as session, session.begin():
         await set_org_context(session, org_a.org_id)
-        with pytest.raises(NotFound):
+        with pytest.raises(AppError, match="not found"):
             await get_version(session, UUID(int=1))
 
 
@@ -382,10 +382,10 @@ async def test_loaded_version_is_read_only(owner_engine: AsyncEngine, org_a: See
             loaded.id = UUID(int=2)  # type: ignore[misc]
 
 
-async def test_install_seed_raises_seed_error_when_org_lacks_a_role(
+async def test_install_seed_raises_seed_invalid_when_org_lacks_a_role(
     owner_engine: AsyncEngine, org_a: SeededUser
 ) -> None:
-    """Seeds reference preset roles; an org missing one fails with SeedError, not a late FK."""
+    """Seeds reference preset roles; a missing one fails as pipeline.seed_invalid, not a late FK."""
     async with session_factory_for(owner_engine)() as session, session.begin():
         await set_org_context(session, org_a.org_id)
         used_roles = {
@@ -405,5 +405,6 @@ async def test_install_seed_raises_seed_error_when_org_lacks_a_role(
             params,
         )
         await session.execute(text("DELETE FROM roles WHERE key = :key"), params)
-        with pytest.raises(SeedError, match=missing):
+        with pytest.raises(AppError, match=missing) as raised:
             await install_seed_pipelines(session, org_a.org_id, None)
+        assert raised.value.code == "pipeline.seed_invalid"

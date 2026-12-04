@@ -5,10 +5,10 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from openflow.core import audit
+from openflow.core import audit, error_catalog
 from openflow.core.authz import Principal
 from openflow.core.db import violated_constraint
-from openflow.core.errors import Conflict, NotFound
+from openflow.core.errors import AppError
 from openflow.models.candidate import Candidate
 from openflow.repositories import candidates as candidates_repository
 from openflow.schemas.candidates import CandidateCreate, CandidateOut
@@ -31,13 +31,12 @@ def to_candidate_out(principal: Principal, candidate: Candidate) -> CandidateOut
     )
 
 
-async def duplicate_error(session: AsyncSession, email: str) -> Conflict:
+async def duplicate_error(session: AsyncSession, email: str) -> AppError:
     """The 409 for a taken email, naming the existing candidate."""
     existing_id = await candidates_repository.find_id_by_email(session, email)
-    return Conflict(
-        "A candidate with this email already exists",
-        {"candidate_id": None if existing_id is None else str(existing_id)},
-        code="duplicate_candidate",
+    return AppError(
+        error_catalog.CANDIDATE_DUPLICATE,
+        details={"candidate_id": None if existing_id is None else str(existing_id)},
     )
 
 
@@ -78,5 +77,5 @@ async def get_candidate(
     await scope.assert_candidate_in_scope(session, principal, "candidate.view", candidate_id)
     candidate = await candidates_repository.get_candidate(session, candidate_id)
     if candidate is None:
-        raise NotFound("Candidate not found")
+        raise AppError(error_catalog.RESOURCE_NOT_FOUND, "Candidate not found")
     return to_candidate_out(principal, candidate)
