@@ -7,17 +7,17 @@ export interface ErrorOrigin {
     function: string | null;
 }
 
-// Error body shape returned by the backend. The extended fields are optional so
-// an older server that only sends {code, message, details} still parses.
+// Error body shape returned by the backend. The extended fields are nullish so an older
+// server that only sends {code, message, details} (or a null request_id) still parses.
 const errorBodySchema = z.object({
     error: z.object({
         code: z.string(),
         message: z.string(),
         details: z.unknown().nullish(),
-        kind: z.string().optional(),
-        retryable: z.boolean().optional(),
-        origin: z.object({ module: z.string(), function: z.string().nullable() }).optional(),
-        request_id: z.string().optional(),
+        kind: z.string().nullish(),
+        retryable: z.boolean().nullish(),
+        origin: z.object({ module: z.string(), function: z.string().nullable() }).nullish(),
+        request_id: z.string().nullish(),
     }),
 });
 
@@ -83,10 +83,10 @@ async function toApiError(response: Response): Promise<ApiError> {
     }
     const { code, message, details, kind, retryable, origin, request_id } = parsed.data.error;
     return new ApiError(response.status, code, message, details ?? null, {
-        kind,
-        retryable,
-        origin,
-        requestId: request_id,
+        kind: kind ?? undefined,
+        retryable: retryable ?? undefined,
+        origin: origin ?? undefined,
+        requestId: request_id ?? undefined,
     });
 }
 

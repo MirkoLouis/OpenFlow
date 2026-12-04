@@ -49,6 +49,28 @@ describe("apiClient", () => {
         });
     });
 
+    it("keeps the real code when request_id and origin are null", async () => {
+        mockFetch({
+            status: 409,
+            body: {
+                error: {
+                    code: "move.version_conflict",
+                    message: "Stale",
+                    details: null,
+                    kind: "conflict",
+                    retryable: false,
+                    origin: null,
+                    request_id: null,
+                },
+            },
+        });
+        const failure = await apiClient.get("/api/x").catch((error: unknown) => error);
+        expect(failure).toBeInstanceOf(ApiError);
+        expect((failure as ApiError).code).toBe("move.version_conflict");
+        expect((failure as ApiError).requestId).toBeUndefined();
+        expect((failure as ApiError).origin).toBeUndefined();
+    });
+
     it("parses an older envelope without the extended fields", async () => {
         mockFetch({
             status: 404,
