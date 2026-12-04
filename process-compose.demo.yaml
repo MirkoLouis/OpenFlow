@@ -4,6 +4,9 @@ version: "0.5"
 processes:
   # Demo Postgres in ./.demo-data on port 54330 (PGDATA/PGPORT come from the app)
   db:
+    # Exiting non-zero ends process-compose with a non-zero exit instead of hanging
+    availability:
+      restart: exit_on_failure
     command: scripts/dev-db.sh foreground
     readiness_probe:
       exec:
@@ -14,6 +17,9 @@ processes:
 
   # Roles, databases, extensions (idempotent)
   db-bootstrap:
+    # Exiting non-zero ends process-compose with a non-zero exit instead of hanging
+    availability:
+      restart: exit_on_failure
     command: scripts/dev-db.sh bootstrap
     depends_on:
       db:
@@ -21,6 +27,9 @@ processes:
 
   # Schema migrations as the owner role, from the packaged alembic config
   migrate:
+    # Exiting non-zero ends process-compose with a non-zero exit instead of hanging
+    availability:
+      restart: exit_on_failure
     command: cd "$OPENFLOW_SHARE" && alembic -c alembic.ini upgrade head
     depends_on:
       db-bootstrap:
@@ -28,6 +37,9 @@ processes:
 
   # Demo organisations and users; skipped when they already exist
   seed:
+    # Exiting non-zero ends process-compose with a non-zero exit instead of hanging
+    availability:
+      restart: exit_on_failure
     command: openflow seed-demo --if-missing
     depends_on:
       migrate:
@@ -35,6 +47,9 @@ processes:
 
   # Built server: API plus the built frontend (WEB_DIST_DIR)
   server:
+    # Exiting non-zero ends process-compose with a non-zero exit instead of hanging
+    availability:
+      restart: exit_on_failure
     command: cd "$OPENFLOW_SHARE" && uvicorn openflow.main:create_app --factory --host 127.0.0.1 --port 8080
     readiness_probe:
       exec:

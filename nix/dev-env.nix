@@ -2,7 +2,8 @@
 { pkgs }:
 let
   # Variables exported by the dev shell and by `nix run .#dev` / `.#demo`.
-  # Values may use shell expressions ($PWD, ${VAR:+...}); they are double-quoted on export.
+  # Values are trusted shell expressions ($PWD, ${VAR:+...}) and are NOT escaped:
+  # they are only double-quoted on export, so never put untrusted text in them.
   env = {
     UV_PYTHON_DOWNLOADS = "never";
     # Manylinux wheels (greenlet) need libstdc++ on the loader path
@@ -17,9 +18,21 @@ let
     ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173";
     TEST_DATABASE_URL = "postgresql+psycopg://openflow_app:app_dev@127.0.0.1:54329/openflow_test";
     TEST_MIGRATION_DATABASE_URL = "postgresql+psycopg://openflow_owner:owner_dev@127.0.0.1:54329/openflow_test";
+  };
+
+  # Extra variables for the two apps only: kept out of the dev shell so a manual
+  # `seed-demo` without --password still generates a random password.
+  appEnv = {
     # Password for the seeded demo users (seed-demo reads it)
     DEMO_PASSWORD = "openflow-demo";
   };
+
+  # An attribute set rendered as `export K="V"` lines
+  renderExports =
+    attrs:
+    pkgs.lib.concatStringsSep "\n" (
+      pkgs.lib.mapAttrsToList (name: value: ''export ${name}="${value}"'') attrs
+    );
 in
 {
   packages = [
@@ -32,10 +45,11 @@ in
     pkgs.pyright
   ];
 
-  inherit env;
+  inherit env appEnv;
 
-  # `env` rendered as `export K="V"` lines
-  exports = pkgs.lib.concatStringsSep "\n" (
-    pkgs.lib.mapAttrsToList (name: value: ''export ${name}="${value}"'') env
-  );
+  # Shared variables as export lines (dev shell and both apps)
+  exports = renderExports env;
+
+  # App-only variables as export lines
+  appExports = renderExports appEnv;
 }
