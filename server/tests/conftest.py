@@ -154,6 +154,8 @@ async def owner_session(owner_engine: AsyncEngine) -> AsyncIterator[AsyncSession
 @pytest.fixture
 def cli_database_env(monkeypatch: pytest.MonkeyPatch, test_settings: Settings) -> None:
     """Point the CLI at the guarded test owner database via MIGRATION_DATABASE_URL."""
+    # The caller's DEMO_PASSWORD must not change seed-demo's default behaviour
+    monkeypatch.delenv("DEMO_PASSWORD", raising=False)
     monkeypatch.setenv(
         "MIGRATION_DATABASE_URL", require_test_database(test_settings.migration_database_url)
     )

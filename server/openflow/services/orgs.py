@@ -42,6 +42,12 @@ def new_org_id() -> UUID:
     return uuid.uuid7()
 
 
+def require_password_length(password: str) -> None:
+    """Raise ValidationFailed when the password is shorter than the minimum."""
+    if len(password) < PASSWORD_MIN_LENGTH:
+        raise ValidationFailed(f"Password must be at least {PASSWORD_MIN_LENGTH} characters")
+
+
 def validate_org_input(name: str, slug: str, owner_email: str, owner_password: str) -> None:
     """Raise ValidationFailed for a bad name, slug, email or password."""
     if not name:
@@ -52,8 +58,7 @@ def validate_org_input(name: str, slug: str, owner_email: str, owner_password: s
         )
     if "@" not in owner_email.strip("@"):
         raise ValidationFailed("Owner email address is not valid")
-    if len(owner_password) < PASSWORD_MIN_LENGTH:
-        raise ValidationFailed(f"Password must be at least {PASSWORD_MIN_LENGTH} characters")
+    require_password_length(owner_password)
 
 
 def conflict_for(error: IntegrityError) -> Conflict | None:

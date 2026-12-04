@@ -15,13 +15,18 @@ init_cluster() {
     if [ -f "$PGDATA/PG_VERSION" ]; then
         return 0
     fi
+    # Initialize beside the target and move into place, so PG_VERSION only exists for a complete
+    # cluster (an interrupted initdb leaves only the stale $PGDATA.init, removed on the next run)
+    rm -rf "$PGDATA.init"
     # Global so the EXIT trap can still see it; removed even when initdb fails (set -e).
     PWFILE="$(mktemp)"
     trap 'rm -f "$PWFILE"' EXIT
     printf '%s' "$PGSUPERPASS" >"$PWFILE"
     # Pin UTF8 + C.UTF-8 (builtin provider) so the cluster never depends on host LANG
-    initdb -D "$PGDATA" --username=postgres --auth=scram-sha-256 --pwfile="$PWFILE" \
+    initdb -D "$PGDATA.init" --username=postgres --auth=scram-sha-256 --pwfile="$PWFILE" \
         -E UTF8 --locale=C.UTF-8 --locale-provider=builtin --builtin-locale=C.UTF-8 >/dev/null
+    # -T: never nest inside an existing directory; fails if $PGDATA is a non-empty leftover
+    mv -T "$PGDATA.init" "$PGDATA"
     # Clear now as well: db_foreground replaces the shell with exec, so EXIT would not fire.
     rm -f "$PWFILE"
 }

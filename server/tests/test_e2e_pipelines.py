@@ -323,6 +323,62 @@ async def test_seed_demo_runs_once(
     assert "Traceback" not in second.output
 
 
+async def test_seed_demo_uses_given_password(
+    cli_database_env: None, client: httpx.AsyncClient
+) -> None:
+    """--password is used as given, printed, and logs the demo users in."""
+    runner = CliRunner()
+    result = await asyncio.to_thread(
+        runner.invoke, app, ["seed-demo", "--password", "openflow-demo"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "Password: openflow-demo" in result.stdout
+    login = await client.post(
+        "/api/auth/login", json={"email": "recruiter@demo-a.test", "password": "openflow-demo"}
+    )
+    assert login.status_code == 200, login.text
+
+
+async def test_seed_demo_reads_password_from_env(
+    cli_database_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DEMO_PASSWORD supplies the password when --password is absent."""
+    monkeypatch.setenv("DEMO_PASSWORD", "openflow-demo")
+    runner = CliRunner()
+    result = await asyncio.to_thread(runner.invoke, app, ["seed-demo"])
+    assert result.exit_code == 0, result.output
+    assert "Password: openflow-demo" in result.stdout
+
+
+async def test_seed_demo_if_missing_is_idempotent(
+    cli_database_env: None, owner_engine: AsyncEngine
+) -> None:
+    """A second --if-missing run exits 0, says so, and does not seed twice."""
+    runner = CliRunner()
+    args = ["seed-demo", "--if-missing", "--password", "openflow-demo"]
+    first = await asyncio.to_thread(runner.invoke, app, args)
+    second = await asyncio.to_thread(runner.invoke, app, args)
+    assert first.exit_code == 0, first.output
+    assert second.exit_code == 0, second.output
+    assert "Demo data already present" in second.stdout
+    assert await count_rows(owner_engine, "demo-a", "candidates") == 12
+
+
+async def test_seed_demo_rejects_short_password(
+    cli_database_env: None, owner_engine: AsyncEngine
+) -> None:
+    """A too-short password exits 1 before anything is written."""
+    runner = CliRunner()
+    result = await asyncio.to_thread(runner.invoke, app, ["seed-demo", "--password", "short"])
+    assert result.exit_code == 1
+    assert "at least 8 characters" in result.output
+    async with owner_engine.begin() as connection:
+        found = await connection.execute(
+            text("SELECT org_id FROM auth_find_user(:e)"), {"e": "owner@demo-a.test"}
+        )
+        assert found.first() is None
+
+
 async def test_seed_demo_maps_a_taken_demo_email_to_demo_exists(
     owner_session: AsyncSession,
 ) -> None:

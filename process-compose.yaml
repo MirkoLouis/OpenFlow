@@ -4,6 +4,9 @@ version: "0.5"
 processes:
   # Project-local Postgres in the foreground
   db:
+    # Exiting non-zero ends process-compose with a non-zero exit instead of hanging
+    availability:
+      restart: exit_on_failure
     command: scripts/dev-db.sh foreground
     readiness_probe:
       exec:
@@ -14,6 +17,9 @@ processes:
 
   # Roles, databases, extensions (idempotent)
   db-bootstrap:
+    # Exiting non-zero ends process-compose with a non-zero exit instead of hanging
+    availability:
+      restart: exit_on_failure
     command: scripts/dev-db.sh bootstrap
     depends_on:
       db:
@@ -21,13 +27,36 @@ processes:
 
   # Schema migrations as the owner role
   migrate:
+    # Exiting non-zero ends process-compose with a non-zero exit instead of hanging
+    availability:
+      restart: exit_on_failure
     command: cd server && uv run alembic upgrade head
     depends_on:
       db-bootstrap:
         condition: process_completed_successfully
 
+  # Demo organisations and users; skipped when they already exist
+  seed:
+    # Exiting non-zero ends process-compose with a non-zero exit instead of hanging
+    availability:
+      restart: exit_on_failure
+    command: cd server && uv run openflow seed-demo --if-missing
+    depends_on:
+      migrate:
+        condition: process_completed_successfully
+
+  # Prints the login hint once seeding is done
+  banner:
+    command: "echo \"OpenFlow dev: http://localhost:5173 — log in as <role>@demo-a.test / $DEMO_PASSWORD (roles: owner, hr_admin, recruiter, hiring_manager, evaluator, viewer)\""
+    depends_on:
+      seed:
+        condition: process_completed_successfully
+
   # FastAPI app; starts once migrations have run
   api:
+    # Exiting non-zero ends process-compose with a non-zero exit instead of hanging
+    availability:
+      restart: exit_on_failure
     command: cd server && uv run uvicorn openflow.main:create_app --factory --reload --port 8000
     environment:
       - ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173

@@ -1,0 +1,69 @@
+# Demo orchestration: run with `nix run .#demo` (built server + built frontend on :8080)
+version: "0.5"
+
+processes:
+  # Demo Postgres in ./.demo-data on port 54330 (PGDATA/PGPORT come from the app)
+  db:
+    # Exiting non-zero ends process-compose with a non-zero exit instead of hanging
+    availability:
+      restart: exit_on_failure
+    command: scripts/dev-db.sh foreground
+    readiness_probe:
+      exec:
+        command: pg_isready -h 127.0.0.1 -p 54330
+      initial_delay_seconds: 1
+      period_seconds: 2
+      failure_threshold: 30
+
+  # Roles, databases, extensions (idempotent)
+  db-bootstrap:
+    # Exiting non-zero ends process-compose with a non-zero exit instead of hanging
+    availability:
+      restart: exit_on_failure
+    command: scripts/dev-db.sh bootstrap
+    depends_on:
+      db:
+        condition: process_healthy
+
+  # Schema migrations as the owner role, from the packaged alembic config
+  migrate:
+    # Exiting non-zero ends process-compose with a non-zero exit instead of hanging
+    availability:
+      restart: exit_on_failure
+    command: cd "$OPENFLOW_SHARE" && alembic -c alembic.ini upgrade head
+    depends_on:
+      db-bootstrap:
+        condition: process_completed_successfully
+
+  # Demo organisations and users; skipped when they already exist
+  seed:
+    # Exiting non-zero ends process-compose with a non-zero exit instead of hanging
+    availability:
+      restart: exit_on_failure
+    command: openflow seed-demo --if-missing
+    depends_on:
+      migrate:
+        condition: process_completed_successfully
+
+  # Built server: API plus the built frontend (WEB_DIST_DIR)
+  server:
+    # Exiting non-zero ends process-compose with a non-zero exit instead of hanging
+    availability:
+      restart: exit_on_failure
+    command: cd "$OPENFLOW_SHARE" && uvicorn openflow.main:create_app --factory --host 127.0.0.1 --port 8080
+    readiness_probe:
+      exec:
+        command: curl -sf http://127.0.0.1:8080/api/health
+      initial_delay_seconds: 1
+      period_seconds: 2
+      failure_threshold: 30
+    depends_on:
+      seed:
+        condition: process_completed_successfully
+
+  # Prints the login hint once the server is up
+  banner:
+    command: "echo \"OpenFlow demo: http://localhost:8080 — log in as <role>@demo-a.test / $DEMO_PASSWORD\""
+    depends_on:
+      server:
+        condition: process_healthy

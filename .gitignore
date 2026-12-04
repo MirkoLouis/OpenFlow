@@ -1,4 +1,5 @@
 .pgdata/
+.demo-data/
 .venv/
 node_modules/
 web/dist/
