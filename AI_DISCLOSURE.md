@@ -41,5 +41,6 @@ code is held to the same security and quality standards as hand-written code.
 | 2026-12-04 | https://claude.ai/code/session_011MzDBrWcvp6ufGeBQqFJTq | One-command run: nix run .#dev / .#demo, repeatable seed-demo, README |
 | 2026-12-05 | https://claude.ai/code/session_011MzDBrWcvp6ufGeBQqFJTq | Phase 3 design and slice 3a error taxonomy |
 | 2026-12-08 | https://claude.ai/code/session_011MzDBsWARQ5GiH1hQnyaWM | Phase 3b outbox and worker: plan, subagent-driven implementation (outbox tables and claim functions, worker with LISTEN/NOTIFY and kill-test, jobs-queue ops API and Operations page, OrgCache), per-task reviews and fix rounds |
+| 2026-12-08 | https://claude.ai/code/session_011MzDBsWARQ5GiH1hQnyaWM | Phase 3c email: plan, subagent-driven implementation (seed templates and validation, message_templates/email_mock_deliveries, sandboxed rendering, smtp/mock_api/flaky backends, send_email handler, email kill-test, Mailpit in dev/demo), per-task reviews and fix rounds |
 
 Format based on https://ai-disclosure.trueberryless.org/.

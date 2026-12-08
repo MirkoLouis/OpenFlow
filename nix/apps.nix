@@ -52,8 +52,8 @@ let
       program = "${drv}/bin/${name}";
     };
 
-  # Default app wrapper: dev tools only
-  mkApp = mkAppWith [ ];
+  # Default app wrapper: dev tools plus curl (the Mailpit and server readiness probes)
+  mkApp = mkAppWith [ pkgs.curl ];
 
   dev = mkApp "openflow-dev" ''
     ${requireRepoRoot}
@@ -72,12 +72,13 @@ let
 
   # Built server + built frontend on :8080 against its own Postgres in ./.demo-data
   # curl is the server readiness probe in process-compose.demo.yaml
-  demo = mkAppWith [ pkgs.curl ] "openflow-demo" ''
+  demo = mkApp "openflow-demo" ''
     ${requireRepoRoot}
     ${sharedFunctions}
     require_repo_root
     ${devEnv.exports}
     ${devEnv.appExports}
+    ${devEnv.demoExports}
 
     # Overrides after the shared exports: separate DB on 54330, packaged app on 8080.
     # TEST_* URLs keep pointing at the dev DB on purpose: tests run in `nix develop`, not in the demo.

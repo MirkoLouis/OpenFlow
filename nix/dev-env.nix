@@ -22,6 +22,14 @@ let
     TEST_MIGRATION_DATABASE_URL = "postgresql+psycopg://openflow_owner:owner_dev@127.0.0.1:54329/openflow_test";
   };
 
+  # Mailpit (SMTP sink, inbox on :8025) settings shared by both apps
+  smtpEnv = {
+    SMTP_HOST = "127.0.0.1";
+    SMTP_PORT = "1025";
+    SMTP_TLS = "none";
+    SMTP_FROM = "hr@openflow.localhost";
+  };
+
   # Extra variables for the two apps only: kept out of the dev shell so a manual
   # `seed-demo` without --password still generates a random password.
   appEnv = rec {
@@ -30,6 +38,16 @@ let
     # Same password for the Vite dev server's quick-login buttons (only VITE_* reaches the browser;
     # builds never render the buttons)
     VITE_DEMO_PASSWORD = DEMO_PASSWORD;
+    # Dev delivers straight to Mailpit
+    EMAIL_BACKEND = "smtp";
+  }
+  // smtpEnv;
+
+  # Demo overrides, exported after appEnv: the flaky backend injects faults so retries show on
+  # Operations (no EMAIL_FLAKY_SEED, so every run draws a fresh fault sequence)
+  demoEnv = {
+    EMAIL_BACKEND = "flaky";
+    EMAIL_FLAKY_RATE = "0.3";
   };
 
   # An attribute set rendered as `export K="V"` lines
@@ -51,11 +69,14 @@ in
     pkgs.mailpit
   ];
 
-  inherit env appEnv;
+  inherit env appEnv demoEnv;
 
   # Shared variables as export lines (dev shell and both apps)
   exports = renderExports env;
 
   # App-only variables as export lines
   appExports = renderExports appEnv;
+
+  # Demo-only overrides as export lines
+  demoExports = renderExports demoEnv;
 }
