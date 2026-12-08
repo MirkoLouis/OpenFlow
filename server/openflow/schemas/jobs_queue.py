@@ -15,19 +15,22 @@ JobQueueKind = Literal[
 class JobErrorOrigin(BaseModel):
     """Where in the code the recorded error was raised."""
 
-    module: str
-    function: str
+    module: str | None = None
+    function: str | None = None
 
 
 class JobErrorOut(BaseModel):
-    """The taxonomy fields of a recorded job error, as stored."""
+    """The taxonomy fields of a recorded job error, as stored.
+
+    Only `code` is required so a partially stored error never breaks the ops view.
+    """
 
     code: str
-    kind: str
-    retryable: bool
-    message: str
-    details: dict[str, Any]
-    origin: JobErrorOrigin
+    kind: str | None = None
+    retryable: bool | None = None
+    message: str | None = None
+    details: dict[str, Any] | None = None
+    origin: JobErrorOrigin | None = None
 
 
 class JobOut(BaseModel):

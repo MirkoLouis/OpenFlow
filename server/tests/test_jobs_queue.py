@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -289,3 +290,51 @@ async def test_hr_admin_can_view_and_retry(
     client = await login_as("hr_admin")
     assert (await client.get("/api/jobs-queue")).status_code == 200
     assert (await client.post(f"/api/jobs-queue/{job_id}/retry")).status_code == 200
+
+
+async def test_created_bounds_are_inclusive_and_must_be_timezone_aware(
+    login_as: LoginAs, owner_engine: AsyncEngine, org_a: SeededUser
+) -> None:
+    """Naive bounds are 422; a job at the exact created_at is inside both inclusive bounds."""
+    job_id = await seed_job(owner_engine, org_a.org_id)
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text("SELECT set_config('app.org_id', :o, true)"), {"o": str(org_a.org_id)}
+        )
+        created_at = (
+            await connection.execute(
+                text("SELECT created_at FROM background_jobs WHERE id = :j"), {"j": job_id}
+            )
+        ).scalar_one()
+    client = await login_as("owner")
+
+    async def ids(**params: str) -> list[str]:
+        """Job ids returned for the given bound parameters."""
+        response = await client.get("/api/jobs-queue", params=params)
+        assert response.status_code == 200, response.text
+        return [item["id"] for item in response.json()["items"]]
+
+    assert (
+        await client.get("/api/jobs-queue", params={"created_from": "2020-01-01T00:00:00"})
+    ).status_code == 422
+    assert (
+        await client.get("/api/jobs-queue", params={"created_to": "2020-01-01T00:00:00"})
+    ).status_code == 422
+    assert await ids(created_from=created_at.isoformat()) == [str(job_id)]
+    assert await ids(created_to=created_at.isoformat()) == [str(job_id)]
+    earlier = (created_at - timedelta(microseconds=1)).isoformat()
+    assert await ids(created_to=earlier) == []
+
+
+async def test_partially_stored_last_error_does_not_break_list_or_detail(
+    login_as: LoginAs, owner_engine: AsyncEngine, org_a: SeededUser
+) -> None:
+    """A last_error holding only a code is listed and shown as stored."""
+    job_id = await seed_job(owner_engine, org_a.org_id, status="dead", last_error={"code": "x.y"})
+    client = await login_as("owner")
+    listing = await client.get("/api/jobs-queue")
+    assert listing.status_code == 200
+    assert listing.json()["items"][0]["last_error"]["code"] == "x.y"
+    detail = await client.get(f"/api/jobs-queue/{job_id}")
+    assert detail.status_code == 200
+    assert detail.json()["job"]["last_error"]["code"] == "x.y"

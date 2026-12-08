@@ -1,10 +1,10 @@
 """Ops endpoints for the background job queue: list, inspect and retry dead jobs."""
 
-from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import AwareDatetime
 
 from openflow.core.authz import Principal, require
 from openflow.core.db import DbSession
@@ -28,12 +28,15 @@ async def list_jobs_queue(
     kind: JobQueueKind | None = None,
     code: str | None = None,
     application_id: UUID | None = None,
-    created_from: datetime | None = None,
-    created_to: datetime | None = None,
+    created_from: AwareDatetime | None = None,
+    created_to: AwareDatetime | None = None,
     before: UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> JobListOut:
-    """Filtered keyset page of jobs, newest first, with per-status counts."""
+    """Filtered keyset page of jobs, newest first, with per-status counts.
+
+    created_from and created_to must carry a timezone and are both inclusive.
+    """
     return await jobs_queue_service.list_jobs(
         session,
         status=status,
