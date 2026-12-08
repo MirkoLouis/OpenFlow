@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Outlet, useNavigate } from "react-router";
+import { Link, Outlet, useNavigate } from "react-router";
 import { logout } from "../features/auth/authApi";
 import { useMe } from "../features/auth/useMe";
 
@@ -26,6 +26,11 @@ export function AppShell() {
         <div className="min-h-screen bg-slate-50">
             <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3">
                 <span className="font-semibold text-slate-900">{me.org.name}</span>
+                <nav className="flex gap-4 text-sm text-slate-700">
+                    <Link to="/jobs">Jobs</Link>
+                    {/* Operations is for users who may view the job queue. */}
+                    {me.permissions["jobs.view"] && <Link to="/operations">Operations</Link>}
+                </nav>
                 <div className="flex flex-wrap items-center gap-4 text-sm text-slate-700">
                     <span>
                         {me.user.display_name} ({me.user.email})

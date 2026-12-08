@@ -42,6 +42,24 @@ describe("AppShell", () => {
         expect(screen.getByText("Nothing here yet")).toBeInTheDocument();
     });
 
+    it("shows the Operations nav link only with jobs.view", async () => {
+        mockFetch({ status: 200, body: { ...meBody, permissions: { "jobs.view": "org" } } });
+        renderShell();
+        expect(await screen.findByRole("link", { name: "Operations" })).toHaveAttribute(
+            "href",
+            "/operations",
+        );
+        expect(screen.getByRole("link", { name: "Jobs" })).toHaveAttribute("href", "/jobs");
+    });
+
+    it("Operations nav link hidden without jobs.view", async () => {
+        mockFetch({ status: 200, body: meBody });
+        renderShell();
+        await screen.findByText("Acme");
+        expect(screen.getByRole("link", { name: "Jobs" })).toBeInTheDocument();
+        expect(screen.queryByRole("link", { name: "Operations" })).not.toBeInTheDocument();
+    });
+
     it("logout posts, clears the session and goes to /login", async () => {
         const spy = mockFetch({ status: 200, body: meBody }, { status: 204 });
         const { router, queryClient } = renderShell();

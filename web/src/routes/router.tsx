@@ -2,6 +2,7 @@ import { createBrowserRouter, type RouteObject } from "react-router";
 import { ApplicationPanel } from "../features/application/ApplicationPanel";
 import { BoardPage } from "../features/board/BoardPage";
 import { JobsPage } from "../features/jobs/JobsPage";
+import { OperationsPage } from "../features/operations/OperationsPage";
 import { LoginPage } from "../features/auth/LoginPage";
 import { RequireAuth } from "../features/auth/RequireAuth";
 import { AppShell, EmptyState } from "./AppShell";
@@ -19,6 +20,7 @@ export const appRoutes: RouteObject[] = [
         children: [
             { index: true, element: <EmptyState /> },
             { path: "jobs", element: <JobsPage /> },
+            { path: "operations", element: <OperationsPage /> },
             {
                 path: "jobs/:jobId",
                 element: <BoardPage />,
