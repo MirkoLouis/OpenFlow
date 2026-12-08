@@ -48,6 +48,7 @@ in
     pkgs.process-compose
     pkgs.ruff
     pkgs.pyright
+    pkgs.mailpit
   ];
 
   inherit env appEnv;

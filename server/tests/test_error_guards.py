@@ -242,10 +242,6 @@ def referenced_spec_constants() -> set[str]:
 PENDING_SPECS: frozenset[str] = frozenset(
     {
         "EMAIL_NO_RECIPIENT",
-        "DEPENDENCY_SMTP_UNAVAILABLE",
-        "DEPENDENCY_SMTP_REJECTED",
-        "DEPENDENCY_EMAIL_API_UNAVAILABLE",
-        "DEPENDENCY_EMAIL_API_TIMEOUT",
     }
 )
 

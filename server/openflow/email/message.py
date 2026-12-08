@@ -1,0 +1,48 @@
+"""The outgoing message value and its MIME form with a deterministic Message-ID."""
+
+import hashlib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from email.policy import default
+
+
+@dataclass(frozen=True)
+class OutgoingEmail:
+    """A rendered message ready to send; never logged or stored (it holds the address and body)."""
+
+    to: str
+    subject: str
+    html: str
+    text: str
+    idempotency_key: str
+
+    def __repr__(self) -> str:
+        """Hide the address and the body from accidental logging."""
+        return "OutgoingEmail(<redacted>)"
+
+
+def message_id_for(idempotency_key: str) -> str:
+    """The Message-ID derived from the key: a retry reuses it, so receivers can deduplicate."""
+    digest = hashlib.sha256(idempotency_key.encode()).hexdigest()[:32]
+    return f"<{digest}@openflow>"
+
+
+def build_mime(
+    email: OutgoingEmail, *, sender: str, extra_headers: Mapping[str, str] | None = None
+) -> MIMEMultipart:
+    """A multipart/alternative message (text first, html second) with the derived Message-ID."""
+    message = MIMEMultipart("alternative", policy=default)
+    message["From"] = sender
+    message["To"] = email.to
+    # Header values may not contain line breaks (header injection): flatten them.
+    message["Subject"] = " ".join(email.subject.splitlines())
+    message["Message-ID"] = message_id_for(email.idempotency_key)
+    # Optional headers such as Idempotency-Key for the mock provider.
+    for name, value in (extra_headers or {}).items():
+        message[name] = value
+    # Parts in increasing preference: receivers show the last one they can render.
+    message.attach(MIMEText(email.text, "plain", "utf-8", policy=default))
+    message.attach(MIMEText(email.html, "html", "utf-8", policy=default))
+    return message
