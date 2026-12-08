@@ -149,7 +149,8 @@ CREATE_FUNCTIONS = [
             WHERE j.kind = ANY (p_kinds)
               AND (
                   (j.status = 'queued' AND j.run_at <= now())
-                  OR (j.status = 'running' AND j.locked_until < now())
+                  OR (j.status = 'running' AND j.locked_until < now()
+                      AND j.attempts < j.max_attempts)
               )
             ORDER BY j.run_at
             FOR UPDATE SKIP LOCKED

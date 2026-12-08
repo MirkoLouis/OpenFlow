@@ -280,3 +280,59 @@ async def test_claim_recovers_expired_lease_then_buries_exhausted(
         .all()
     )
     assert attempts == [1, 2]
+
+
+async def test_claim_never_leases_exhausted_expired_row(
+    app_conn: AsyncConnection, two_orgs: TwoOrgs
+) -> None:
+    """An expired lease on the last attempt ends dead and is not returned (no attempt max+1)."""
+    await set_context(app_conn, two_orgs.a)
+    await app_conn.execute(
+        text(
+            "UPDATE background_jobs SET status = 'running', locked_by = 'gone', "
+            "locked_until = now() - interval '1 min', attempts = 3, max_attempts = 3"
+        )
+    )
+    claimed = (
+        (
+            await app_conn.execute(
+                text(
+                    "SELECT org_id FROM background_jobs_claim("
+                    "'w3', ARRAY['test_noop'], 10, '1 min')"
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    # Only org B's queued seed job is leased.
+    assert claimed == [two_orgs.b]
+    row = (await app_conn.execute(text("SELECT status, attempts FROM background_jobs"))).one()
+    assert (row.status, row.attempts) == ("dead", 3)
+
+
+async def test_force_rls_still_on_after_migrations(owner_conn: AsyncConnection) -> None:
+    """The backfill's NO FORCE / FORCE dance leaves roles and role_grants (and all) forced."""
+    unforced = (
+        (
+            await owner_conn.execute(
+                text(
+                    "SELECT relname FROM pg_class WHERE relkind = 'r' "
+                    "AND relnamespace = 'public'::regnamespace AND relname <> 'alembic_version' "
+                    "AND NOT (relrowsecurity AND relforcerowsecurity)"
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert unforced == []
+    forced = (
+        await owner_conn.execute(
+            text(
+                "SELECT count(*) FROM pg_class WHERE relname IN ('roles', 'role_grants') "
+                "AND relforcerowsecurity"
+            )
+        )
+    ).scalar_one()
+    assert forced == 2
