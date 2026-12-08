@@ -213,6 +213,23 @@ def cause_for_log(err: AppError) -> BaseException | None:
     return err.__cause__ if err.status >= 500 else None
 
 
+def as_app_error(error: Exception) -> AppError:
+    """Normalize any failure to a taxonomy error (database trouble keeps its dependency code)."""
+    if isinstance(error, AppError):
+        return error
+    origin = origin_of_exception(error)
+    # Connectivity, deadlock and timeout failures map exactly like the API handlers (which are
+    # registered for these two types only); other database errors stay internal.
+    spec = (
+        database_error_spec(error) if isinstance(error, OperationalError | InterfaceError) else None
+    )
+    if spec is not None:
+        return AppError(spec, cause_origin=origin)
+    # Name the exception type only: its text may carry connection strings or SQL.
+    message = f"{error_catalog.INTERNAL_UNEXPECTED.message} ({type(error).__name__})"
+    return AppError(error_catalog.INTERNAL_UNEXPECTED, message, cause_origin=origin)
+
+
 async def handle_app_error(request: Request, exc: Exception) -> JSONResponse:
     """Render an AppError using its own spec, message, details and headers."""
     assert isinstance(exc, AppError)

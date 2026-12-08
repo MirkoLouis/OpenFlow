@@ -7,17 +7,15 @@ from collections.abc import Coroutine
 from typing import Annotated, Any
 
 import typer
-from sqlalchemy.exc import InterfaceError, OperationalError
 
 from openflow.core import error_catalog
 from openflow.core.db import engine_for, session_factory_for
 from openflow.core.error_catalog import ErrorKind
 from openflow.core.errors import (
     AppError,
+    as_app_error,
     cause_for_log,
-    database_error_spec,
     log_app_error,
-    origin_of_exception,
     refine_origin,
 )
 from openflow.core.logging import configure_logging
@@ -64,29 +62,12 @@ def fail_with(err: AppError) -> typer.Exit:
     return typer.Exit(code=exit_code_for(err.kind))
 
 
-def to_app_error(error: Exception) -> AppError:
-    """Normalize any failure to a taxonomy error (database trouble keeps its dependency code)."""
-    if isinstance(error, AppError):
-        return error
-    origin = origin_of_exception(error)
-    # Connectivity, deadlock and timeout failures map exactly like the API handlers (which are
-    # registered for these two types only); other database errors stay internal.
-    spec = (
-        database_error_spec(error) if isinstance(error, OperationalError | InterfaceError) else None
-    )
-    if spec is not None:
-        return AppError(spec, cause_origin=origin)
-    # Name the exception type only: its text may carry connection strings or SQL.
-    message = f"{error_catalog.INTERNAL_UNEXPECTED.message} ({type(error).__name__})"
-    return AppError(error_catalog.INTERNAL_UNEXPECTED, message, cause_origin=origin)
-
-
 def run_command[T](coroutine: Coroutine[Any, Any, T]) -> T:
     """Run the coroutine to completion, raising any failure as an AppError (no tracebacks)."""
     try:
         return asyncio.run(coroutine)
     except Exception as error:
-        raise to_app_error(error) from error
+        raise as_app_error(error) from error
 
 
 def migration_database_url() -> str:

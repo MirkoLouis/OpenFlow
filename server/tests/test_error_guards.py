@@ -16,15 +16,17 @@ from sqlalchemy.exc import DataError, ProgrammingError
 from typer.testing import CliRunner
 
 import openflow.cli
-from openflow.cli import EXIT_CODES, app, to_app_error
+from openflow.cli import EXIT_CODES, app
 from openflow.core import error_catalog
 from openflow.core.error_catalog import AREAS, CATALOG, ErrorKind, ErrorSpec
-from openflow.core.errors import spec_for_status
+from openflow.core.errors import as_app_error, spec_for_status
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent / "openflow"
 # Directories (and the CLI module) whose raises must stay inside the taxonomy.
-RAISE_SCOPES = ("services", "api", "repositories", "core", "cli.py")
+RAISE_SCOPES = ("services", "api", "repositories", "core", "worker", "cli.py")
 CATALOG_MODULE = PACKAGE_ROOT / "core" / "error_catalog.py"
+# Test-only handler that deliberately raises an unexpected exception to exercise the worker.
+TEST_HANDLER_MODULE = PACKAGE_ROOT / "worker" / "test_noop.py"
 
 
 def parse_file(path: Path) -> ast.Module:
@@ -146,7 +148,9 @@ def raise_offenders(source: str, path: str, helpers: set[str]) -> list[str]:
 def test_no_non_taxonomy_raises() -> None:
     """Only AppError, typer.Exit, AppError helpers and re-raises appear in application code."""
     # The catalog validates its own integrity with ValueError; it cannot import AppError.
-    files = [path for path in raise_scope_files() if path != CATALOG_MODULE]
+    files = [
+        path for path in raise_scope_files() if path not in {CATALOG_MODULE, TEST_HANDLER_MODULE}
+    ]
     helpers = taxonomy_helper_names(files)
     offenders: list[str] = []
     for path in files:
@@ -207,8 +211,6 @@ PENDING_SPECS = frozenset(
     {
         "BACKGROUND_JOB_NOT_DEAD",
         "BACKGROUND_JOB_LEASE_EXPIRED",
-        "BACKGROUND_JOB_LEASE_LOST",
-        "DEPENDENCY_TEST_SINK_FAILED",
     }
 )
 
@@ -313,7 +315,7 @@ def test_cli_non_connectivity_database_errors_are_internal(
     result = CliRunner().invoke(app, ["seed-demo"])
     assert result.exit_code == 1
     assert result.stderr.startswith("Error [internal.unexpected]:")
-    assert to_app_error(error_type("SELECT 1", {}, Exception("x"))).code == "internal.unexpected"
+    assert as_app_error(error_type("SELECT 1", {}, Exception("x"))).code == "internal.unexpected"
 
 
 @pytest.mark.parametrize(
