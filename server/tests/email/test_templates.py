@@ -131,3 +131,18 @@ async def test_compiled_template_cached_per_org(
         # The compiled pair renders like a stored template.
         rendered = templates.render_compiled(first, make_context())
         assert "Teacher I" in rendered.subject
+
+
+@pytest.mark.parametrize(
+    "expression",
+    ["{{ candidate[candidate.full_name] }}", "{{ candidate|attr(candidate.full_name) }}"],
+)
+def test_template_error_never_leaks_context_values(expression: str) -> None:
+    """A template that makes Jinja echo a value in its message still leaks nothing."""
+    with pytest.raises(AppError) as caught:
+        render_email(
+            {**TEMPLATE, "text": expression}, make_context(candidate_full_name="SECRET-NAME")
+        )
+    assert caught.value.code == "email.template_error"
+    assert "SECRET-NAME" not in str(caught.value.message) + str(caught.value.details)
+    assert set(caught.value.details or {}) == {"part", "line"}

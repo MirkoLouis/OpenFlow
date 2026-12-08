@@ -1,8 +1,8 @@
 """Sandboxed rendering of email templates, with a compiled-template cache per org.
 
 Jinja only compiles the template source. Context values are passed as data and never compiled,
-so a candidate named "{{ 7*7 }}" renders literally. Errors carry the part and line number or the
-undefined variable's name, never a context value.
+so a candidate named "{{ 7*7 }}" renders literally. Errors carry only the part and line number:
+Jinja's message text can embed a context value (e.g. a subscript key), so it is never reported.
 """
 
 import re
@@ -74,13 +74,9 @@ class CompiledEmail:
 TEMPLATE_CACHE: OrgCache[CompiledEmail] = OrgCache("email_templates", maxsize=256, ttl=None)
 
 
-def template_error(part: str, line: int | None, detail: str | None = None) -> AppError:
-    """An email.template_error naming the part and line, plus a value-free detail."""
-    details: dict[str, object] = {"part": part, "line": line}
-    # The detail is Jinja's own message, which names variables but never values.
-    if detail is not None:
-        details["detail"] = detail
-    return AppError(error_catalog.EMAIL_TEMPLATE_ERROR, details=details)
+def template_error(part: str, line: int | None) -> AppError:
+    """An email.template_error naming only the part and line (never Jinja's message text)."""
+    return AppError(error_catalog.EMAIL_TEMPLATE_ERROR, details={"part": part, "line": line})
 
 
 def template_line(traceback: TracebackType | None) -> int | None:
@@ -112,7 +108,7 @@ def compile_email(template: Mapping[str, str]) -> CompiledEmail:
     for part in PART_NAMES:
         source = template.get(part)
         if not isinstance(source, str):
-            raise template_error(part, None, "part is missing")
+            raise template_error(part, None)
         compiled[part] = compile_part(part, source)
     return CompiledEmail(**compiled)
 
@@ -121,9 +117,6 @@ def render_part(part: str, template: jinja2.Template, variables: Mapping[str, ob
     """Render one compiled part; undefined variables and sandbox violations are errors."""
     try:
         return template.render(variables)
-    except jinja2.UndefinedError as error:
-        # Jinja's message names the missing variable or attribute, not any value.
-        raise template_error(part, template_line(error.__traceback__), error.message) from error
     except jinja2.TemplateError as error:
         raise template_error(part, template_line(error.__traceback__)) from error
 
