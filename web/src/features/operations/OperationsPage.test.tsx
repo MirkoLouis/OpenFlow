@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mockFetchRoutes } from "../../test/mockFetch";
 import { renderWithProviders } from "../../test/renderWithProviders";
 import { OperationsPage } from "./OperationsPage";
@@ -175,5 +175,38 @@ describe("OperationsPage", () => {
         expect(await screen.findByRole("alert")).toHaveTextContent(
             "Only dead jobs can be retried.",
         );
+    });
+
+    it("Load more requests before=<next_before> and appends rows", async () => {
+        const secondJob = { ...queuedJob, id: "job-second", kind: "remind_after_days" };
+        const urls: string[] = [];
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (input: RequestInfo | URL) => {
+                const url = String(input);
+                urls.push(url);
+                if (url.startsWith("/api/auth/me")) {
+                    return new Response(JSON.stringify(meBody({ "jobs.view": "org" })));
+                }
+                const isSecondPage = url.includes("before=job-queued");
+                const body = isSecondPage
+                    ? { ...listBody, items: [secondJob], next_before: null }
+                    : { ...listBody, next_before: "job-queued" };
+                return new Response(JSON.stringify(body));
+            }),
+        );
+        renderWithProviders(routes, "/operations");
+        await userEvent.setup().click(await screen.findByRole("button", { name: "Load more" }));
+        expect(await screen.findByText("remind_after_days")).toBeInTheDocument();
+        expect(screen.getByText("send_email")).toBeInTheDocument();
+        expect(urls.some((url) => url.includes("before=job-queued"))).toBe(true);
+        expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+    });
+
+    it("no Load more when next_before is null", async () => {
+        setup({ "jobs.view": "org" });
+        renderWithProviders(routes, "/operations");
+        await screen.findByText("send_email");
+        expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
     });
 });

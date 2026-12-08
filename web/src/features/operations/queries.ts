@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../lib/apiClient";
 
 // Mirrors the job queue ops schemas in server/openflow/schemas/jobs_queue.py.
@@ -90,11 +90,17 @@ function toQueryString(filters: JobsQueueFilters): string {
     return text === "" ? "" : `?${text}`;
 }
 
-// The job list with status counts, refreshed every 10 seconds.
+// The job list as keyset pages (cursor = next_before) with status counts, refreshed every
+// 10 seconds. A new filter set is a new key, so paging restarts at the first page.
 export function useJobsQueue(filters: JobsQueueFilters) {
-    return useQuery({
+    return useInfiniteQuery({
         queryKey: [JOBS_QUEUE_KEY, filters],
-        queryFn: () => apiClient.get<JobList>(`/api/jobs-queue${toQueryString(filters)}`),
+        queryFn: ({ pageParam }) =>
+            apiClient.get<JobList>(
+                `/api/jobs-queue${toQueryString({ ...filters, before: pageParam })}`,
+            ),
+        initialPageParam: undefined as string | undefined,
+        getNextPageParam: (lastPage) => lastPage.next_before ?? undefined,
         refetchInterval: REFETCH_INTERVAL_MS,
     });
 }

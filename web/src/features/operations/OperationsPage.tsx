@@ -109,7 +109,9 @@ export function OperationsPage() {
     const { data: me } = useMe();
     const jobsQuery = useJobsQueue(status === "" ? {} : { status });
     const retry = useRetryJob();
-    const list = jobsQuery.data;
+    // Counts come from the first page; rows are all loaded pages in order.
+    const list = jobsQuery.data?.pages[0];
+    const items = jobsQuery.data?.pages.flatMap((page) => page.items) ?? [];
     const canRetry = Boolean(me?.permissions["jobs.retry"]);
 
     // Loading or error state.
@@ -144,7 +146,7 @@ export function OperationsPage() {
                     {errorMessage(retry.error, "Could not retry the job.")}
                 </p>
             )}
-            {list.items.length === 0 ? (
+            {items.length === 0 ? (
                 <p className="text-slate-500">No jobs.</p>
             ) : (
                 <table className="w-full rounded border border-slate-200 bg-white text-left text-sm">
@@ -160,7 +162,7 @@ export function OperationsPage() {
                         </tr>
                     </thead>
                     <tbody>
-                        {list.items.map((job) => (
+                        {items.map((job) => (
                             <JobRow
                                 key={job.id}
                                 job={job}
@@ -171,6 +173,16 @@ export function OperationsPage() {
                         ))}
                     </tbody>
                 </table>
+            )}
+            {jobsQuery.hasNextPage && (
+                <button
+                    type="button"
+                    disabled={jobsQuery.isFetchingNextPage}
+                    onClick={() => void jobsQuery.fetchNextPage()}
+                    className="mt-3 rounded border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-60"
+                >
+                    Load more
+                </button>
             )}
         </div>
     );
