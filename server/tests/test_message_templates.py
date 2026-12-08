@@ -2,6 +2,7 @@
 
 import importlib.util
 from types import ModuleType
+from uuid import UUID
 
 import pytest
 from sqlalchemy import text
@@ -9,10 +10,19 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from openflow.core.db import session_factory_for, set_org_context
+from openflow.email.templates import EmailContext, render_email
 from openflow.engine.seeds import load_seed_pipelines
 from openflow.repositories import message_templates as templates_repository
 from tests.conftest import SERVER_DIR, SeededUser, TwoOrgs, set_context
 
+SAMPLE_CONTEXT = EmailContext(
+    candidate_full_name="Ada Lovelace",
+    job_title="Teacher I",
+    job_department="Math",
+    org_name="Acme School",
+    stage_name="Screening",
+    application_id=UUID("00000000-0000-7000-8000-000000000001"),
+)
 MIGRATION_PATH = SERVER_DIR / "alembic" / "versions" / "0004_email.py"
 
 
@@ -143,3 +153,8 @@ async def test_backfilled_version_template_renders(
         "html": migration.ACKNOWLEDGEMENT_HTML,
         "text": migration.ACKNOWLEDGEMENT_TEXT,
     }
+    # The restored content must also render: the name is only true if it does.
+    rendered = render_email(rows[0].content, SAMPLE_CONTEXT)
+    assert "Teacher I" in rendered.subject
+    assert "Teacher I" in rendered.html and "Teacher I" in rendered.text
+    assert "Ada Lovelace" in rendered.html and "Ada Lovelace" in rendered.text

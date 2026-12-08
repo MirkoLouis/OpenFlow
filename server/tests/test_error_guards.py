@@ -23,7 +23,7 @@ from openflow.core.errors import as_app_error, spec_for_status
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent / "openflow"
 # Directories (and the CLI module) whose raises must stay inside the taxonomy.
-RAISE_SCOPES = ("services", "api", "repositories", "core", "worker", "cli.py")
+RAISE_SCOPES = ("services", "api", "repositories", "core", "worker", "email", "cli.py")
 CATALOG_MODULE = PACKAGE_ROOT / "core" / "error_catalog.py"
 # Raises outside the taxonomy that are deliberate: (path, enclosing function, exception name).
 # test_noop.run raises RuntimeError on request to exercise the worker's unexpected-error path.
@@ -242,8 +242,6 @@ def referenced_spec_constants() -> set[str]:
 PENDING_SPECS: frozenset[str] = frozenset(
     {
         "EMAIL_NO_RECIPIENT",
-        "EMAIL_TEMPLATE_MISSING",
-        "EMAIL_TEMPLATE_ERROR",
         "DEPENDENCY_SMTP_UNAVAILABLE",
         "DEPENDENCY_SMTP_REJECTED",
         "DEPENDENCY_EMAIL_API_UNAVAILABLE",
