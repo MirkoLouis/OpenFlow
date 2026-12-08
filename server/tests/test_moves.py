@@ -128,6 +128,7 @@ async def test_move_forward_with_passing_gate(
         "to_stage": "assessment",
         "gate_overridden": False,
         "reason": None,
+        "job_ids": [],
     }
 
 
