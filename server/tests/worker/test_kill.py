@@ -1,4 +1,4 @@
-"""The kill-test: SIGKILL a worker mid-batch; a second worker loses and duplicates nothing."""
+"""Kill-test: SIGKILL a worker mid-batch; a second worker loses nothing, succeeds each job once."""
 
 import asyncio
 import signal
@@ -67,7 +67,7 @@ def sink() -> Iterator[tuple[Sink, str]]:
         server.server_close()
 
 
-async def test_kill_mid_batch_loses_nothing_and_duplicates_nothing(
+async def test_kill_mid_batch_loses_nothing_and_succeeds_each_job_once(
     app_engine: AsyncEngine,
     owner_engine: AsyncEngine,
     org_a: SeededUser,

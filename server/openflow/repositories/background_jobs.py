@@ -8,6 +8,7 @@ from sqlalchemy import ColumnElement, RowMapping, func, select, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from openflow.models.application import Application
 from openflow.models.background_job import BackgroundJob, BackgroundJobAttempt
 
 # Channel workers LISTEN on.
@@ -59,6 +60,11 @@ JOB_COLUMNS = (
     BackgroundJob.run_at,
     BackgroundJob.locked_until,
     BackgroundJob.application_id,
+    # The application's posting id; RLS scopes the subquery to the caller's org.
+    select(Application.job_id)
+    .where(Application.id == BackgroundJob.application_id)
+    .scalar_subquery()
+    .label("job_id"),
     BackgroundJob.source_transition_id,
     BackgroundJob.last_error,
     BackgroundJob.created_at,
@@ -144,7 +150,7 @@ async def list_attempts(session: AsyncSession, job_id: UUID) -> list[BackgroundJ
 
 
 async def requeue_dead_job(session: AsyncSession, job_id: UUID) -> RowMapping | None:
-    """Atomically requeue a dead job with more attempts; None if it is not dead or not visible."""
+    """Atomically requeue a dead job (max_attempts += 3); None if not dead or not visible."""
     result = await session.execute(
         update(BackgroundJob)
         .where(BackgroundJob.id == job_id, BackgroundJob.status == "dead")

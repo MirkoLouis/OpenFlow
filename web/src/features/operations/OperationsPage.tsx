@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { QueryStatus, hasNoData } from "../../components/QueryStatus";
 import { errorMessage } from "../../lib/apiErrors";
 import { useMe } from "../auth/useMe";
@@ -34,7 +35,7 @@ function AttemptHistory({ jobId }: { jobId: string }) {
     return (
         <ul className="space-y-1 text-sm text-slate-700">
             {detail.data.attempts.map((attempt) => (
-                <li key={attempt.attempt}>
+                <li key={attempt.id}>
                     <span>{`#${attempt.attempt} ${attempt.outcome}`}</span>
                     {` - ${formatTime(attempt.finished_at)} - `}
                     <span>{attempt.worker_id ?? "-"}</span>
@@ -43,6 +44,21 @@ function AttemptHistory({ jobId }: { jobId: string }) {
                 </li>
             ))}
         </ul>
+    );
+}
+
+// The application id, linked to its board panel when the posting id is known.
+function ApplicationCell({ job }: { job: QueueJob }) {
+    if (!job.application_id) return <>-</>;
+    // Without the posting id the panel route cannot be built: show plain text.
+    if (!job.job_id) return <span>{job.application_id}</span>;
+    return (
+        <Link
+            to={`/jobs/${job.job_id}/applications/${job.application_id}`}
+            className="text-slate-900 underline"
+        >
+            {job.application_id}
+        </Link>
     );
 }
 
@@ -72,8 +88,7 @@ function JobRow({ job, canRetry, retrying, onRetry }: JobRowProps) {
                     <span>{job.kind}</span>
                 </td>
                 <td className="px-3 py-2">
-                    {/* The panel route needs the posting id, which a job row lacks: show text. */}
-                    {job.application_id ? <span>{job.application_id}</span> : "-"}
+                    <ApplicationCell job={job} />
                 </td>
                 <td className="px-3 py-2">{job.status}</td>
                 <td className="px-3 py-2">{`${job.attempts} / ${job.max_attempts}`}</td>
@@ -112,10 +127,15 @@ export function OperationsPage() {
     // Counts come from the first page; rows are all loaded pages in order.
     const list = jobsQuery.data?.pages[0];
     const items = jobsQuery.data?.pages.flatMap((page) => page.items) ?? [];
+    // A new retry clears the previous attempt's error so a stale message never lingers.
+    const startRetry = (id: string) => {
+        retry.reset();
+        retry.mutate(id);
+    };
     const canRetry = Boolean(me?.permissions["jobs.retry"]);
 
-    // Loading or error state.
-    if (hasNoData(jobsQuery) || !list) return <QueryStatus query={jobsQuery} what="jobs" />;
+    // Loading, or the first page failed. A later failure keeps the loaded rows (see below).
+    if (!list) return <QueryStatus query={jobsQuery} what="jobs" />;
 
     return (
         <div>
@@ -168,11 +188,16 @@ export function OperationsPage() {
                                 job={job}
                                 canRetry={canRetry}
                                 retrying={retry.isPending}
-                                onRetry={(id) => retry.mutate(id)}
+                                onRetry={startRetry}
                             />
                         ))}
                     </tbody>
                 </table>
+            )}
+            {jobsQuery.isFetchNextPageError && (
+                <p role="alert" className="mt-2 text-sm text-red-700">
+                    Could not load more jobs. Try again with Load more.
+                </p>
             )}
             {jobsQuery.hasNextPage && (
                 <button

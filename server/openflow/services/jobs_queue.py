@@ -60,7 +60,7 @@ async def get_job(session: AsyncSession, job_id: UUID) -> JobDetailOut:
 
 
 async def retry_job(session: AsyncSession, principal: Principal, job_id: UUID) -> JobOut:
-    """Requeue a dead job with three more attempts, audit it and wake the workers."""
+    """Requeue a dead job (max_attempts += 3), audit it and wake the workers."""
     row = await repository.requeue_dead_job(session, job_id)
     # No row: either not dead (409) or not visible (404); probe which.
     if row is None:

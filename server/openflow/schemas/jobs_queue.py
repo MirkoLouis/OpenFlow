@@ -46,9 +46,12 @@ class JobOut(BaseModel):
     run_at: datetime
     locked_until: datetime | None
     application_id: UUID | None
+    # The posting the application belongs to (the board route needs it); None without application.
+    job_id: UUID | None
     source_transition_id: UUID | None
     last_error: JobErrorOut | None
     created_at: datetime
+    # Last claim or retry (not a general modification time).
     updated_at: datetime
     finished_at: datetime | None
 
@@ -58,6 +61,7 @@ class JobAttemptOut(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    id: UUID
     attempt: int
     started_at: datetime | None
     finished_at: datetime

@@ -36,14 +36,18 @@ export interface QueueJob {
     run_at: string;
     locked_until: string | null;
     application_id: string | null;
+    // The posting the application belongs to; null when the job has no application.
+    job_id: string | null;
     source_transition_id: string | null;
     last_error: JobError | null;
     created_at: string;
+    // Last claim or retry, not a general modification time.
     updated_at: string;
     finished_at: string | null;
 }
 
 export interface JobAttempt {
+    id: string;
     attempt: number;
     started_at: string | null;
     finished_at: string;

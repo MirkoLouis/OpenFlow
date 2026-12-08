@@ -8,12 +8,13 @@ import sys
 from collections.abc import Coroutine
 from datetime import timedelta
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, get_args
 
 import typer
 from sqlalchemy import make_url
 
 from openflow.core import error_catalog
+from openflow.core.config import LogLevel
 from openflow.core.db import engine_for, session_factory_for
 from openflow.core.error_catalog import ErrorKind
 from openflow.core.errors import (
@@ -32,11 +33,27 @@ from openflow.worker.runner import Worker, WorkerConfig
 app = typer.Typer(help="OpenFlow administration commands.", no_args_is_help=True)
 
 
+# Upper bound of --concurrency (each concurrent job holds one database connection).
+MAX_CONCURRENCY = 32
+
+
+def log_level_from_environment() -> str:
+    """LOG_LEVEL (any casing, default INFO), validated against the API settings' level names."""
+    level = os.environ.get("LOG_LEVEL", "INFO").upper()
+    # Fail fast on a typo instead of silently logging at the wrong level.
+    if level not in get_args(LogLevel):
+        names = ", ".join(get_args(LogLevel))
+        raise fail_with(
+            AppError(error_catalog.CONFIG_MISSING_SETTING, f"LOG_LEVEL must be one of: {names}")
+        )
+    return level
+
+
 @app.callback()
 def main() -> None:
     """Keep `create-org` a named subcommand even while it is the only one; log JSON to stderr."""
     # stdout carries command results (e.g. the org id), so log lines go to stderr.
-    configure_logging("INFO", sys.stderr)
+    configure_logging(log_level_from_environment(), sys.stderr)
 
 
 # CLI exit code per error kind (internal is the generic failure, 1).
@@ -181,6 +198,11 @@ def database_url() -> str:
     return url
 
 
+def worker_pool_size(concurrency: int) -> int:
+    """Connections the worker's pool keeps: one per concurrent job plus claim and renewal."""
+    return concurrency + 2
+
+
 async def run_worker(url: str, config: WorkerConfig, health_file: Path | None, once: bool) -> None:
     """Run the worker loop until SIGTERM/SIGINT (or until the queue is drained with --once)."""
     stop = asyncio.Event()
@@ -188,7 +210,8 @@ async def run_worker(url: str, config: WorkerConfig, health_file: Path | None, o
     # Both signals request a graceful shutdown.
     for signal_number in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(signal_number, stop.set)
-    engine = engine_for(url)
+    # Up to `concurrency` job sessions plus the claim and the lease renewal hold connections.
+    engine = engine_for(url, pool_size=worker_pool_size(config.concurrency))
     # The LISTEN connection speaks plain psycopg: swap the SQLAlchemy driver name.
     listen_url = make_url(url).set(drivername="postgresql").render_as_string(hide_password=False)
     try:
@@ -200,7 +223,9 @@ async def run_worker(url: str, config: WorkerConfig, health_file: Path | None, o
 
 @app.command("worker")
 def worker_command(
-    concurrency: Annotated[int, typer.Option(min=1, help="Jobs processed in parallel.")] = 4,
+    concurrency: Annotated[
+        int, typer.Option(min=1, max=MAX_CONCURRENCY, help="Jobs processed in parallel.")
+    ] = 4,
     once: Annotated[bool, typer.Option("--once", help="Drain the queue, then exit.")] = False,
     lease_seconds: Annotated[float, typer.Option(min=0.1, help="Job lease length.")] = 120,
     poll_seconds: Annotated[

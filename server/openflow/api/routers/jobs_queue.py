@@ -66,5 +66,5 @@ async def retry_job_queue_entry(
     session: DbSession,
     principal: Annotated[Principal, Depends(require("jobs.retry"))],
 ) -> JobOut:
-    """Requeue a dead job with three more attempts."""
+    """Requeue a dead job and raise its max_attempts by 3."""
     return await jobs_queue_service.retry_job(session, principal, job_id)

@@ -9,7 +9,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from tests.conftest import LoginAs, OrgUsers, SeededUser
+from tests.conftest import LoginAs, OrgUsers, SeededJobs, SeededUser, seed_application
 
 DEAD_ERROR = {
     "code": "email.rejected",
@@ -170,6 +170,42 @@ async def test_detail_includes_attempts_and_last_error_fields(
     assert body["attempts"][1]["error"] == DEAD_ERROR
     assert body["attempts"][0]["outcome"] == "released"
     assert body["attempts"][0]["worker_id"] == "w1"
+    # Attempt numbers can repeat (release then retry), so rows are identified by their own id.
+    ids = [attempt["id"] for attempt in body["attempts"]]
+    assert all(ids) and len(set(ids)) == len(ids)
+
+
+async def test_detail_keeps_attempts_with_the_same_number_distinct(
+    login_as: LoginAs, owner_engine: AsyncEngine, org_a: SeededUser
+) -> None:
+    """A released and a succeeded attempt can share a number; both come back with unique ids."""
+    job_id = await seed_job(owner_engine, org_a.org_id, status="succeeded")
+    await seed_attempt(owner_engine, org_a.org_id, job_id, 1, "released")
+    await seed_attempt(owner_engine, org_a.org_id, job_id, 1, "succeeded")
+    client = await login_as("owner")
+    attempts = (await client.get(f"/api/jobs-queue/{job_id}")).json()["attempts"]
+    assert [a["attempt"] for a in attempts] == [1, 1]
+    assert attempts[0]["id"] != attempts[1]["id"]
+
+
+async def test_job_carries_the_posting_id_of_its_application(
+    login_as: LoginAs,
+    owner_engine: AsyncEngine,
+    org_a: SeededUser,
+    jobs_a: SeededJobs,
+) -> None:
+    """job_id is the application's posting in list, detail and retry; None without application."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "applied")
+    linked = await seed_dead_job(owner_engine, org_a.org_id, application_id=application_id)
+    unlinked = await seed_job(owner_engine, org_a.org_id)
+    client = await login_as("owner")
+    items = {i["id"]: i for i in (await client.get("/api/jobs-queue")).json()["items"]}
+    assert items[str(linked)]["job_id"] == str(jobs_a.deped_job_id)
+    assert items[str(unlinked)]["job_id"] is None
+    detail = (await client.get(f"/api/jobs-queue/{linked}")).json()
+    assert detail["job"]["job_id"] == str(jobs_a.deped_job_id)
+    retried = (await client.post(f"/api/jobs-queue/{linked}/retry")).json()
+    assert retried["job_id"] == str(jobs_a.deped_job_id)
 
 
 async def test_retry_dead_job_requeues_and_audits(

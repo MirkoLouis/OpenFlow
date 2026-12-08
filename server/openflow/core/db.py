@@ -15,9 +15,12 @@ from sqlalchemy.ext.asyncio import (
 )
 
 
-def engine_for(url: str) -> AsyncEngine:
-    """Create an async engine for the given SQLAlchemy URL (connects lazily)."""
-    return create_async_engine(url, pool_pre_ping=True)
+def engine_for(url: str, pool_size: int | None = None) -> AsyncEngine:
+    """Create an async engine for the URL (connects lazily); pool_size overrides the default 5."""
+    # Without an explicit size the SQLAlchemy default pool applies.
+    if pool_size is None:
+        return create_async_engine(url, pool_pre_ping=True)
+    return create_async_engine(url, pool_pre_ping=True, pool_size=pool_size)
 
 
 def session_factory_for(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

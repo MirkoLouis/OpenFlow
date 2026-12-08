@@ -15,10 +15,11 @@ from structlog.testing import capture_logs
 
 from openflow.core import error_catalog
 from openflow.core.db import session_factory_for, set_org_context
+from openflow.core.errors import AppError
 from openflow.repositories import background_jobs as background_jobs_repository
 from openflow.repositories import job_claims
 from openflow.worker.handlers import HANDLERS, JobContext
-from openflow.worker.runner import Worker, WorkerConfig
+from openflow.worker.runner import Worker, WorkerConfig, error_record
 from tests.conftest import SeededUser
 
 DEFAULT_LEASE = timedelta(seconds=120)
@@ -518,3 +519,45 @@ async def test_lease_is_renewed_while_a_job_runs(
     attempts = await attempts_of(owner_engine, org_a.org_id, job_id)
     assert (job.status, job.attempts) == ("succeeded", 1)
     assert [a.outcome for a in attempts] == ["succeeded"]
+
+
+def test_error_record_survives_unserialisable_details() -> None:
+    """Details json cannot encode (sets, objects) are stringified instead of raising."""
+
+    class Opaque:
+        """An object with no JSON form."""
+
+        def __repr__(self) -> str:
+            return "<opaque>"
+
+    err = AppError(error_catalog.BACKGROUND_JOB_LEASE_LOST, details={"ids": {1}, "obj": Opaque()})
+    record = error_record(err)
+    assert record["code"] == error_catalog.BACKGROUND_JOB_LEASE_LOST.code
+    assert record["details"]["ids"] == "{1}"
+    assert record["details"]["obj"] == "<opaque>"
+    # The stored form must be encodable.
+    json.dumps(record)
+
+
+async def test_renewal_logs_unexpected_errors_and_keeps_renewing(
+    app_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A non-database failure in a renewal is logged, and the next tick still renews."""
+    worker = make_worker(app_engine, lease=timedelta(seconds=0.3))
+    calls = {"count": 0}
+
+    async def flaky_renew() -> None:
+        """Fail on the first tick with an unexpected error, succeed afterwards."""
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise ValueError("boom")
+
+    monkeypatch.setattr(worker, "renew_leases", flaky_renew)
+    with capture_logs() as logs:
+        task = asyncio.create_task(worker.renew_until_cancelled())
+        await asyncio.sleep(0.5)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    # The task outlived the failure: more than one tick ran, and the failure was logged.
+    assert calls["count"] >= 2
+    assert any(entry.get("code") == "internal.unexpected" for entry in logs)

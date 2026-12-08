@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { mockFetchRoutes } from "../../test/mockFetch";
@@ -19,6 +19,7 @@ const baseJob = {
     max_attempts: 5,
     locked_until: null,
     application_id: "app-1",
+    job_id: "posting-1",
     source_transition_id: null,
     created_at: "2026-12-01T10:00:00Z",
     updated_at: "2026-12-01T10:00:00Z",
@@ -54,6 +55,7 @@ const detailBody = {
     job: deadJob,
     attempts: [
         {
+            id: "att-1",
             attempt: 1,
             started_at: "2026-12-01T10:00:00Z",
             finished_at: "2026-12-01T10:00:05Z",
@@ -208,5 +210,145 @@ describe("OperationsPage", () => {
         renderWithProviders(routes, "/operations");
         await screen.findByText("send_email");
         expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+    });
+
+    it("links the application to its board panel when the posting id is known", async () => {
+        setup({ "jobs.view": "org" });
+        renderWithProviders(routes, "/operations");
+        // Both rows belong to the same application.
+        const [link] = await screen.findAllByRole("link", { name: "app-1" });
+        expect(link).toHaveAttribute("href", "/jobs/posting-1/applications/app-1");
+    });
+
+    it("shows plain text when the posting id is missing", async () => {
+        setup(
+            { "jobs.view": "org" },
+            {
+                "GET /api/jobs-queue": {
+                    status: 200,
+                    body: { ...listBody, items: [{ ...deadJob, job_id: null }] },
+                },
+            },
+        );
+        renderWithProviders(routes, "/operations");
+        expect(await screen.findByText("app-1")).toBeInTheDocument();
+        expect(screen.queryByRole("link", { name: "app-1" })).not.toBeInTheDocument();
+    });
+
+    it("renders attempts that share an attempt number as separate rows", async () => {
+        const errors: unknown[] = [];
+        const spy = vi.spyOn(console, "error").mockImplementation((...args) => {
+            errors.push(args);
+        });
+        setup(
+            { "jobs.view": "org" },
+            {
+                "GET /api/jobs-queue/job-dead": {
+                    status: 200,
+                    body: {
+                        job: deadJob,
+                        attempts: [
+                            {
+                                id: "att-a",
+                                attempt: 1,
+                                started_at: null,
+                                finished_at: "2026-12-01T10:00:05Z",
+                                outcome: "released",
+                                error: null,
+                                worker_id: "worker-released",
+                            },
+                            {
+                                id: "att-b",
+                                attempt: 1,
+                                started_at: null,
+                                finished_at: "2026-12-01T10:00:09Z",
+                                outcome: "succeeded",
+                                error: null,
+                                worker_id: "worker-done",
+                            },
+                        ],
+                    },
+                },
+            },
+        );
+        renderWithProviders(routes, "/operations");
+        const buttons = await screen.findAllByRole("button", { name: "Show attempts" });
+        await userEvent.setup().click(buttons[0]!);
+        expect(await screen.findByText("worker-released")).toBeInTheDocument();
+        expect(screen.getByText("worker-done")).toBeInTheDocument();
+        // React warns about duplicate keys through console.error.
+        expect(errors).toEqual([]);
+        spy.mockRestore();
+    });
+
+    it("renders a job whose last_error has only a code", async () => {
+        setup(
+            { "jobs.view": "org" },
+            {
+                "GET /api/jobs-queue": {
+                    status: 200,
+                    body: { ...listBody, items: [{ ...deadJob, last_error: { code: "x.y" } }] },
+                },
+            },
+        );
+        renderWithProviders(routes, "/operations");
+        const row = (await screen.findByText("send_email")).closest("tr");
+        if (!row) throw new Error("row missing");
+        expect(within(row).getByText("x.y")).toBeInTheDocument();
+    });
+
+    it("clears a previous retry error when a new retry starts", async () => {
+        const conflict = {
+            status: 409,
+            body: {
+                error: {
+                    code: "background_job.not_dead",
+                    message: "Only dead jobs can be retried.",
+                    details: null,
+                },
+            },
+        };
+        setup(
+            { "jobs.view": "org", "jobs.retry": "org" },
+            {
+                "POST /api/jobs-queue/job-dead/retry": [
+                    conflict,
+                    { status: 200, body: { ...deadJob, status: "queued" } },
+                ],
+            },
+        );
+        renderWithProviders(routes, "/operations");
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole("button", { name: "Retry" }));
+        expect(await screen.findByRole("alert")).toHaveTextContent("Only dead jobs");
+        await user.click(screen.getByRole("button", { name: "Retry" }));
+        await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    });
+
+    it("keeps the rows and shows a message when a later page fails", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (input: RequestInfo | URL) => {
+                const url = String(input);
+                if (url.startsWith("/api/auth/me")) {
+                    return new Response(JSON.stringify(meBody({ "jobs.view": "org" })));
+                }
+                if (url.includes("before=job-queued")) {
+                    return new Response(
+                        JSON.stringify({
+                            error: { code: "internal.unexpected", message: "boom", details: null },
+                        }),
+                        { status: 500 },
+                    );
+                }
+                return new Response(JSON.stringify({ ...listBody, next_before: "job-queued" }));
+            }),
+        );
+        renderWithProviders(routes, "/operations");
+        await userEvent.setup().click(await screen.findByRole("button", { name: "Load more" }));
+        expect(await screen.findByRole("alert")).toHaveTextContent("Could not load more jobs");
+        // The already loaded rows stay visible and paging can be retried.
+        expect(screen.getByText("send_email")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Load more" })).toBeInTheDocument();
     });
 });

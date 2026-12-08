@@ -1,6 +1,7 @@
 """Worker core: claim due jobs, run handlers under a lease, record retry or dead-letter."""
 
 import asyncio
+import json
 import random
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -38,8 +39,12 @@ class WorkerConfig:
 
 
 def error_record(err: AppError) -> dict[str, Any]:
-    """The JSON stored as last_error / attempt error (same shape the claim function writes)."""
-    return {
+    """The JSON stored as last_error / attempt error (same shape the claim function writes).
+
+    Details may hold values json cannot encode (sets, objects); they are stringified so
+    recording a failure can never itself fail.
+    """
+    record = {
         "code": err.code,
         "kind": err.kind,
         "retryable": err.retryable,
@@ -47,6 +52,8 @@ def error_record(err: AppError) -> dict[str, Any]:
         "details": err.details or {},
         "origin": {"module": err.origin.module, "function": err.origin.function},
     }
+    # Round-trip through json with a str fallback to get a guaranteed-serialisable dict.
+    return json.loads(json.dumps(record, default=str))
 
 
 def lease_lost_error(job_id: UUID) -> AppError:
@@ -264,12 +271,13 @@ class Worker:
             )
 
     async def renew_until_cancelled(self) -> None:
-        """Renew every lease/3 while a batch is in flight; database errors are logged, not fatal."""
+        """Renew every lease/3 while a batch is in flight; any failure is logged, not fatal."""
         interval = self.config.lease.total_seconds() / RENEWALS_PER_LEASE
         # Runs until the batch cancels it.
         while True:
             await asyncio.sleep(interval)
             try:
                 await self.renew_leases()
-            except (OperationalError, InterfaceError) as error:
-                self.log_failure(error)
+            except Exception as error:
+                # Any failure is logged and renewal continues; only cancellation ends the loop.
+                self.log_failure_safely(error)

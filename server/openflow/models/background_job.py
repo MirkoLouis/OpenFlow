@@ -68,7 +68,8 @@ class BackgroundJob(Base):
     application_id: Mapped[UUID | None]
     source_transition_id: Mapped[UUID | None]
     created_at: Mapped[datetime] = created_at_column()
-    # Set by the claim; the worker reads it as the start time of the running attempt.
+    # Means "last claim or retry": set by the claim (the worker reads it as the start time of the
+    # running attempt) and by a manual retry; not a general modification time.
     updated_at: Mapped[datetime] = created_at_column()
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
