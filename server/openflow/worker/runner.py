@@ -8,6 +8,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import structlog
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -18,6 +19,8 @@ from openflow.models.background_job import BackgroundJob
 from openflow.repositories import job_claims
 from openflow.worker.backoff import backoff_seconds
 from openflow.worker.handlers import HANDLERS, Handler, JobContext
+
+logger = structlog.get_logger(__name__)
 
 # The renewal task wakes this many times per lease period.
 RENEWALS_PER_LEASE = 3
@@ -94,7 +97,10 @@ class Worker:
         self.in_flight.update(row.id for row in claimed)
         renewal = asyncio.create_task(self.renew_until_cancelled())
         try:
-            await asyncio.gather(*(self.process_safely(row.id, row.org_id) for row in claimed))
+            await asyncio.gather(
+                *(self.process_safely(row.id, row.org_id) for row in claimed),
+                return_exceptions=True,
+            )
         finally:
             # The batch is over: stop renewing before forgetting the ids.
             renewal.cancel()
@@ -115,7 +121,15 @@ class Worker:
         try:
             await self.process(job_id, org_id)
         except Exception as error:
-            self.log_failure(error, job_id=str(job_id), org_id=str(org_id))
+            self.log_failure_safely(error, job_id=str(job_id), org_id=str(org_id))
+
+    def log_failure_safely(self, error: Exception, **context: Any) -> None:
+        """Log a failure; a broken logger must not abort the rest of the batch."""
+        try:
+            self.log_failure(error, **context)
+        except Exception:
+            # Last resort: the lease expires and the job is retried; nothing else to do here.
+            logger.exception("worker_failure_logging_failed", **context)
 
     def log_failure(self, error: Exception, **context: Any) -> None:
         """Normalize any failure to the taxonomy and log it with the traceback for 5xx kinds."""
@@ -167,7 +181,7 @@ class Worker:
         """Fenced success; losing the lease raises so the handler's writes roll back too."""
         worker_id = self.config.worker_id
         # No row back means another worker owns the job: abort the whole transaction.
-        if not await job_claims.mark_succeeded(session, job.id, worker_id):
+        if not await job_claims.mark_succeeded(session, job.id, worker_id, job.attempts):
             raise lease_lost_error(job.id)
         await job_claims.insert_attempt(
             session,
@@ -190,9 +204,11 @@ class Worker:
         # Retry only errors marked retryable and only while attempts remain.
         if err.retryable and job.attempts < job.max_attempts:
             delay = backoff_seconds(job.attempts, self.rng)
-            fenced = await job_claims.requeue_failed(session, job.id, worker_id, record, delay)
+            fenced = await job_claims.requeue_failed(
+                session, job.id, worker_id, job.attempts, record, delay
+            )
         else:
-            fenced = await job_claims.mark_dead(session, job.id, worker_id, record)
+            fenced = await job_claims.mark_dead(session, job.id, worker_id, job.attempts, record)
         # Lost the lease while failing: the new owner records its own outcome.
         if not fenced:
             raise lease_lost_error(job.id)

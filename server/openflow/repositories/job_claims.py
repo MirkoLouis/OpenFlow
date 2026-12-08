@@ -70,15 +70,18 @@ async def load_running_job(
     return result.scalar_one_or_none()
 
 
-async def mark_succeeded(session: AsyncSession, job_id: UUID, worker_id: str) -> bool:
-    """Fenced: finish the job only while this worker still holds it; False when it lost it."""
+async def mark_succeeded(
+    session: AsyncSession, job_id: UUID, worker_id: str, attempts: int
+) -> bool:
+    """Fenced on worker and attempt: finish the job; False when this attempt lost it."""
     result = await session.execute(
         text(
             "UPDATE background_jobs SET status = 'succeeded', finished_at = now(), "
             "locked_by = NULL, locked_until = NULL, last_error = NULL "
-            "WHERE id = :id AND status = 'running' AND locked_by = :worker RETURNING id"
+            "WHERE id = :id AND status = 'running' AND locked_by = :worker "
+            "AND attempts = :attempts RETURNING id"
         ),
-        {"id": job_id, "worker": worker_id},
+        {"id": job_id, "worker": worker_id, "attempts": attempts},
     )
     return result.first() is not None
 
@@ -87,6 +90,7 @@ async def requeue_failed(
     session: AsyncSession,
     job_id: UUID,
     worker_id: str,
+    attempts: int,
     error: dict[str, Any],
     delay_seconds: float,
 ) -> bool:
@@ -96,24 +100,32 @@ async def requeue_failed(
             "UPDATE background_jobs SET status = 'queued', "
             "run_at = now() + make_interval(secs => CAST(:delay AS double precision)), "
             "last_error = CAST(:error AS jsonb), locked_by = NULL, locked_until = NULL "
-            "WHERE id = :id AND status = 'running' AND locked_by = :worker RETURNING id"
+            "WHERE id = :id AND status = 'running' AND locked_by = :worker "
+            "AND attempts = :attempts RETURNING id"
         ),
-        {"id": job_id, "worker": worker_id, "delay": delay_seconds, "error": json.dumps(error)},
+        {
+            "id": job_id,
+            "worker": worker_id,
+            "attempts": attempts,
+            "delay": delay_seconds,
+            "error": json.dumps(error),
+        },
     )
     return result.first() is not None
 
 
 async def mark_dead(
-    session: AsyncSession, job_id: UUID, worker_id: str, error: dict[str, Any]
+    session: AsyncSession, job_id: UUID, worker_id: str, attempts: int, error: dict[str, Any]
 ) -> bool:
     """Fenced: dead-letter the job with its last error; False when the lease was lost."""
     result = await session.execute(
         text(
             "UPDATE background_jobs SET status = 'dead', finished_at = now(), "
             "last_error = CAST(:error AS jsonb), locked_by = NULL, locked_until = NULL "
-            "WHERE id = :id AND status = 'running' AND locked_by = :worker RETURNING id"
+            "WHERE id = :id AND status = 'running' AND locked_by = :worker "
+            "AND attempts = :attempts RETURNING id"
         ),
-        {"id": job_id, "worker": worker_id, "error": json.dumps(error)},
+        {"id": job_id, "worker": worker_id, "attempts": attempts, "error": json.dumps(error)},
     )
     return result.first() is not None
 

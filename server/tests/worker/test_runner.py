@@ -13,6 +13,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from structlog.testing import capture_logs
 
+from openflow.core import error_catalog
 from openflow.core.db import session_factory_for, set_org_context
 from openflow.repositories import background_jobs as background_jobs_repository
 from openflow.repositories import job_claims
@@ -300,6 +301,66 @@ async def test_expired_lease_at_max_attempts_goes_dead(
     assert (job.status, job.last_error["code"]) == ("dead", "background_job.lease_expired")
     attempts = await attempts_of(owner_engine, org_a.org_id, job_id)
     assert [(a.attempt, a.outcome) for a in attempts] == [(1, "lease_expired")]
+    # The SQL-written error must equal the catalog spec's fields.
+    spec = error_catalog.BACKGROUND_JOB_LEASE_EXPIRED
+    assert job.last_error["code"] == spec.code
+    assert job.last_error["kind"] == spec.kind == "internal"
+    assert job.last_error["retryable"] is True
+    assert job.last_error["retryable"] == bool(spec.retryable)
+    assert job.last_error["message"] == spec.message
+
+
+async def test_stale_attempt_by_same_worker_id_cannot_finish_newer_attempt(
+    app_engine: AsyncEngine, owner_engine: AsyncEngine, org_a: SeededUser
+) -> None:
+    """The same worker id reclaiming its expired job must not let the stale run finish it."""
+    job_id = await add_job(app_engine, owner_engine, org_a.org_id)
+
+    async def reclaim_meanwhile(session: AsyncSession, ctx: JobContext) -> None:
+        """Simulate expiry plus a reclaim by the same worker id: attempt 2 is now running."""
+        await owner_sql(
+            owner_engine,
+            ctx.org_id,
+            "UPDATE background_jobs SET attempts = attempts + 1 WHERE id = :j",
+            j=ctx.job_id,
+        )
+
+    worker = make_worker(app_engine, handlers={"test_noop": reclaim_meanwhile})
+    await worker.run_batch()
+    job = await job_row(owner_engine, org_a.org_id, job_id)
+    assert (job.status, job.attempts, job.locked_by) == ("running", 2, "w1")
+    attempts = await attempts_of(owner_engine, org_a.org_id, job_id)
+    assert not attempts
+
+
+async def test_one_failure_logging_error_does_not_abort_the_batch(
+    app_engine: AsyncEngine,
+    owner_engine: AsyncEngine,
+    org_a: SeededUser,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If logging one job's failure raises, the other jobs of the batch still finish."""
+    failing = await add_job(
+        app_engine, owner_engine, org_a.org_id, payload={"fail_code": "move.gate_failed"}
+    )
+    fine = [await add_job(app_engine, owner_engine, org_a.org_id) for _ in range(2)]
+    worker = make_worker(app_engine)
+    real_log_failure = worker.log_failure
+    calls = {"count": 0}
+
+    def broken_log_failure(error: Exception, **context: Any) -> None:
+        """Raise on the first call (the failing job's record), then log normally."""
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise RuntimeError("logger down")
+        real_log_failure(error, **context)
+
+    monkeypatch.setattr(worker, "log_failure", broken_log_failure)
+    assert await worker.run_batch() == 3
+    for job_id in fine:
+        assert (await job_row(owner_engine, org_a.org_id, job_id)).status == "succeeded"
+    # The failing job was rolled back and keeps its lease until it expires.
+    assert (await job_row(owner_engine, org_a.org_id, failing)).status == "running"
 
 
 async def test_worker_acts_only_under_job_org(
