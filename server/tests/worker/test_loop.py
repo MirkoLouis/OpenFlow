@@ -6,7 +6,7 @@ from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
 
-from sqlalchemy import make_url
+from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from openflow.core.db import session_factory_for, set_org_context
@@ -95,6 +95,63 @@ async def test_poll_fallback_runs_due_job_without_notify(
         assert await wait_until(succeeded, 3.0)
     finally:
         await stop_loop(task, stop)
+
+
+async def test_loop_survives_listener_connection_loss(
+    app_engine: AsyncEngine, owner_engine: AsyncEngine, org_a: SeededUser
+) -> None:
+    """Terminating the LISTEN backend does not stop the loop: a new job still succeeds."""
+    stop = asyncio.Event()
+    task = asyncio.create_task(run_forever(loop_worker(app_engine, 0.3), listen_url(), stop, None))
+    try:
+        await asyncio.sleep(1.0)
+        # The listener runs as the app role, which may terminate (and see) its own backends.
+        async with app_engine.begin() as connection:
+            result = await connection.execute(
+                text(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
+                    " WHERE query LIKE 'LISTEN%' AND datname = current_database()"
+                    " AND pid <> pg_backend_pid()"
+                )
+            )
+            terminated = result.all()
+        # The listener's backend existed and was terminated.
+        assert len(terminated) >= 1
+        await asyncio.sleep(0.5)
+        job_id = await add_job(app_engine, owner_engine, org_a.org_id)
+
+        async def succeeded() -> bool:
+            """True once the job has run despite the broken listener."""
+            return await status_of(owner_engine, org_a.org_id, job_id) == "succeeded"
+
+        assert await wait_until(succeeded, 5.0)
+        # The loop is still running (it did not crash).
+        assert not task.done()
+    finally:
+        await stop_loop(task, stop)
+
+
+async def test_stopping_between_batches_claims_no_more(
+    app_engine: AsyncEngine, owner_engine: AsyncEngine, org_a: SeededUser
+) -> None:
+    """With stopping set mid-batch, the batch finishes and no further batch is claimed."""
+    job_ids = [
+        await add_job(app_engine, owner_engine, org_a.org_id, payload={"sleep_ms": 400})
+        for _ in range(3)
+    ]
+    config = WorkerConfig(worker_id="stop-worker", concurrency=1, lease=timedelta(seconds=30))
+    worker = Worker(session_factory_for(app_engine), config)
+    draining = asyncio.create_task(worker.drain())
+
+    async def one_running() -> bool:
+        """True once the first batch holds a job."""
+        return bool(worker.in_flight)
+
+    assert await wait_until(one_running, 5.0)
+    worker.stopping = True
+    assert await asyncio.wait_for(draining, timeout=10) == 1
+    statuses = sorted([await status_of(owner_engine, org_a.org_id, job_id) for job_id in job_ids])
+    assert statuses == ["queued", "queued", "succeeded"]
 
 
 async def test_once_drains_and_exits(

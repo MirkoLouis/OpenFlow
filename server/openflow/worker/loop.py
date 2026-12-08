@@ -13,17 +13,26 @@ from openflow.worker.runner import Worker
 
 logger = structlog.get_logger(__name__)
 
+# Upper bound for establishing the listener connection.
+CONNECT_TIMEOUT_SECONDS = 5
+
 
 async def open_listener(listen_url: str) -> psycopg.AsyncConnection | None:
     """Connect and LISTEN on the jobs channel; None (after logging) when the database is down."""
+    connection: psycopg.AsyncConnection | None = None
     try:
-        connection = await psycopg.AsyncConnection.connect(listen_url, autocommit=True)
+        # The timeout keeps an unreachable, silent host from blocking shutdown indefinitely.
+        connection = await psycopg.AsyncConnection.connect(
+            listen_url, autocommit=True, connect_timeout=CONNECT_TIMEOUT_SECONDS
+        )
         # The channel is a fixed constant identifier, never input.
         await connection.execute(f"LISTEN {NOTIFY_CHANNEL}")
     except psycopg.Error as error:
         log_app_error(
             AppError(error_catalog.DEPENDENCY_DATABASE_UNAVAILABLE), cause=type(error).__name__
         )
+        # Connected but LISTEN failed: do not leak the half-set-up connection.
+        await close_quietly(connection)
         return None
     return connection
 
@@ -69,7 +78,11 @@ async def sleep_until_woken(
         notified.cancel()
         await asyncio.gather(notified, return_exceptions=True)
         return True
-    return notified.result()
+    if notified.result():
+        return True
+    # The listener broke: back off for one poll interval (or stop) instead of spinning.
+    await asyncio.wait({stop_task}, timeout=poll_seconds)
+    return False
 
 
 async def drain_or_stop(worker: Worker, stop_task: asyncio.Task[bool]) -> bool:

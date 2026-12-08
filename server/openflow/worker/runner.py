@@ -124,13 +124,20 @@ class Worker:
         await asyncio.wait({draining}, timeout=self.config.shutdown_grace_seconds)
         # Everything finished within the grace period: nothing to release.
         if draining.done():
-            await asyncio.gather(draining, return_exceptions=True)
+            await self.log_drain_outcome(draining)
             return
         # Snapshot before cancelling: the batch forgets its ids as it unwinds.
         abandoned = list(self.in_flight)
         draining.cancel()
-        await asyncio.gather(draining, return_exceptions=True)
+        await self.log_drain_outcome(draining)
         await self.release_abandoned(abandoned)
+
+    async def log_drain_outcome(self, draining: asyncio.Task[int]) -> None:
+        """Await the drain task; a failure it ended with is logged, never silently dropped."""
+        (outcome,) = await asyncio.gather(draining, return_exceptions=True)
+        # Cancellation is the expected end of an abandoned drain; anything else is a failure.
+        if isinstance(outcome, Exception):
+            self.log_failure_safely(outcome)
 
     async def release_abandoned(self, job_ids: Sequence[UUID]) -> None:
         """Hand cancelled jobs back to the queue; if that fails their leases expire instead."""
