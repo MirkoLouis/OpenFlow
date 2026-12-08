@@ -381,7 +381,12 @@ async def jobs_b(owner_engine: AsyncEngine, org_b: SeededUser, org_users: OrgUse
 
 
 async def seed_application(
-    owner_engine: AsyncEngine, jobs: SeededJobs, stage: str, *, tech: bool = False
+    owner_engine: AsyncEngine,
+    jobs: SeededJobs,
+    stage: str,
+    *,
+    tech: bool = False,
+    email: str | None = None,
 ) -> tuple[UUID, UUID]:
     """Insert a candidate and an application at the stage; return (application id, version id)."""
     job_id = jobs.tech_job_id if tech else jobs.deped_job_id
@@ -394,7 +399,7 @@ async def seed_application(
                     "INSERT INTO candidates (org_id, full_name, email) "
                     "VALUES (:o, 'Ann', :e) RETURNING id"
                 ),
-                {"o": jobs.org_id, "e": f"{stage}-{tech}@c.test"},
+                {"o": jobs.org_id, "e": email or f"{stage}-{tech}@c.test"},
             )
         ).scalar_one()
         application_id = (
