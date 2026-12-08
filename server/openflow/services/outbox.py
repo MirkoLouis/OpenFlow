@@ -7,9 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from openflow.engine.definition import OnEnterAction, StageDefinition
 from openflow.repositories import background_jobs as background_jobs_repository
+from openflow.repositories.background_jobs import NOTIFY_CHANNEL
 
-# Channel workers LISTEN on (the repository issues the matching pg_notify).
-NOTIFY_CHANNEL = "openflow_jobs"
+# Re-exported so listeners import the channel name from the service layer.
+__all__ = ["NOTIFY_CHANNEL", "action_delay", "enqueue_stage_actions", "idempotency_key"]
 
 
 def idempotency_key(transition_id: UUID, action_index: int) -> str:
@@ -43,7 +44,7 @@ async def enqueue_stage_actions(
             session,
             org_id=org_id,
             kind=action.type,
-            payload={"action": action.model_dump()},
+            payload={"action": action.model_dump(mode="json")},
             idempotency_key=idempotency_key(transition_id, index),
             application_id=application_id,
             source_transition_id=transition_id,

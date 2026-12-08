@@ -85,14 +85,21 @@ async def test_move_to_stage_without_actions_enqueues_nothing(
 async def test_failed_move_enqueues_nothing(
     login_as: LoginAs, jobs_a: SeededJobs, owner_engine: AsyncEngine
 ) -> None:
-    """A version conflict and a disallowed target both leave zero job rows."""
+    """A version conflict, a disallowed target and a failed gate all leave zero job rows."""
     application_id, _ = await seed_application(owner_engine, jobs_a, "applied")
     client = await login_as("hr_admin")
     conflict = await post_move(client, application_id, "initial_eval", version=9)
     assert conflict.status_code == 409
     disallowed = await post_move(client, application_id, "assessment")
-    assert disallowed.status_code >= 400
+    assert disallowed.status_code == 422
+    assert disallowed.json()["error"]["code"] == "move.transition_not_allowed"
+    # initial_eval has no submissions, so its exit gate to assessment fails.
+    gated_id, _ = await seed_application(owner_engine, jobs_a, "initial_eval")
+    gate_failed = await post_move(client, gated_id, "assessment")
+    assert gate_failed.status_code == 422
+    assert gate_failed.json()["error"]["code"] == "move.gate_failed"
     assert await jobs_of(owner_engine, jobs_a.org_id, application_id) == []
+    assert await jobs_of(owner_engine, jobs_a.org_id, gated_id) == []
 
 
 async def test_remind_after_days_sets_run_at_in_future(

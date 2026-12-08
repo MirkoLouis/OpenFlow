@@ -10,6 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from openflow.models.background_job import BackgroundJob
 
+# Channel workers LISTEN on.
+NOTIFY_CHANNEL = "openflow_jobs"
+
 
 async def insert_job(
     session: AsyncSession,
@@ -43,4 +46,4 @@ async def insert_job(
 
 async def notify_new_jobs(session: AsyncSession) -> None:
     """Wake listening workers; delivered only when the surrounding transaction commits."""
-    await session.execute(select(func.pg_notify("openflow_jobs", "")))
+    await session.execute(select(func.pg_notify(NOTIFY_CHANNEL, "")))
