@@ -170,7 +170,12 @@ async def test_hiring_manager_grants(owner_session: AsyncSession) -> None:
 async def test_viewer_has_every_view_key(owner_session: AsyncSession) -> None:
     created = await make_org(owner_session)
     grants = await grants_of(owner_session, created.org_id, "viewer")
-    expected = {key for key in REGISTRY if key.partition(".")[2].startswith("view")}
+    # The Operations area (jobs.view) is reserved for owner and hr_admin.
+    expected = {
+        key
+        for key in REGISTRY
+        if key.partition(".")[2].startswith("view") and REGISTRY[key].area != "Operations"
+    }
     assert set(grants) == expected
     assert {"audit_log.view", "report.view", "pipeline.view"} <= expected
     assert set(grants.values()) == {"all"}

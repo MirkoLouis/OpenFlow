@@ -201,13 +201,29 @@ def referenced_spec_constants() -> set[str]:
     return names
 
 
+# Specs registered ahead of the code that raises them (slice 3b, Tasks 4 and 6). Remove each
+# name here as it gets referenced; the test below fails once an entry is no longer needed.
+PENDING_SPECS = frozenset(
+    {
+        "BACKGROUND_JOB_NOT_DEAD",
+        "BACKGROUND_JOB_LEASE_EXPIRED",
+        "BACKGROUND_JOB_LEASE_LOST",
+        "DEPENDENCY_TEST_SINK_FAILED",
+    }
+)
+
+
 def test_every_catalog_spec_is_used() -> None:
     """No dead codes: each spec is referenced (the status mapping references the http.* ones)."""
     constants = {
         name: value for name, value in vars(error_catalog).items() if isinstance(value, ErrorSpec)
     }
-    unused = sorted(set(constants) - referenced_spec_constants())
+    referenced = referenced_spec_constants()
+    unused = sorted(set(constants) - referenced - PENDING_SPECS)
     assert not unused, f"unused catalog specs: {unused}"
+    # A pending entry that is now referenced (or no longer exists) must be dropped from the list.
+    stale = sorted(PENDING_SPECS & referenced | PENDING_SPECS - constants.keys())
+    assert not stale, f"stale PENDING_SPECS entries: {stale}"
 
 
 def test_catalog_modules_are_known_areas() -> None:

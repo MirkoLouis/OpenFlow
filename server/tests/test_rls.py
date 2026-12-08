@@ -31,6 +31,8 @@ ORG_SCOPED_TABLES = [
     "applications",
     "stage_transitions",
     "form_submissions",
+    "background_jobs",
+    "background_job_attempts",
 ]
 
 
@@ -127,6 +129,7 @@ APPEND_ONLY_TABLES = {
     "pipeline_versions",
     "form_definitions",
     "stage_transitions",
+    "background_job_attempts",
 }
 WRITABLE_TABLES = [table for table in ORG_SCOPED_TABLES if table not in APPEND_ONLY_TABLES]
 
@@ -180,6 +183,14 @@ INSERT_FOR_OTHER_ORG = {
         "INSERT INTO form_submissions "
         "(org_id, application_id, stage_key, form_definition_id, evaluator_id, data) "
         "VALUES (:b, :application_b, 'x', :form_b, :user_b, '{}')"
+    ),
+    "background_jobs": (
+        "INSERT INTO background_jobs (org_id, kind, idempotency_key) "
+        "VALUES (:b, 'test_noop', 'other-org-key')"
+    ),
+    "background_job_attempts": (
+        "INSERT INTO background_job_attempts (org_id, job_id, attempt, outcome) "
+        "VALUES (:b, :background_job_b, 1, 'failed')"
     ),
 }
 
@@ -254,7 +265,11 @@ async def test_orgs_own_row_updatable_but_not_the_other(
     assert (own.rowcount, other.rowcount) == (1, 0)
 
 
-@pytest.mark.parametrize("table", WRITABLE_TABLES)
+# Updatable but never deletable by the app role (see test_app_role_cannot_delete_jobs).
+NO_DELETE_TABLES = {"background_jobs"}
+
+
+@pytest.mark.parametrize("table", [t for t in WRITABLE_TABLES if t not in NO_DELETE_TABLES])
 async def test_delete_other_org_row_affects_zero_rows_on_every_table(
     app_conn: AsyncConnection, two_orgs: TwoOrgs, table: str
 ) -> None:

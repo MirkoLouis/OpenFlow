@@ -18,6 +18,7 @@ EXPECTED_AREA_COUNTS = {
     "Process setup": 7,
     "Reports": 2,
     "Administration": 8,
+    "Operations": 2,
 }
 
 
@@ -37,7 +38,7 @@ def test_registry_has_blueprint_catalog() -> None:
         "role.manage",
         "audit_log.view",
     } <= REGISTRY.keys()
-    assert len(REGISTRY) == 51
+    assert len(REGISTRY) == 53
 
 
 def test_registry_area_counts() -> None:
@@ -106,3 +107,11 @@ def test_require_rejects_unknown_key_at_definition_time() -> None:
 def test_require_marks_the_dependency() -> None:
     """The returned dependency carries the permission marker used by the coverage test."""
     assert getattr(require("job.view"), "__openflow_permission__") == "job.view"  # noqa: B009
+
+
+def test_jobs_permissions_registered() -> None:
+    """jobs.view and jobs.retry exist in the Operations area; retry requires view."""
+    assert REGISTRY["jobs.view"].area == "Operations"
+    assert REGISTRY["jobs.retry"].area == "Operations"
+    assert REGISTRY["jobs.retry"].depends_on == ("jobs.view",)
+    assert REGISTRY["jobs.view"].depends_on == ()

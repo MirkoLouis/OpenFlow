@@ -20,6 +20,7 @@ AREAS = frozenset(
         "application",
         "auth",
         "authz",
+        "background_job",
         "board",
         "candidate",
         "config",
@@ -244,6 +245,39 @@ BOARD_UNKNOWN_STAGE = ErrorSpec(
     500,
     "An application sits on a stage its pipeline does not define",
     "board",
+)
+
+# --- background jobs ---
+BACKGROUND_JOB_NOT_DEAD = ErrorSpec(
+    "background_job.not_dead",
+    "conflict",
+    409,
+    "Only dead jobs can be retried",
+    "background_job",
+)
+# Recorded on the job by the claim function when a worker lets its lease run out.
+BACKGROUND_JOB_LEASE_EXPIRED = ErrorSpec(
+    "background_job.lease_expired",
+    "internal",
+    500,
+    "The worker stopped before finishing the job",
+    "background_job",
+    retryable=True,
+)
+BACKGROUND_JOB_LEASE_LOST = ErrorSpec(
+    "background_job.lease_lost",
+    "conflict",
+    409,
+    "The job lease was taken over by another worker",
+    "background_job",
+)
+# Raised by the test-only HTTP sink handler used by the kill-test.
+DEPENDENCY_TEST_SINK_FAILED = ErrorSpec(
+    "dependency.test_sink_failed",
+    "dependency",
+    502,
+    "The test sink did not acknowledge",
+    "dependency",
 )
 
 # --- infrastructure ---

@@ -8,6 +8,7 @@ from openflow.core.db import set_org_context
 from openflow.core.errors import AppError
 from openflow.services.orgs import CreatedOrg, create_org
 from openflow.services.roles import (
+    PRESET_ROLES,
     assert_not_removing_own_role_manage,
     assert_owner_invariant,
 )
@@ -64,3 +65,18 @@ async def test_keeping_role_manage_is_allowed(owner_session: AsyncSession) -> No
         owner_session, created.owner_user_id, ["hr_admin", "viewer"]
     )
     await assert_not_removing_own_role_manage(owner_session, created.owner_user_id, ["owner"])
+
+
+def test_viewer_preset_has_no_jobs_view() -> None:
+    """The viewer's catch-all view rule must not reach the operations keys."""
+    assert not {"jobs.view", "jobs.retry"} & PRESET_ROLES["viewer"].grants.keys()
+
+
+def test_owner_and_hr_admin_get_jobs_permissions() -> None:
+    """Owner and hr_admin hold both operations keys at scope all; no other preset does."""
+    for role_key in ("owner", "hr_admin"):
+        grants = PRESET_ROLES[role_key].grants
+        assert grants["jobs.view"] == "all"
+        assert grants["jobs.retry"] == "all"
+    for role_key in ("recruiter", "hiring_manager", "evaluator", "viewer"):
+        assert not {"jobs.view", "jobs.retry"} & PRESET_ROLES[role_key].grants.keys()

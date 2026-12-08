@@ -15,6 +15,8 @@ from openflow.schemas.roles import PermissionAreaOut, PermissionOut, RoleOut
 
 OWNER_ROLE_KEY = "owner"
 ROLE_MANAGE_PERMISSION = "role.manage"
+# Registry area of the queue-administration keys, reserved for owner and hr_admin.
+OPERATIONS_AREA = "Operations"
 
 
 @dataclass(frozen=True)
@@ -52,7 +54,12 @@ def in_areas(*areas: str) -> Callable[[str], bool]:
 
 
 def is_view_key(key: str) -> bool:
-    """Whether the verb part of the key starts with 'view' (view, view_own, view_sensitive...)."""
+    """Whether the verb part of the key starts with 'view' (view, view_own, view_sensitive...).
+
+    Operations keys are excluded: the viewer preset must not see the background job queue.
+    """
+    if REGISTRY[key].area == OPERATIONS_AREA:
+        return False
     return key.partition(".")[2].startswith("view")
 
 
