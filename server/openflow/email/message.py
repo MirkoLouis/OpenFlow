@@ -3,9 +3,14 @@
 import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
+from email.errors import MessageError
+from email.headerregistry import Address
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.policy import default
+
+from openflow.core import error_catalog
+from openflow.core.errors import AppError
 
 
 @dataclass(frozen=True)
@@ -29,10 +34,26 @@ def message_id_for(idempotency_key: str) -> str:
     return f"<{digest}@openflow>"
 
 
+def validate_recipient(address: str) -> None:
+    """Reject anything but one plain addr-spec; raises without ever including the address."""
+    # Control characters (CR, LF, NUL...), whitespace and list/display-name syntax are refused.
+    if any(not char.isprintable() or char.isspace() or char in ",;<>" for char in address):
+        raise AppError(error_catalog.EMAIL_INVALID_RECIPIENT) from None
+    try:
+        parsed = Address(addr_spec=address)
+    except ValueError, IndexError, UnicodeError, MessageError:
+        # `from None`: the parser's message can contain the address.
+        raise AppError(error_catalog.EMAIL_INVALID_RECIPIENT) from None
+    # A usable address has a local part and a domain.
+    if not parsed.username or not parsed.domain:
+        raise AppError(error_catalog.EMAIL_INVALID_RECIPIENT) from None
+
+
 def build_mime(
     email: OutgoingEmail, *, sender: str, extra_headers: Mapping[str, str] | None = None
 ) -> MIMEMultipart:
     """A multipart/alternative message (text first, html second) with the derived Message-ID."""
+    validate_recipient(email.to)
     message = MIMEMultipart("alternative", policy=default)
     message["From"] = sender
     message["To"] = email.to

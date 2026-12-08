@@ -5,6 +5,7 @@ import random
 import smtplib
 import ssl
 from collections.abc import Mapping
+from email.mime.multipart import MIMEMultipart
 from typing import Protocol
 from uuid import UUID
 
@@ -14,7 +15,7 @@ from openflow.core import error_catalog
 from openflow.core.db import set_org_context
 from openflow.core.errors import AppError
 from openflow.email.config import EmailSettings
-from openflow.email.message import OutgoingEmail, build_mime, message_id_for
+from openflow.email.message import OutgoingEmail, build_mime, message_id_for, validate_recipient
 from openflow.repositories import message_templates as templates_repository
 
 # First SMTP reply code of a permanent failure.
@@ -60,12 +61,9 @@ class SmtpBackend:
         """Keep the connection settings."""
         self.settings = settings
 
-    def deliver_blocking(
-        self, email: OutgoingEmail, extra_headers: Mapping[str, str] | None
-    ) -> None:
-        """Connect, optionally upgrade to TLS and log in, then send (blocking)."""
+    def deliver_blocking(self, message: MIMEMultipart, recipient: str) -> None:
+        """Connect, optionally upgrade to TLS and log in, then send the built message (blocking)."""
         settings = self.settings
-        message = build_mime(email, sender=settings.smtp_from, extra_headers=extra_headers)
         timeout = settings.email_timeout_seconds
         # Implicit TLS uses a dedicated class; the others start in plain text.
         if settings.smtp_tls == "tls":
@@ -87,14 +85,16 @@ class SmtpBackend:
                     settings.smtp_password.get_secret_value() if settings.smtp_password else ""
                 )
                 client.login(settings.smtp_user, password)
-            client.send_message(message, from_addr=settings.smtp_from, to_addrs=[email.to])
+            client.send_message(message, from_addr=settings.smtp_from, to_addrs=[recipient])
 
     async def deliver(
         self, email: OutgoingEmail, extra_headers: Mapping[str, str] | None = None
     ) -> str:
         """Send in a thread, mapping failures to the taxonomy, and return the Message-ID."""
+        # Build (and validate the recipient) before the thread: an invalid address never connects.
+        message = build_mime(email, sender=self.settings.smtp_from, extra_headers=extra_headers)
         try:
-            await asyncio.to_thread(self.deliver_blocking, email, extra_headers)
+            await asyncio.to_thread(self.deliver_blocking, message, email.to)
         except (OSError, smtplib.SMTPException) as error:
             # `from None`: the original error text can contain the recipient address.
             raise map_smtp_error(error) from None
@@ -117,6 +117,8 @@ class MockApiBackend:
 
     async def send(self, email: OutgoingEmail, *, org_id: UUID) -> str:
         """Record the key, then send; a failed send rolls the record back so a retry delivers."""
+        # An invalid address must not leave a delivery record behind.
+        validate_recipient(email.to)
         message_id = message_id_for(email.idempotency_key)
         async with self.session_factory() as session, session.begin():
             await set_org_context(session, org_id)
@@ -144,6 +146,8 @@ class FlakyBackend:
 
     async def send(self, email: OutgoingEmail, *, org_id: UUID) -> str:
         """Pass through, or with probability `rate` raise one uniformly chosen fault."""
+        # Reject bad input before any fault is drawn.
+        validate_recipient(email.to)
         if self.rng.random() >= self.rate:
             return await self.inner.send(email, org_id=org_id)
         fault = self.rng.choice(FAULTS)

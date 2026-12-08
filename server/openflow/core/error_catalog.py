@@ -303,6 +303,14 @@ EMAIL_TEMPLATE_ERROR = ErrorSpec(
     "The email template could not be rendered",
     "email",
 )
+# The address is never echoed: it is untrusted input and personal data.
+EMAIL_INVALID_RECIPIENT = ErrorSpec(
+    "email.invalid_recipient",
+    "validation",
+    422,
+    "The recipient address is not valid",
+    "email",
+)
 DEPENDENCY_SMTP_UNAVAILABLE = ErrorSpec(
     "dependency.smtp_unavailable",
     "dependency",

@@ -2,6 +2,7 @@
 
 import random
 import smtplib
+import traceback
 from typing import Any
 from uuid import UUID
 
@@ -198,6 +199,44 @@ async def test_flaky_faults_send_nothing(
         await backend.send(make_email("fault"), org_id=org_a.org_id)
     assert raised.value.code == code
     assert mailpit.messages() == []
+
+
+@pytest.mark.parametrize(
+    "bad_address",
+    [
+        "a@b.test\r\nBcc: x@y.test",
+        "no-at-sign-secret",
+        "a@b.test, c@d.test",
+        "a b@c.test",
+        "@b.test",
+    ],
+)
+@pytest.mark.parametrize("backend_name", ["smtp", "mock_api", "flaky"])
+async def test_invalid_recipient_is_permanent_and_leaks_nothing(
+    mailpit: MailpitServer,
+    app_engine: AsyncEngine,
+    org_a: SeededUser,
+    backend_name: str,
+    bad_address: str,
+) -> None:
+    """A malformed or header-injecting recipient fails permanently before any delivery or record."""
+    settings = make_settings(mailpit.smtp_port, EMAIL_BACKEND=backend_name, EMAIL_FLAKY_RATE="0")
+    backend = backend_from_settings(settings, session_factory_for(app_engine))
+    email = OutgoingEmail(
+        to=bad_address, subject="Hello", html="<p>x</p>", text="x", idempotency_key="bad"
+    )
+    with pytest.raises(AppError) as raised:
+        await backend.send(email, org_id=org_a.org_id)
+    error = raised.value
+    assert error.code == "email.invalid_recipient"
+    assert error.retryable is False
+    assert mailpit.messages() == []
+    assert await delivery_rows(app_engine, org_a.org_id) == 0
+    rendered = "".join(traceback.format_exception(error)) + str(error) + repr(error.details)
+    assert error.__cause__ is None
+    assert error.__suppress_context__ is True
+    for fragment in ("x@y.test", "Bcc", "secret", "c@d.test", "b@c.test"):
+        assert fragment not in rendered
 
 
 def test_backend_from_settings_selects_by_name(app_engine: AsyncEngine) -> None:
