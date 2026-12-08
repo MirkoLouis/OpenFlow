@@ -62,7 +62,8 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
       LOG_LEVEL: ${LOG_LEVEL:?set LOG_LEVEL in .env}
-      EMAIL_BACKEND: ${EMAIL_BACKEND:?set EMAIL_BACKEND in .env (smtp, mock_api or flaky)}
+      # Literal: production sends only through real SMTP; mock_api and flaky are dev/test only
+      EMAIL_BACKEND: smtp
       SMTP_HOST: ${SMTP_HOST:?set SMTP_HOST in .env}
       SMTP_PORT: ${SMTP_PORT:?set SMTP_PORT in .env}
       SMTP_FROM: ${SMTP_FROM:?set SMTP_FROM in .env}

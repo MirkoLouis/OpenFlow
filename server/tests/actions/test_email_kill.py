@@ -24,6 +24,7 @@ def email_environment(mailpit: MailpitServer) -> dict[str, str]:
     return {
         "EMAIL_BACKEND": "flaky",
         "EMAIL_FLAKY_RATE": "0.3",
+        # Applies to worker 1; each later drain round uses 7 + round (see drain_round).
         "EMAIL_FLAKY_SEED": "7",
         "SMTP_HOST": "127.0.0.1",
         "SMTP_PORT": str(mailpit.smtp_port),
@@ -70,6 +71,10 @@ async def test_kill_mid_batch_sends_each_email_once_through_flaky(
         assert await wait_until(mid_batch, KILL_DEADLINE_SECONDS, interval=0.005)
         first.send_signal(signal.SIGKILL)
         await asyncio.to_thread(first.wait, 10)
+
+    # The kill must have interrupted real work: a run where everything finished fails loudly.
+    after_kill = await owner_sql(owner_engine, org_id, job_sql)
+    assert any(row.status != "succeeded" for row in after_kill)
 
     # Let every orphaned lease expire before the second worker starts.
     await asyncio.sleep(2.5)

@@ -41,7 +41,10 @@ and demos need to see mail and retries without a real mail provider.
   (permanent: 5xx). A malformed address is `email.invalid_recipient` and a
   missing one `email.no_recipient`, both raised before any connection or
   record. The original exception is suppressed because its text can
-  contain the address.
+  contain the address. SMTP auth failures (535) and other permanent 5xx
+  replies dead-letter immediately: fix the credentials, then retry the
+  dead jobs from Operations. `EMAIL_TIMEOUT_SECONDS` bounds each socket
+  operation, not the whole send.
 - **Template sandboxing.** Jinja `SandboxedEnvironment` compiles the
   template source only; context values are data and are never compiled.
   HTML is autoescaped, `StrictUndefined` raises on unknown variables, and

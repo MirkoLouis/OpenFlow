@@ -1,13 +1,28 @@
 """Email settings, read from the environment only (never part of the API settings)."""
 
+import ipaddress
 import os
 from collections.abc import Mapping
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
 
 from openflow.core import error_catalog
 from openflow.core.errors import AppError
+
+# Variables named when the plaintext-credentials rule fails.
+PLAINTEXT_CREDENTIAL_SETTINGS = ["SMTP_HOST", "SMTP_TLS", "SMTP_USER"]
+
+
+def is_loopback_host(host: str) -> bool:
+    """True for localhost and loopback IP literals (127.0.0.0/8, ::1)."""
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        # Not an IP literal: any other name is remote.
+        return False
 
 
 class EmailSettings(BaseModel):
@@ -25,6 +40,19 @@ class EmailSettings(BaseModel):
     email_flaky_rate: float = Field(default=0.3, ge=0, le=1)
     email_flaky_seed: int | None = None
     email_timeout_seconds: float = Field(default=10, gt=0)
+
+    @model_validator(mode="after")
+    def refuse_plaintext_credentials(self) -> EmailSettings:
+        """A login must not cross the network unencrypted: SMTP_TLS=none needs a loopback host."""
+        # No user means no credentials are sent; any TLS mode protects them.
+        if not self.smtp_user or self.smtp_tls != "none":
+            return self
+        if is_loopback_host(self.smtp_host):
+            return self
+        # An AppError is not a ValueError, so pydantic lets it through unwrapped.
+        names = PLAINTEXT_CREDENTIAL_SETTINGS
+        message = f"Plaintext credentials refused for a remote host: {', '.join(names)}"
+        raise AppError(error_catalog.CONFIG_MISSING_SETTING, message, {"settings": names})
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> EmailSettings:

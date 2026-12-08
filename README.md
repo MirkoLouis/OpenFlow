@@ -66,7 +66,12 @@ openflow worker [--concurrency 4] [--once] [--lease-seconds 120] [--poll-seconds
 - `--once` drains the queue and exits; `--health-file` is refreshed every 5 s while the worker runs and used for the readiness probe.
 - Jobs and their attempt history are on the Operations page (permission `jobs.view`; dead jobs can be retried with `jobs.retry`).
 - Job kinds without a handler stay `queued`. The action kinds (`send_email`, `generate_document`, `notify_role`, `remind_after_days`) start running as their slices land; until then only `test_noop` runs.
-- Email: `EMAIL_BACKEND` selects `smtp` (real delivery; dev uses Mailpit on 127.0.0.1:1025), `mock_api` (a provider stand-in that deduplicates by idempotency key) or `flaky` (mock_api plus injected timeouts, 503s and dropped acknowledgements at `EMAIL_FLAKY_RATE`, optionally seeded with `EMAIL_FLAKY_SEED`). `nix run .#dev` uses `smtp`; `nix run .#demo` uses `flaky` at 0.3, so retries show on Operations. Settings: `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_TLS` (`none`, `starttls`, `tls`), optional `SMTP_USER`/`SMTP_PASSWORD`. The worker exits with `config.missing_setting` if they are missing. Mailpit is dev/demo only; the compose deployment has no Mailpit and needs a real SMTP server.
+- Email:
+  - `EMAIL_BACKEND` selects `smtp` (real delivery; dev uses Mailpit on 127.0.0.1:1025), `mock_api` (a provider stand-in that deduplicates by idempotency key) or `flaky` (mock_api plus injected timeouts, 503s and dropped acknowledgements at `EMAIL_FLAKY_RATE`, optionally seeded with `EMAIL_FLAKY_SEED`).
+  - `nix run .#dev` uses `smtp`; `nix run .#demo` uses `flaky` at 0.3, so retries show on Operations.
+  - Settings: `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_TLS` (`none`, `starttls`, `tls`), optional `SMTP_USER`/`SMTP_PASSWORD`. The worker exits with `config.missing_setting` if they are missing, and refuses `SMTP_USER` with `SMTP_TLS=none` unless the host is loopback.
+  - Mailpit is dev/demo only; the compose deployment has no Mailpit, always uses the `smtp` backend and needs a real SMTP server.
+  - Upgrading an existing deploy: add the `SMTP_*` variables to your `deploy/.env` (copy them from `deploy/.env.example`); compose refuses to start the worker without them.
 - The compose deployment runs it as the `worker` service. Design: [ADR 0010](docs/decisions/0010-outbox-and-worker.md), email: [ADR 0011](docs/decisions/0011-email-delivery.md).
 
 ## Resetting data

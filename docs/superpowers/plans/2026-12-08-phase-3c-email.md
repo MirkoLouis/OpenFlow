@@ -72,7 +72,7 @@ Delivery is effectively-once through the job's idempotency key.
   - `EMAIL_FLAKY_SEED`: int, optional.
   - `EMAIL_TIMEOUT_SECONDS`: default `10`.
 
-  A missing or invalid setting is `config.missing_setting` (exit 2). The SMTP password and rendered bodies never appear in logs or job rows.
+  A missing or invalid setting is `config.missing_setting` (exit 1). The SMTP password and rendered bodies never appear in logs or job rows.
 - Mailpit runs on SMTP `127.0.0.1:1025` and the UI/API on `127.0.0.1:8025` in dev and demo. It is not in `deploy/compose.yaml`.
 - `message_templates` is immutable: it gets a `forbid_mutation` row trigger and a `<table>_no_truncate` trigger, like `form_definitions`. Add it to `conftest.IMMUTABLE_TABLES`.
 
@@ -252,7 +252,7 @@ Delivery is effectively-once through the job's idempotency key.
 - Create: `server/openflow/actions/__init__.py`, `server/openflow/actions/send_email.py`
 - Modify:
   - `server/openflow/worker/handlers.py` (`build_handlers`);
-  - `server/openflow/cli.py`: the worker loads `EmailSettings` and builds handlers with `backend_from_settings`. A config error exits 2 with `Error [config.missing_setting]`;
+  - `server/openflow/cli.py`: the worker loads `EmailSettings` and builds handlers with `backend_from_settings`. A config error exits 1 with `Error [config.missing_setting]`;
   - `server/tests/test_error_guards.py`: walk `actions/` and `email/`.
 - Test: `server/tests/actions/__init__.py`, `server/tests/actions/test_send_email.py`
 
@@ -282,7 +282,7 @@ Delivery is effectively-once through the job's idempotency key.
   - `test_flaky_backend_still_delivers_exactly_one` (spec 3c): `FlakyBackend` with a seeded rng that faults the first 2 calls, `max_attempts` default, and `run_at` forced due between drains. Assert 1 Mailpit message, 1 store row, and at least 2 `failed` attempts followed by `succeeded`.
   - `test_missing_email_dead_letters_no_recipient` (spec 3c): the job is `dead` with `last_error.code == "email.no_recipient"` and has 1 attempt.
   - `test_unhandled_until_wired`: `build_handlers(None)` leaves `send_email` queued.
-  - `test_worker_cli_requires_email_settings`: run the subprocess without `EMAIL_BACKEND`. It exits 2 with `config.missing_setting`.
+  - `test_worker_cli_requires_email_settings`: run the subprocess without `EMAIL_BACKEND`. It exits 1 with `config.missing_setting`.
 - [ ] **Step 2:** Run `uv run pytest tests/actions -q`. Expected: FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Run the full suite, ruff and pyright. Run `tests/worker` 3 times; the 3b tests must stay green with `build_handlers`.

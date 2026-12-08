@@ -3,6 +3,8 @@
 import random
 import smtplib
 import traceback
+from datetime import timedelta
+from email.utils import parsedate_to_datetime
 from typing import Any
 from uuid import UUID
 
@@ -19,7 +21,7 @@ from openflow.email.backends import (
     backend_from_settings,
 )
 from openflow.email.config import EmailSettings
-from openflow.email.message import OutgoingEmail, message_id_for
+from openflow.email.message import OutgoingEmail, build_mime, message_id_for
 from tests.conftest import SeededUser
 from tests.email.mailpit import MailpitServer, free_port
 
@@ -289,3 +291,62 @@ def test_password_not_in_repr() -> None:
     assert "hunter2-secret" not in str(settings)
     assert settings.smtp_password is not None
     assert settings.smtp_password.get_secret_value() == "hunter2-secret"
+
+
+def test_settings_refuse_plaintext_credentials_for_remote_host() -> None:
+    """A login over SMTP_TLS=none to a non-loopback host is a config error naming variables only."""
+    with pytest.raises(AppError) as raised:
+        make_settings(25, SMTP_HOST="smtp.example.com", SMTP_USER="user", SMTP_PASSWORD="pw-secret")
+    assert raised.value.code == "config.missing_setting"
+    assert "SMTP_TLS" in raised.value.message
+    assert "pw-secret" not in raised.value.message
+    assert "smtp.example.com" not in raised.value.message
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.9.9.9", "localhost", "::1"])
+def test_settings_allow_plaintext_credentials_on_loopback(host: str) -> None:
+    """Loopback hosts may use credentials without TLS (dev Mailpit)."""
+    settings = make_settings(25, SMTP_HOST=host, SMTP_USER="user", SMTP_PASSWORD="pw")
+    assert settings.smtp_user == "user"
+
+
+def test_settings_allow_remote_host_without_user_and_tls_none() -> None:
+    """An unauthenticated relay without TLS sends no credentials, so it is allowed."""
+    settings = make_settings(25, SMTP_HOST="relay.example.com")
+    assert settings.smtp_user is None
+
+
+async def test_smtp_not_supported_is_permanent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SMTPNotSupportedError (no SMTPUTF8, no STARTTLS) cannot succeed on retry: smtp_rejected."""
+
+    class FakeSmtp:
+        """smtplib.SMTP stand-in whose server lacks a required extension."""
+
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            """Accept and ignore the connection arguments."""
+
+        def __enter__(self) -> FakeSmtp:
+            """Context manager entry."""
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            """Context manager exit."""
+
+        def send_message(self, message: object, *args: object, **kwargs: object) -> None:
+            """Fail as smtplib does when SMTPUTF8 is missing."""
+            raise smtplib.SMTPNotSupportedError("SMTPUTF8 not supported by server")
+
+    monkeypatch.setattr(smtplib, "SMTP", FakeSmtp)
+    backend = SmtpBackend(make_settings(free_port()))
+    with pytest.raises(AppError) as raised:
+        await backend.send(make_email(), org_id=UUID(int=1))
+    assert raised.value.code == "dependency.smtp_rejected"
+    assert raised.value.retryable is False
+
+
+def test_build_mime_sets_a_parseable_utc_date_header() -> None:
+    """The message carries an RFC 5322 Date in GMT; the Message-ID stays deterministic."""
+    message = build_mime(make_email(), sender="noreply@openflow.test")
+    parsed = parsedate_to_datetime(message["Date"])
+    assert parsed.utcoffset() == timedelta(0)
+    assert message["Message-ID"] == message_id_for("key-1")

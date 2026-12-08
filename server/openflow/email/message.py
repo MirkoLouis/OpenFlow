@@ -8,6 +8,7 @@ from email.headerregistry import Address
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.policy import default
+from email.utils import formatdate
 
 from openflow.core import error_catalog
 from openflow.core.errors import AppError
@@ -59,6 +60,8 @@ def build_mime(
     message["To"] = email.to
     # Header values may not contain line breaks (header injection): flatten them.
     message["Subject"] = " ".join(email.subject.splitlines())
+    # RFC 5322 requires a Date; UTC in GMT form.
+    message["Date"] = formatdate(localtime=False, usegmt=True)
     message["Message-ID"] = message_id_for(email.idempotency_key)
     # Optional headers such as Idempotency-Key for the mock provider.
     for name, value in (extra_headers or {}).items():

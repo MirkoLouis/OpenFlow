@@ -47,6 +47,9 @@ def map_smtp_error(error: Exception) -> AppError:
     if isinstance(error, smtplib.SMTPRecipientsRefused):
         codes = [code for code, _ in error.recipients.values()]
         return reply_code_error(max(codes, default=0))
+    # A missing server extension (SMTPUTF8, STARTTLS) never succeeds on retry.
+    if isinstance(error, smtplib.SMTPNotSupportedError):
+        return AppError(error_catalog.DEPENDENCY_SMTP_REJECTED)
     # Replies carrying a code (data, sender, auth, helo, connect errors).
     if isinstance(error, smtplib.SMTPResponseException):
         return reply_code_error(error.smtp_code)
