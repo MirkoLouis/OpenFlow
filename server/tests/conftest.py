@@ -30,7 +30,7 @@ from openflow.services.orgs import create_org
 
 TEST_DATABASE_NAME = "openflow_test"
 # Tables whose rows are immutable (guarded by row and TRUNCATE triggers).
-IMMUTABLE_TABLES = ("pipeline_versions", "form_definitions")
+IMMUTABLE_TABLES = ("pipeline_versions", "form_definitions", "message_templates")
 TEST_PASSWORD = "correct horse"
 SERVER_DIR = Path(__file__).resolve().parent.parent
 
@@ -586,6 +586,20 @@ async def seed_engine_rows(
             "VALUES (:org, :background_job, 1, 'failed')"
         ),
         params | ids,
+    )
+    await connection.execute(
+        text(
+            "INSERT INTO message_templates (org_id, pipeline_version_id, key, kind, content) "
+            "VALUES (:org, :version, 'seed', 'email', '{}')"
+        ),
+        params | ids,
+    )
+    await connection.execute(
+        text(
+            "INSERT INTO email_mock_deliveries (org_id, idempotency_key, message_id) "
+            "VALUES (:org, 'seed-delivery', 'seed-message')"
+        ),
+        params,
     )
     return ids
 

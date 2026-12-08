@@ -237,9 +237,19 @@ def referenced_spec_constants() -> set[str]:
     return names
 
 
-# Specs registered ahead of the code that raises them (slice 3b, Tasks 4 and 6). Remove each
+# Specs registered ahead of the code that raises them (slice 3c, Tasks 3-5). Remove each
 # name here as it gets referenced; the test below fails once an entry is no longer needed.
-PENDING_SPECS: frozenset[str] = frozenset()
+PENDING_SPECS: frozenset[str] = frozenset(
+    {
+        "EMAIL_NO_RECIPIENT",
+        "EMAIL_TEMPLATE_MISSING",
+        "EMAIL_TEMPLATE_ERROR",
+        "DEPENDENCY_SMTP_UNAVAILABLE",
+        "DEPENDENCY_SMTP_REJECTED",
+        "DEPENDENCY_EMAIL_API_UNAVAILABLE",
+        "DEPENDENCY_EMAIL_API_TIMEOUT",
+    }
+)
 
 # Specs emitted by SQL, never referenced from Python: the claim function in migration 0003
 # writes the background_job.lease_expired error itself.

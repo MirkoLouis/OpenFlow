@@ -13,6 +13,7 @@ from openflow.core.errors import AppError
 from openflow.engine.definition import PipelineDefinition
 from openflow.engine.forms import FormDefinitionDoc
 from openflow.engine.seeds import SeedError, SeedPipeline, load_seed_pipelines
+from openflow.repositories import message_templates as templates_repository
 from openflow.repositories import pipelines as pipelines_repository
 from openflow.schemas.pipelines import FormOut, PipelineVersionOut
 
@@ -96,7 +97,7 @@ def load_valid_seeds(role_keys: set[str]) -> list[SeedPipeline]:
 async def install_seed_pipelines(
     session: AsyncSession, org_id: UUID, actor_id: UUID | None
 ) -> dict[str, UUID]:
-    """Install every shipped seed as a built-in template with version 1 and its forms.
+    """Install every shipped seed as a built-in template: version 1, its forms and email templates.
 
     The tenant context must already be set to org_id. Definitions are re-validated against
     the org's actual role keys (pipeline.seed_invalid on problems). One audit row is written
@@ -133,6 +134,16 @@ async def install_seed_pipelines(
                     field_key: field.model_dump(mode="json", exclude_none=True)
                     for field_key, field in form.ui_schema.items()
                 },
+            )
+        # Email templates are pinned to the version so later seed edits never change it.
+        for email in seed.emails.values():
+            await templates_repository.insert_template(
+                session,
+                org_id=org_id,
+                pipeline_version_id=version_id,
+                key=email.key,
+                kind="email",
+                content={"subject": email.subject, "html": email.html, "text": email.text},
             )
         await audit.record(
             session,

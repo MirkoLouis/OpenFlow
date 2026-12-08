@@ -33,6 +33,8 @@ ORG_SCOPED_TABLES = [
     "form_submissions",
     "background_jobs",
     "background_job_attempts",
+    "message_templates",
+    "email_mock_deliveries",
 ]
 
 
@@ -130,6 +132,8 @@ APPEND_ONLY_TABLES = {
     "form_definitions",
     "stage_transitions",
     "background_job_attempts",
+    "message_templates",
+    "email_mock_deliveries",
 }
 WRITABLE_TABLES = [table for table in ORG_SCOPED_TABLES if table not in APPEND_ONLY_TABLES]
 
@@ -191,6 +195,14 @@ INSERT_FOR_OTHER_ORG = {
     "background_job_attempts": (
         "INSERT INTO background_job_attempts (org_id, job_id, attempt, outcome) "
         "VALUES (:b, :background_job_b, 1, 'failed')"
+    ),
+    "message_templates": (
+        "INSERT INTO message_templates (org_id, pipeline_version_id, key, kind, content) "
+        "VALUES (:b, :version_b, 'other-org', 'email', '{}')"
+    ),
+    "email_mock_deliveries": (
+        "INSERT INTO email_mock_deliveries (org_id, idempotency_key, message_id) "
+        "VALUES (:b, 'other-org-key', 'other-org-message')"
     ),
 }
 

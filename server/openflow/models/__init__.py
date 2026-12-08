@@ -6,6 +6,7 @@ from openflow.models.background_job import BackgroundJob, BackgroundJobAttempt
 from openflow.models.base import Base
 from openflow.models.candidate import Candidate
 from openflow.models.job import Job, JobTeamMember
+from openflow.models.message_template import EmailMockDelivery, MessageTemplate
 from openflow.models.org import Org
 from openflow.models.pipeline import FormDefinition, PipelineTemplate, PipelineVersion
 from openflow.models.role import Role, RoleGrant, UserRole
@@ -20,10 +21,12 @@ __all__ = [
     "BackgroundJobAttempt",
     "Base",
     "Candidate",
+    "EmailMockDelivery",
     "FormDefinition",
     "FormSubmission",
     "Job",
     "JobTeamMember",
+    "MessageTemplate",
     "Org",
     "PipelineTemplate",
     "PipelineVersion",

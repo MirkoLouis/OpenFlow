@@ -26,6 +26,7 @@ AREAS = frozenset(
         "config",
         "demo",
         "dependency",
+        "email",
         "http",
         "internal",
         "job",
@@ -277,6 +278,59 @@ DEPENDENCY_TEST_SINK_FAILED = ErrorSpec(
     "dependency",
     502,
     "The test sink did not acknowledge",
+    "dependency",
+)
+
+# --- email ---
+EMAIL_NO_RECIPIENT = ErrorSpec(
+    "email.no_recipient",
+    "validation",
+    422,
+    "The candidate has no email address to send to",
+    "email",
+)
+EMAIL_TEMPLATE_MISSING = ErrorSpec(
+    "email.template_missing",
+    "internal",
+    500,
+    "The email template does not exist for this pipeline version",
+    "email",
+)
+EMAIL_TEMPLATE_ERROR = ErrorSpec(
+    "email.template_error",
+    "internal",
+    500,
+    "The email template could not be rendered",
+    "email",
+)
+DEPENDENCY_SMTP_UNAVAILABLE = ErrorSpec(
+    "dependency.smtp_unavailable",
+    "dependency",
+    503,
+    "The SMTP server is unavailable",
+    "dependency",
+)
+# The server refused the message itself, so a retry would be refused again.
+DEPENDENCY_SMTP_REJECTED = ErrorSpec(
+    "dependency.smtp_rejected",
+    "dependency",
+    502,
+    "The SMTP server rejected the message",
+    "dependency",
+    retryable=False,
+)
+DEPENDENCY_EMAIL_API_UNAVAILABLE = ErrorSpec(
+    "dependency.email_api_unavailable",
+    "dependency",
+    503,
+    "The email API is unavailable",
+    "dependency",
+)
+DEPENDENCY_EMAIL_API_TIMEOUT = ErrorSpec(
+    "dependency.email_api_timeout",
+    "dependency",
+    504,
+    "The email API did not answer in time",
     "dependency",
 )
 
