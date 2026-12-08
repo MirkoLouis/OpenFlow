@@ -27,6 +27,7 @@ from openflow.main import create_app
 from openflow.repositories import roles as roles_repository
 from openflow.repositories import users as users_repository
 from openflow.services.orgs import create_org
+from tests.email.mailpit import MailpitServer, start_mailpit
 
 TEST_DATABASE_NAME = "openflow_test"
 # Tables whose rows are immutable (guarded by row and TRUNCATE triggers).
@@ -716,3 +717,16 @@ async def assert_still_blocked(task: asyncio.Task[object]) -> None:
     """Assert the task is waiting (on a row lock) rather than finished."""
     done, _ = await asyncio.wait({task}, timeout=0.5)
     assert not done, "the request should be waiting for the job row lock"
+
+
+@pytest.fixture(scope="session")
+def mailpit_server() -> Iterator[MailpitServer]:
+    """One Mailpit process for the whole session (shared by the email and action tests)."""
+    yield from start_mailpit()
+
+
+@pytest.fixture
+def mailpit(mailpit_server: MailpitServer) -> MailpitServer:
+    """The shared Mailpit with an empty mailbox."""
+    mailpit_server.clear()
+    return mailpit_server

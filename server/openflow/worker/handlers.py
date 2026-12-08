@@ -2,11 +2,14 @@
 
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from openflow.actions import send_email
+from openflow.email.backends import EmailBackend
 from openflow.worker import test_noop
 
 
@@ -20,6 +23,9 @@ class JobContext:
     payload: Mapping[str, Any]
     idempotency_key: str
     attempt: int
+    # Set for jobs enqueued by a stage move (the application and the transition behind it).
+    application_id: UUID | None = None
+    source_transition_id: UUID | None = None
 
 
 # A handler runs inside the job's transaction (tenant context already bound) and returns None.
@@ -27,3 +33,12 @@ Handler = Callable[[AsyncSession, JobContext], Awaitable[None]]
 
 # Only kinds listed here are ever claimed by a worker; others stay queued.
 HANDLERS: Mapping[str, Handler] = {"test_noop": test_noop.run}
+
+
+def build_handlers(email: EmailBackend | None) -> Mapping[str, Handler]:
+    """A new registry; send_email is handled only when a backend is given (else it stays queued)."""
+    handlers: dict[str, Handler] = {"test_noop": test_noop.run}
+    # Bind the backend so the handler keeps the common (session, ctx) shape.
+    if email is not None:
+        handlers["send_email"] = partial(send_email.run, backend=email)
+    return handlers

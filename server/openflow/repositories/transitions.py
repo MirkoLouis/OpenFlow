@@ -48,3 +48,11 @@ async def list_history(
         .order_by(StageTransition.at, StageTransition.id)
     )
     return [(row[0], row[1]) for row in result.all()]
+
+
+async def get_to_stage(session: AsyncSession, transition_id: UUID) -> str | None:
+    """The stage a transition entered (None when missing or hidden by RLS)."""
+    result = await session.execute(
+        select(StageTransition.to_stage).where(StageTransition.id == transition_id)
+    )
+    return result.scalar_one_or_none()

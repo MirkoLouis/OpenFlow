@@ -18,14 +18,25 @@ SERVER_DIR = Path(__file__).resolve().parents[2]
 PASSTHROUGH_ENV = ("HOME", "PYTHONPATH", "LD_LIBRARY_PATH", "LANG", "LC_ALL")
 
 
+# The worker CLI fails fast without email settings; these never send anything (port 1 is closed).
+DUMMY_EMAIL_ENV = {
+    "EMAIL_BACKEND": "smtp",
+    "SMTP_HOST": "127.0.0.1",
+    "SMTP_PORT": "1",
+    "SMTP_TLS": "none",
+    "SMTP_FROM": "worker-test@openflow.localhost",
+}
+
+
 def worker_environment(**extra: str) -> dict[str, str]:
-    """A minimal env: PATH, the guarded test DATABASE_URL and any explicitly added variables."""
+    """A minimal env: PATH, the guarded test DATABASE_URL, a dummy email config and extras."""
     env = {"PATH": os.environ.get("PATH", ""), "PYTHONUNBUFFERED": "1"}
     # Pass through only the harmless variables the interpreter may need.
     for name in PASSTHROUGH_ENV:
         if name in os.environ:
             env[name] = os.environ[name]
     env["DATABASE_URL"] = require_test_database(required_env("TEST_DATABASE_URL"))
+    env.update(DUMMY_EMAIL_ENV)
     env.update(extra)
     return env
 
