@@ -210,7 +210,7 @@ def worker_command(
         float, typer.Option(min=0, help="Wait for in-flight jobs on SIGTERM before releasing.")
     ] = 30,
     health_file: Annotated[
-        Path | None, typer.Option(help="File touched every loop iteration (liveness).")
+        Path | None, typer.Option(help="File refreshed every 5 s while the worker runs (liveness).")
     ] = None,
 ) -> None:
     """Run the background job worker (LISTEN/NOTIFY with a polling fallback)."""

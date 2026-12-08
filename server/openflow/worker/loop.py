@@ -7,7 +7,7 @@ import psycopg
 import structlog
 
 from openflow.core import error_catalog
-from openflow.core.errors import AppError, log_app_error
+from openflow.core.errors import AppError, as_app_error, log_app_error
 from openflow.repositories.background_jobs import NOTIFY_CHANNEL
 from openflow.worker.runner import Worker
 
@@ -15,6 +15,8 @@ logger = structlog.get_logger(__name__)
 
 # Upper bound for establishing the listener connection.
 CONNECT_TIMEOUT_SECONDS = 5
+# How often the health file is refreshed while the worker runs (probes allow 30 s).
+HEARTBEAT_SECONDS = 5.0
 
 
 async def open_listener(listen_url: str) -> psycopg.AsyncConnection | None:
@@ -97,24 +99,39 @@ async def drain_or_stop(worker: Worker, stop_task: asyncio.Task[bool]) -> bool:
     return True
 
 
+async def heartbeat(health_file: Path, interval: float) -> None:
+    """Touch the health file now and every `interval` seconds; a failed touch is logged only."""
+    # Runs until run_forever cancels it; independent of how long a batch takes.
+    while True:
+        try:
+            health_file.touch()
+        except OSError as error:
+            log_app_error(as_app_error(error))
+        await asyncio.sleep(interval)
+
+
 async def run_forever(
     worker: Worker,
     listen_url: str,
     stop: asyncio.Event,
     health_file: Path | None,
     once: bool = False,
+    heartbeat_seconds: float = HEARTBEAT_SECONDS,
 ) -> None:
-    """Drain, touch the health file, wait for a wake-up; repeat until stop (or once)."""
+    """Drain, wait for a wake-up; repeat until stop (or once); heartbeat keeps health file fresh."""
     stop_task = asyncio.create_task(stop.wait())
+    # Liveness signal for the health checks: process and event loop alive, even mid-batch.
+    heartbeat_task = (
+        asyncio.create_task(heartbeat(health_file, heartbeat_seconds))
+        if health_file is not None
+        else None
+    )
     connection = None if once else await open_listener(listen_url)
     try:
         # One iteration per wake-up.
         while True:
             if await drain_or_stop(worker, stop_task):
                 return
-            # Liveness signal for the container health check.
-            if health_file is not None:
-                health_file.touch()
             if once:
                 return
             # A broken or missing listener is replaced on the next iteration; polling continues.
@@ -127,4 +144,8 @@ async def run_forever(
                 return
     finally:
         stop_task.cancel()
+        # Stop the heartbeat and wait for it so no touch happens after the loop ends.
+        if heartbeat_task is not None:
+            heartbeat_task.cancel()
+            await asyncio.gather(heartbeat_task, return_exceptions=True)
         await close_quietly(connection)

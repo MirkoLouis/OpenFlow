@@ -168,27 +168,55 @@ async def test_once_drains_and_exits(
         assert await status_of(owner_engine, org_a.org_id, job_id) == "succeeded"
 
 
-async def test_health_file_touched_each_iteration(app_engine: AsyncEngine, tmp_path: Path) -> None:
-    """The health file exists after the first iteration and its mtime advances."""
+async def test_health_file_refreshed_by_heartbeat(app_engine: AsyncEngine, tmp_path: Path) -> None:
+    """The health file exists at start and its mtime keeps advancing."""
     health = tmp_path / "health"
     stop = asyncio.Event()
     task = asyncio.create_task(
-        run_forever(loop_worker(app_engine, 0.2), listen_url(), stop, health)
+        run_forever(loop_worker(app_engine, 0.2), listen_url(), stop, health, heartbeat_seconds=0.2)
     )
     try:
 
         async def exists() -> bool:
-            """True once the first iteration touched the file."""
+            """True once the heartbeat created the file."""
             return health.exists()
 
         assert await wait_until(exists, 3.0)
         first = health.stat().st_mtime_ns
 
         async def advanced() -> bool:
-            """True once a later iteration touched it again."""
+            """True once a later heartbeat touched it again."""
             return health.stat().st_mtime_ns > first
 
         assert await wait_until(advanced, 3.0)
+    finally:
+        await stop_loop(task, stop)
+
+
+async def test_health_file_stays_fresh_during_a_long_job(
+    app_engine: AsyncEngine, owner_engine: AsyncEngine, org_a: SeededUser, tmp_path: Path
+) -> None:
+    """One 2.5 s job is running: the heartbeat still advances the mtime at least twice."""
+    health = tmp_path / "health"
+    job_id = await add_job(app_engine, owner_engine, org_a.org_id, payload={"sleep_ms": 2500})
+    stop = asyncio.Event()
+    task = asyncio.create_task(
+        run_forever(loop_worker(app_engine, 30), listen_url(), stop, health, heartbeat_seconds=0.3)
+    )
+    try:
+
+        async def running() -> bool:
+            """True once the worker claimed the job."""
+            return await status_of(owner_engine, org_a.org_id, job_id) == "running"
+
+        assert await wait_until(running, 3.0)
+        seen = {health.stat().st_mtime_ns}
+        # Sample while the single job is still running; it needs about 2.5 s to finish.
+        while await status_of(owner_engine, org_a.org_id, job_id) == "running":
+            seen.add(health.stat().st_mtime_ns)
+            await asyncio.sleep(0.1)
+        # The initial value plus at least two advances happened during the job.
+        assert len(seen) >= 3, seen
     finally:
         await stop_loop(task, stop)
 

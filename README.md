@@ -59,7 +59,7 @@ openflow worker [--concurrency 4] [--once] [--lease-seconds 120] [--poll-seconds
 ```
 
 - It reads `DATABASE_URL` from the environment, wakes on `LISTEN/NOTIFY` and polls as a fallback.
-- `--once` drains the queue and exits; `--health-file` is touched every loop and used for the readiness probe.
+- `--once` drains the queue and exits; `--health-file` is refreshed every 5 s while the worker runs and used for the readiness probe.
 - Jobs and their attempt history are on the Operations page (permission `jobs.view`; dead jobs can be retried with `jobs.retry`).
 - Job kinds without a handler stay `queued`. The action kinds (`send_email`, `generate_document`, `notify_role`, `remind_after_days`) start running as their slices land; until then only `test_noop` runs.
 - The compose deployment runs it as the `worker` service. Design: [ADR 0010](docs/decisions/0010-outbox-and-worker.md).

@@ -65,7 +65,7 @@ processes:
       migrate:
         condition: process_completed_successfully
 
-  # Background job worker (outbox); the health file is touched every loop, probed for freshness
+  # Background job worker (outbox); the health file is refreshed every 5 s while it runs, probed for freshness
   worker:
     availability:
       restart: on_failure

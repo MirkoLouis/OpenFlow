@@ -54,6 +54,10 @@ the error taxonomy (ADR 0009).
   and returned with `background_jobs_release`, which sets them `queued`,
   decrements `attempts` (a shutdown is not a failed try) and writes a
   `released` attempt row. After SIGKILL the lease expiry recovers them.
+- **Health file.** A heartbeat task refreshes `--health-file` every 5 s
+  for the life of the loop, so it means "process and event loop alive".
+  It stays fresh during a database outage by design; database trouble
+  shows as `dependency.database_unavailable` logs.
 - **Effects.** Internal effects (documents, notifications) are written in
   the job's transaction and are exactly-once. External effects (email)
   are effectively-once: the job's idempotency key is sent as the
