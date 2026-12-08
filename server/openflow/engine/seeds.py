@@ -5,9 +5,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from jinja2 import TemplateSyntaxError
+from jinja2.sandbox import SandboxedEnvironment
 from pydantic import ValidationError
 
-from openflow.engine.definition import PipelineDefinition, StrictModel
+from openflow.engine.definition import PipelineDefinition, SendEmailAction, StrictModel
 from openflow.engine.forms import FormDefinitionDoc, check_form_definition
 from openflow.engine.validate import validate_definition
 
@@ -32,6 +34,16 @@ class SeedFile(StrictModel):
 
 
 @dataclass(frozen=True)
+class SeedEmail:
+    """A seed email template: Jinja sources for the subject, HTML body and text body."""
+
+    key: str
+    subject: str
+    html: str
+    text: str
+
+
+@dataclass(frozen=True)
 class SeedPipeline:
     """A validated seed: the pipeline definition plus its forms keyed by form key."""
 
@@ -39,6 +51,7 @@ class SeedPipeline:
     name: str
     definition: PipelineDefinition
     forms: dict[str, FormDefinitionDoc]
+    emails: dict[str, SeedEmail]
 
 
 def _default_role_keys() -> set[str]:
@@ -81,6 +94,61 @@ def _first_line(error: Exception) -> str:
     return " ".join(str(error).split())
 
 
+# Files making up one email template, as (SeedEmail field, file suffix)
+EMAIL_PARTS = (("subject", "subject.txt"), ("html", "html.j2"), ("text", "txt.j2"))
+
+
+def _email_template_keys(definition: PipelineDefinition) -> list[str]:
+    """Template keys referenced by send_email on_enter actions, in first-use order."""
+    keys: dict[str, None] = {}
+    # Collect each referenced template once
+    for stage in definition.stages:
+        for action in stage.on_enter:
+            if isinstance(action, SendEmailAction):
+                keys[action.template] = None
+    return list(keys)
+
+
+def _read_email_part(emails_dir: Path, base: Path, key: str, suffix: str) -> str | None:
+    """Read one template file when it exists inside `base`; None when missing or escaping."""
+    resolved = (emails_dir / f"{key}.{suffix}").resolve()
+    if not resolved.is_relative_to(base) or not resolved.is_file():
+        return None
+    return resolved.read_text(encoding="utf-8")
+
+
+def _load_emails(
+    seed_dir: Path, base: Path, definition: PipelineDefinition, problems: list[str]
+) -> dict[str, SeedEmail]:
+    """Load every template a send_email action names; check files exist and parse as Jinja."""
+    emails: dict[str, SeedEmail] = {}
+    environment = SandboxedEnvironment()
+    slug = seed_dir.name
+    for key in _email_template_keys(definition):
+        parts: dict[str, str] = {}
+        # Every template needs all three files
+        for field, suffix in EMAIL_PARTS:
+            try:
+                source = _read_email_part(seed_dir / "emails", base, key, suffix)
+            except (OSError, ValueError) as error:
+                problems.append(f"{slug}: email template '{key}' {suffix}: {_first_line(error)}")
+                continue
+            if source is None:
+                problems.append(f"{slug}: send_email template '{key}' is missing {suffix}")
+                continue
+            # A syntax error would otherwise only surface when the job runs
+            try:
+                environment.parse(source)
+            except TemplateSyntaxError as error:
+                problems.append(f"{slug}: email template '{key}' {suffix}: {_first_line(error)}")
+                continue
+            parts[field] = source
+        # Only fully valid templates are kept
+        if len(parts) == len(EMAIL_PARTS):
+            emails[key] = SeedEmail(key=key, **{**parts, "subject": parts["subject"].strip()})
+    return emails
+
+
 def _load_seed(
     seed_dir: Path, base: Path, role_keys: set[str], problems: list[str]
 ) -> SeedPipeline | None:
@@ -96,11 +164,12 @@ def _load_seed(
             f"{slug}: pipeline.json slug '{seed_file.slug}' differs from the directory name"
         )
     forms = _load_forms(seed_dir, base, slug, problems)
+    emails = _load_emails(seed_dir, base, seed_file.definition, problems)
     problems.extend(
         f"{slug}: {p}" for p in validate_definition(seed_file.definition, set(forms), role_keys)
     )
     return SeedPipeline(
-        slug=slug, name=seed_file.name, definition=seed_file.definition, forms=forms
+        slug=slug, name=seed_file.name, definition=seed_file.definition, forms=forms, emails=emails
     )
 
 
