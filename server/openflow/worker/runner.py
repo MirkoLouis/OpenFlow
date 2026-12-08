@@ -71,6 +71,8 @@ class Worker:
         self.rng = rng if rng is not None else random.Random()
         # Ids of jobs this worker is running now (the renewal task extends exactly these).
         self.in_flight: set[UUID] = set()
+        # Set on shutdown: drain() finishes the current batch and claims no further one.
+        self.stopping = False
 
     async def claim(self) -> list[Any]:
         """Lease due jobs in a short transaction (now() is the transaction start time)."""
@@ -112,9 +114,31 @@ class Worker:
         """Run batches until one claims nothing; returns the total number of jobs claimed."""
         total = 0
         # Keep going while batches find work.
-        while (claimed := await self.run_batch()) > 0:
+        while not self.stopping and (claimed := await self.run_batch()) > 0:
             total += claimed
         return total
+
+    async def shutdown(self, draining: asyncio.Task[int]) -> None:
+        """Stop claiming, give in-flight jobs the grace period, then cancel and release the rest."""
+        self.stopping = True
+        await asyncio.wait({draining}, timeout=self.config.shutdown_grace_seconds)
+        # Everything finished within the grace period: nothing to release.
+        if draining.done():
+            await asyncio.gather(draining, return_exceptions=True)
+            return
+        # Snapshot before cancelling: the batch forgets its ids as it unwinds.
+        abandoned = list(self.in_flight)
+        draining.cancel()
+        await asyncio.gather(draining, return_exceptions=True)
+        await self.release_abandoned(abandoned)
+
+    async def release_abandoned(self, job_ids: Sequence[UUID]) -> None:
+        """Hand cancelled jobs back to the queue; if that fails their leases expire instead."""
+        try:
+            async with self.session_factory() as session, session.begin():
+                await job_claims.release_jobs(session, self.config.worker_id, job_ids)
+        except (OperationalError, InterfaceError) as error:
+            self.log_failure(error)
 
     async def process_safely(self, job_id: UUID, org_id: UUID) -> None:
         """Process one job; an unexpected failure is logged and leaves the lease to expire."""
