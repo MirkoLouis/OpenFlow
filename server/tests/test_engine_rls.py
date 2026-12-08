@@ -12,7 +12,7 @@ from openflow.core.db import session_factory_for, set_org_context
 from openflow.core.errors import AppError
 from openflow.engine.seeds import load_seed_pipelines
 from openflow.repositories import pipelines as pipelines_repository
-from openflow.services.pipelines import clear_version_cache, get_version, install_seed_pipelines
+from openflow.services.pipelines import VERSION_CACHE, get_version, install_seed_pipelines
 from tests.conftest import SeededUser, TwoOrgs, set_context
 
 # Immutable tables with one harmless UPDATE each (the trigger fires before any value check).
@@ -297,7 +297,7 @@ async def test_get_version_round_trips_seed_definitions(
     owner_engine: AsyncEngine, org_a: SeededUser
 ) -> None:
     """Stored JSON re-parses to a definition equal to the seed, with forms and form ids."""
-    clear_version_cache()
+    VERSION_CACHE.clear()
     seeds = load_seed_pipelines()
     async with session_factory_for(owner_engine)() as session, session.begin():
         await set_org_context(session, org_a.org_id)
@@ -314,7 +314,7 @@ async def test_get_version_is_cached_per_org(
     owner_engine: AsyncEngine, org_a: SeededUser, org_b: SeededUser
 ) -> None:
     """A repeated load returns the cached object; another org never sees the entry."""
-    clear_version_cache()
+    VERSION_CACHE.clear()
     async with session_factory_for(owner_engine)() as session, session.begin():
         await set_org_context(session, org_a.org_id)
         version_id = await version_id_for(session, load_seed_pipelines()[0].name)
@@ -330,18 +330,21 @@ async def test_get_version_unknown_id_not_found(
     owner_engine: AsyncEngine, org_a: SeededUser
 ) -> None:
     """An id that does not exist raises resource.not_found."""
-    clear_version_cache()
+    VERSION_CACHE.clear()
     async with session_factory_for(owner_engine)() as session, session.begin():
         await set_org_context(session, org_a.org_id)
         with pytest.raises(AppError, match="not found"):
             await get_version(session, UUID(int=1))
 
 
-async def test_get_version_miss_reads_row_once_and_hit_only_probes(
+async def test_get_version_miss_probes_then_reads_row_and_hit_only_probes(
     owner_engine: AsyncEngine, org_a: SeededUser, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A cache miss reads the version row once (no separate probe); a hit only probes."""
-    clear_version_cache()
+    """A miss probes then reads the row once; a hit only probes.
+
+    The cache is keyed by org, so the RLS probe runs first and supplies the org.
+    """
+    VERSION_CACHE.clear()
     counts = {"probe": 0, "row": 0}
     original_probe = pipelines_repository.find_version_org
     original_row = pipelines_repository.get_version_row
@@ -362,14 +365,14 @@ async def test_get_version_miss_reads_row_once_and_hit_only_probes(
         monkeypatch.setattr(pipelines_repository, "find_version_org", counting_probe)
         monkeypatch.setattr(pipelines_repository, "get_version_row", counting_row)
         await get_version(session, version_id)
-        assert counts == {"probe": 0, "row": 1}
-        await get_version(session, version_id)
         assert counts == {"probe": 1, "row": 1}
+        await get_version(session, version_id)
+        assert counts == {"probe": 2, "row": 1}
 
 
 async def test_loaded_version_is_read_only(owner_engine: AsyncEngine, org_a: SeededUser) -> None:
     """Callers cannot add or replace forms or form ids on the cached object."""
-    clear_version_cache()
+    VERSION_CACHE.clear()
     async with session_factory_for(owner_engine)() as session, session.begin():
         await set_org_context(session, org_a.org_id)
         version_id = await version_id_for(session, load_seed_pipelines()[0].name)

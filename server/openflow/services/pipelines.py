@@ -1,6 +1,5 @@
 """Pipeline versions: per-org seed install and cached loading of immutable versions."""
 
-from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -9,6 +8,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from openflow.core import audit, error_catalog
+from openflow.core.cache import OrgCache
 from openflow.core.errors import AppError
 from openflow.engine.definition import PipelineDefinition
 from openflow.engine.forms import FormDefinitionDoc
@@ -18,7 +18,6 @@ from openflow.schemas.pipelines import FormOut, PipelineVersionOut
 
 # Seeds are installed as version 1 of a built-in template.
 SEED_VERSION = 1
-VERSION_CACHE_MAXSIZE = 256
 
 
 @dataclass(frozen=True)
@@ -31,24 +30,10 @@ class LoadedVersion:
     form_ids: Mapping[str, UUID]
 
 
-# LRU cache keyed by version id; each entry remembers the org it was loaded for. Versions are
-# immutable, so entries never go stale, and an entry is only served after an RLS-filtered probe
-# confirms the caller's org can see that version and that org owns the entry.
-_version_cache: OrderedDict[UUID, tuple[UUID, LoadedVersion]] = OrderedDict()
-
-
-def clear_version_cache() -> None:
-    """Empty the version cache (used by tests)."""
-    _version_cache.clear()
-
-
-def _cache_put(version_id: UUID, org_id: UUID, loaded: LoadedVersion) -> None:
-    """Store an entry and evict the least recently used ones beyond the size limit."""
-    _version_cache[version_id] = (org_id, loaded)
-    _version_cache.move_to_end(version_id)
-    # Evict from the old end until the cache fits.
-    while len(_version_cache) > VERSION_CACHE_MAXSIZE:
-        _version_cache.popitem(last=False)
+# Versions are immutable, so entries never go stale. An entry is only served after an
+# RLS-filtered probe confirms the caller's org can see that version, and only under the org
+# that owns it (the cache is keyed by org).
+VERSION_CACHE: OrgCache[LoadedVersion] = OrgCache("pipeline_versions", maxsize=256, ttl=None)
 
 
 async def _load_version(
@@ -78,26 +63,23 @@ async def _load_version(
 async def get_version(session: AsyncSession, version_id: UUID) -> LoadedVersion:
     """Load a pipeline version visible to the current org; raise resource.not_found otherwise.
 
-    A cached entry is served only after a cheap RLS-filtered probe shows the caller's org can
-    see the row. On a cache miss the single row read doubles as the visibility check, so the
-    version is read once.
+    A cheap RLS-filtered probe runs first; a cached entry is served only under the org the
+    probe reports, so one org can never be handed another org's entry.
     """
-    cached = _version_cache.get(version_id)
-    # Possible hit: probe visibility first, then serve only an entry of the same org.
-    if cached is not None:
-        probed_org = await pipelines_repository.find_version_org(session, version_id)
-        if probed_org is None:
-            raise AppError(error_catalog.RESOURCE_NOT_FOUND, "Pipeline version not found")
-        # The probe org owns the entry: refresh recency and return.
-        if probed_org == cached[0]:
-            _version_cache.move_to_end(version_id)
-            return cached[1]
-    row = await pipelines_repository.get_version_row(session, version_id)
+    probed_org = await pipelines_repository.find_version_org(session, version_id)
     # Not visible (missing or another org's): nothing is cached.
+    if probed_org is None:
+        raise AppError(error_catalog.RESOURCE_NOT_FOUND, "Pipeline version not found")
+    cached = VERSION_CACHE.get(probed_org, version_id)
+    # Hit: the entry belongs to the probed org.
+    if cached is not None:
+        return cached
+    row = await pipelines_repository.get_version_row(session, version_id)
+    # The row vanished between probe and read: treat as not found.
     if row is None:
         raise AppError(error_catalog.RESOURCE_NOT_FOUND, "Pipeline version not found")
     loaded = await _load_version(session, row)
-    _cache_put(version_id, row.org_id, loaded)
+    VERSION_CACHE.set(row.org_id, version_id, loaded)
     return loaded
 
 
