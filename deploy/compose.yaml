@@ -54,5 +54,29 @@ services:
       retries: 6
       start_period: 15s
 
+  worker:
+    image: openflow:${OPENFLOW_VERSION:?set OPENFLOW_VERSION in .env (must match server/pyproject.toml)}
+    restart: unless-stopped
+    entrypoint: ["openflow", "worker", "--health-file", "/tmp/worker-health"]
+    # Explicit list: the worker needs only the runtime database URL and the log level
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      LOG_LEVEL: ${LOG_LEVEL:?set LOG_LEVEL in .env}
+    depends_on:
+      # The server container applies migrations before it turns healthy
+      server:
+        condition: service_healthy
+    healthcheck:
+      # Healthy while the health file was touched in the last 30 seconds
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, sys, time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/worker-health') < 30 else 1)"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
 volumes:
   openflow-db:

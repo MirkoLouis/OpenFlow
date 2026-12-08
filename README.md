@@ -48,6 +48,22 @@ nix flake check                          # builds and runs the 5 checks (pytest,
 
 Flake check results are cached, so an unchanged rerun may print "running 0 flake checks".
 
+## Background worker
+
+`nix run .#dev` and `nix run .#demo` start a `worker` process next to the API.
+It runs the transactional outbox (`background_jobs`): moving an application into a stage enqueues that stage's `on_enter` actions, and the worker claims and runs them.
+
+```sh
+openflow worker [--concurrency 4] [--once] [--lease-seconds 120] [--poll-seconds 5] \
+    [--shutdown-grace-seconds 30] [--health-file PATH]
+```
+
+- It reads `DATABASE_URL` from the environment, wakes on `LISTEN/NOTIFY` and polls as a fallback.
+- `--once` drains the queue and exits; `--health-file` is touched every loop and used for the readiness probe.
+- Jobs and their attempt history are on the Operations page (permission `jobs.view`; dead jobs can be retried with `jobs.retry`).
+- Job kinds without a handler stay `queued`. The action kinds (`send_email`, `generate_document`, `notify_role`, `remind_after_days`) start running as their slices land; until then only `test_noop` runs.
+- The compose deployment runs it as the `worker` service. Design: [ADR 0010](docs/decisions/0010-outbox-and-worker.md).
+
 ## Resetting data
 
 Stop the app, then remove its data directory:

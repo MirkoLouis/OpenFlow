@@ -61,6 +61,21 @@ processes:
       seed:
         condition: process_completed_successfully
 
+  # Background job worker (outbox); the health file is touched every loop, probed for freshness
+  worker:
+    availability:
+      restart: on_failure
+    command: openflow worker --health-file ./.demo-data/worker-health
+    readiness_probe:
+      exec:
+        command: find ./.demo-data/worker-health -newermt '-30 seconds' | grep -q .
+      initial_delay_seconds: 3
+      period_seconds: 5
+      failure_threshold: 6
+    depends_on:
+      seed:
+        condition: process_completed_successfully
+
   # Prints the login hint once the server is up
   banner:
     command: "echo \"OpenFlow demo: http://localhost:8080 — log in as <role>@demo-a.test / $DEMO_PASSWORD\""

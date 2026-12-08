@@ -33,7 +33,7 @@ All tooling runs inside the Nix dev shell: prefix with `nix develop -c`.
 - Inject the DB session only via `core.db.DbSession` (`Depends(get_session, scope="function")`); a bare `Depends(get_session)` commits after the response is sent. `tests/test_route_coverage.py` enforces it.
 - Every route declares `require("<key>")`, `authenticated()` or `public_route()`. The coverage test expands routers with `fastapi.routing.iter_route_contexts` (FastAPI 0.165 stores included routers lazily in `app.routes`); keep it asserting that known `/api` routes are discovered.
 - Check-then-act on shared in-process state (rate limiter, caches) must not await between the check and the update.
-- Every service write records `core.audit.record` in the same transaction (exceptions: `sessions.last_seen_at` heartbeat, failed logins; see ADR 0004).
+- Every service write records `core.audit.record` in the same transaction (exceptions: `sessions.last_seen_at` heartbeat, failed logins; worker job status changes, whose trail is `background_job_attempts`; see ADR 0004 and ADR 0010).
 - Compose services get explicit `environment:` lists (`${VAR:?}`), never a shared `env_file` carrying other services' secrets.
 
 ## Conventions
