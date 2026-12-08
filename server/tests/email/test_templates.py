@@ -1,5 +1,6 @@
 """Sandboxed email rendering and the org-keyed compiled-template cache."""
 
+import traceback
 from uuid import UUID, uuid4
 
 import pytest
@@ -131,6 +132,21 @@ async def test_compiled_template_cached_per_org(
         # The compiled pair renders like a stored template.
         rendered = templates.render_compiled(first, make_context())
         assert "Teacher I" in rendered.subject
+
+
+def test_template_error_chain_is_suppressed() -> None:
+    """The 500 error is logged with its cause, so no Jinja exception may be chained to it."""
+    # Built at runtime so the test's own source lines in the traceback never contain it.
+    secret = "-".join(["SECRET", "NAME"])
+    with pytest.raises(AppError) as caught:
+        render_email(
+            {**TEMPLATE, "text": "{{ candidate[candidate.full_name] }}"},
+            make_context(candidate_full_name=secret),
+        )
+    error = caught.value
+    assert error.__cause__ is None
+    assert error.__suppress_context__ is True
+    assert secret not in "".join(traceback.format_exception(error))
 
 
 @pytest.mark.parametrize(

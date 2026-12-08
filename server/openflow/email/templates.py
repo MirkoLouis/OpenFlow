@@ -96,9 +96,10 @@ def compile_part(part: str, source: str) -> jinja2.Template:
     try:
         return environment.from_string(source)
     except jinja2.TemplateSyntaxError as error:
-        raise template_error(part, error.lineno) from error
-    except jinja2.TemplateError as error:
-        raise template_error(part, None) from error
+        # from None: Jinja's message text must not reach logs through the exception chain.
+        raise template_error(part, error.lineno) from None
+    except jinja2.TemplateError:
+        raise template_error(part, None) from None
 
 
 def compile_email(template: Mapping[str, str]) -> CompiledEmail:
@@ -118,7 +119,7 @@ def render_part(part: str, template: jinja2.Template, variables: Mapping[str, ob
     try:
         return template.render(variables)
     except jinja2.TemplateError as error:
-        raise template_error(part, template_line(error.__traceback__)) from error
+        raise template_error(part, template_line(error.__traceback__)) from None
 
 
 def render_compiled(compiled: CompiledEmail, context: EmailContext) -> RenderedEmail:
