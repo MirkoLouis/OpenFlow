@@ -1,6 +1,6 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mockFetch } from "../../test/mockFetch";
 import { renderWithProviders } from "../../test/renderWithProviders";
 import { LoginPage } from "./LoginPage";
@@ -105,5 +105,59 @@ describe("LoginPage", () => {
         await submitCredentials("a@b.test", "secret");
         await waitFor(() => expect(router.state.location.pathname).toBe("/"));
         expect(await screen.findByText("Home page")).toBeInTheDocument();
+    });
+});
+
+describe("LoginPage dev quick login", () => {
+    // Each test stubs the demo password; restore the real environment afterwards.
+    afterEach(() => {
+        vi.unstubAllEnvs();
+    });
+
+    it("renders one button per demo role", () => {
+        vi.stubEnv("VITE_DEMO_PASSWORD", "pw-test");
+        renderLogin();
+        const region = screen.getByRole("region", { name: "Dev quick login" });
+        const labels = Array.from(region.querySelectorAll("button")).map((b) => b.textContent);
+        expect(labels).toEqual([
+            "Owner",
+            "HR admin",
+            "Recruiter",
+            "Hiring manager",
+            "Evaluator",
+            "Viewer",
+        ]);
+    });
+
+    it("quick login fills email and password without submitting", async () => {
+        vi.stubEnv("VITE_DEMO_PASSWORD", "pw-test");
+        const spy = mockFetch({ status: 200, body: meBody });
+        renderLogin();
+        await userEvent.setup().click(screen.getByRole("button", { name: "HR admin" }));
+        expect(screen.getByLabelText("Email")).toHaveValue("hr_admin@demo-a.test");
+        expect(screen.getByLabelText("Password")).toHaveValue("pw-test");
+        expect(spy).not.toHaveBeenCalled();
+    });
+
+    it("quick login then sign in submits the filled credentials", async () => {
+        vi.stubEnv("VITE_DEMO_PASSWORD", "pw-test");
+        const spy = mockFetch({ status: 200, body: meBody });
+        renderLogin();
+        const user = userEvent.setup();
+        await user.click(screen.getByRole("button", { name: "Owner" }));
+        await user.click(screen.getByRole("button", { name: "Sign in" }));
+        expect(await screen.findByText("Home page")).toBeInTheDocument();
+        // mockFetch's spy is typed without parameters; the real call is fetch(url, init).
+        const [, init] = (spy.mock.calls[0] ?? []) as unknown as [RequestInfo, RequestInit?];
+        expect(JSON.parse(String(init?.body))).toEqual({
+            email: "owner@demo-a.test",
+            password: "pw-test",
+        });
+    });
+
+    it("hides quick login without a demo password", () => {
+        vi.stubEnv("VITE_DEMO_PASSWORD", "");
+        renderLogin();
+        expect(screen.queryByRole("region", { name: "Dev quick login" })).not.toBeInTheDocument();
     });
 });

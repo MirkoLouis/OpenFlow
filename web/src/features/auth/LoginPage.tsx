@@ -6,6 +6,7 @@ import { z } from "zod";
 import { ApiError } from "../../lib/apiClient";
 import { ERROR_CODES } from "../../lib/apiErrors";
 import { ME_QUERY_KEY, login } from "./authApi";
+import { DevQuickLogin } from "./DevQuickLogin";
 import { resolveNextPath } from "./nextPath";
 
 const loginFormSchema = z.object({
@@ -35,8 +36,15 @@ export function LoginPage() {
     const {
         register,
         handleSubmit,
+        setValue,
         formState: { errors },
     } = useForm<LoginFormValues>({ resolver: zodResolver(loginFormSchema) });
+
+    // Fills the form through react-hook-form so validation sees the values; never submits.
+    const fillCredentials = (email: string, password: string) => {
+        setValue("email", email, { shouldValidate: true });
+        setValue("password", password, { shouldValidate: true });
+    };
 
     const loginMutation = useMutation({
         mutationFn: (values: LoginFormValues) => login(values.email, values.password),
@@ -47,7 +55,7 @@ export function LoginPage() {
     });
 
     return (
-        <main className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
+        <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-50 p-4">
             <form
                 onSubmit={handleSubmit((values) => loginMutation.mutate(values))}
                 noValidate
@@ -109,6 +117,13 @@ export function LoginPage() {
                     {loginMutation.isPending ? "Signing in..." : "Sign in"}
                 </button>
             </form>
+            {/* Vite replaces DEV with false in builds, so this is dropped from demo and production. */}
+            {import.meta.env.DEV && (
+                <DevQuickLogin
+                    password={import.meta.env.VITE_DEMO_PASSWORD}
+                    onPick={fillCredentials}
+                />
+            )}
         </main>
     );
 }

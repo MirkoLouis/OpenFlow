@@ -26,6 +26,8 @@ The first run needs network access, and the first demo run builds the app (a few
 
 Two organizations, `demo-a` and `demo-b`, each with one user per role: `<role>@demo-a.test` and `<role>@demo-b.test`
 (for example `recruiter@demo-a.test`). The password is `openflow-demo`.
+In `nix run .#dev`, the login page has "Dev quick login" buttons that fill in a `demo-a` role's
+credentials; click Sign in afterwards. Builds (demo, production) never include them.
 
 | Role (`<role>`) | Can do |
 |---|---|

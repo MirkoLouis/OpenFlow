@@ -24,9 +24,12 @@ let
 
   # Extra variables for the two apps only: kept out of the dev shell so a manual
   # `seed-demo` without --password still generates a random password.
-  appEnv = {
+  appEnv = rec {
     # Password for the seeded demo users (seed-demo reads it)
     DEMO_PASSWORD = "openflow-demo";
+    # Same password for the Vite dev server's quick-login buttons (only VITE_* reaches the browser;
+    # builds never render the buttons)
+    VITE_DEMO_PASSWORD = DEMO_PASSWORD;
   };
 
   # An attribute set rendered as `export K="V"` lines
