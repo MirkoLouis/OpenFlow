@@ -239,7 +239,7 @@ def referenced_spec_constants() -> set[str]:
 
 # Specs registered ahead of the code that raises them (slice 3b, Tasks 4 and 6). Remove each
 # name here as it gets referenced; the test below fails once an entry is no longer needed.
-PENDING_SPECS = frozenset({"BACKGROUND_JOB_NOT_DEAD"})
+PENDING_SPECS: frozenset[str] = frozenset()
 
 # Specs emitted by SQL, never referenced from Python: the claim function in migration 0003
 # writes the background_job.lease_expired error itself.
