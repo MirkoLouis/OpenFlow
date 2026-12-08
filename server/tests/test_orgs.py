@@ -4,12 +4,13 @@ import uuid
 from uuid import UUID
 
 import pytest
+import typer
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from typer.testing import CliRunner
 
-from openflow.cli import app
-from openflow.core.db import set_org_context
+from openflow.cli import app, log_level_from_environment, worker_pool_size
+from openflow.core.db import engine_for, set_org_context
 from openflow.core.errors import AppError
 from openflow.core.permissions import REGISTRY
 from openflow.core.security import hash_password, verify_password
@@ -170,7 +171,12 @@ async def test_hiring_manager_grants(owner_session: AsyncSession) -> None:
 async def test_viewer_has_every_view_key(owner_session: AsyncSession) -> None:
     created = await make_org(owner_session)
     grants = await grants_of(owner_session, created.org_id, "viewer")
-    expected = {key for key in REGISTRY if key.partition(".")[2].startswith("view")}
+    # The Operations area (jobs.view) is reserved for owner and hr_admin.
+    expected = {
+        key
+        for key in REGISTRY
+        if key.partition(".")[2].startswith("view") and REGISTRY[key].area != "Operations"
+    }
     assert set(grants) == expected
     assert {"audit_log.view", "report.view", "pipeline.view"} <= expected
     assert set(grants.values()) == {"all"}
@@ -376,3 +382,41 @@ def test_cli_unreachable_database_exits_dependency_without_traceback(
     error_lines = [line for line in result.stderr.splitlines() if line.startswith("Error [")]
     assert len(error_lines) == 1
     assert "Traceback" not in error_lines[0] and "Traceback" not in result.stdout
+
+
+def test_worker_rejects_out_of_range_concurrency(monkeypatch: pytest.MonkeyPatch) -> None:
+    """--concurrency outside 1..32 is a usage error (exit 2) before anything connects."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://u:p@127.0.0.1:1/x")
+    for value in ("0", "33"):
+        result = CliRunner().invoke(app, ["worker", "--once", "--concurrency", value])
+        assert result.exit_code == 2, value
+
+
+def test_worker_pool_covers_concurrency_plus_claim_and_renewal() -> None:
+    """The engine keeps one connection per concurrent job plus two for claim and renewal."""
+    assert worker_pool_size(4) == 6
+    engine = engine_for("postgresql+psycopg://u:p@127.0.0.1:1/x", pool_size=worker_pool_size(32))
+    assert engine.pool.size() == 34  # pyright: ignore[reportAttributeAccessIssue]
+
+
+def test_log_level_comes_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """LOG_LEVEL is honoured in any casing, defaults to INFO and rejects unknown names."""
+    monkeypatch.delenv("LOG_LEVEL", raising=False)
+    assert log_level_from_environment() == "INFO"
+    monkeypatch.setenv("LOG_LEVEL", "debug")
+    assert log_level_from_environment() == "DEBUG"
+    monkeypatch.setenv("LOG_LEVEL", "LOUD")
+    with pytest.raises(typer.Exit):
+        log_level_from_environment()
+
+
+def test_cli_configures_logging_with_log_level(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The CLI callback passes LOG_LEVEL to configure_logging."""
+    seen: list[str] = []
+    monkeypatch.setattr(
+        "openflow.cli.configure_logging", lambda level, stream=None: seen.append(level)
+    )
+    monkeypatch.setenv("LOG_LEVEL", "WARNING")
+    monkeypatch.delenv("MIGRATION_DATABASE_URL", raising=False)
+    CliRunner().invoke(app, ["seed-demo"])
+    assert seen == ["WARNING"]

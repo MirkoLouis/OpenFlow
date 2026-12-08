@@ -571,6 +571,22 @@ async def seed_engine_rows(
         ),
         params | ids,
     )
+    ids["background_job"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO background_jobs (org_id, kind, idempotency_key, application_id) "
+                "VALUES (:org, 'test_noop', 'seed-job', :application) RETURNING id"
+            ),
+            params | ids,
+        )
+    ).scalar_one()
+    await connection.execute(
+        text(
+            "INSERT INTO background_job_attempts (org_id, job_id, attempt, outcome) "
+            "VALUES (:org, :background_job, 1, 'failed')"
+        ),
+        params | ids,
+    )
     return ids
 
 

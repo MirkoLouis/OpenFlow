@@ -6,7 +6,16 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-from openflow.api.routers import applications, auth, candidates, health, jobs, pipelines, roles
+from openflow.api.routers import (
+    applications,
+    auth,
+    candidates,
+    health,
+    jobs,
+    jobs_queue,
+    pipelines,
+    roles,
+)
 from openflow.core.config import Settings, get_settings
 from openflow.core.csrf import OriginCheckMiddleware
 from openflow.core.db import engine_for, session_factory_for
@@ -43,6 +52,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.router, prefix="/api")
     app.include_router(roles.router, prefix="/api")
     app.include_router(jobs.router, prefix="/api")
+    app.include_router(jobs_queue.router, prefix="/api")
     app.include_router(candidates.router, prefix="/api")
     app.include_router(applications.router, prefix="/api")
     app.include_router(pipelines.router, prefix="/api")

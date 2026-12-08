@@ -217,6 +217,13 @@ _CATALOG: tuple[tuple[str, str, str, str], ...] = (
         "Manage data retention",
         "Configure retention and erasure rules.",
     ),
+    (
+        "Operations",
+        "jobs.view",
+        "View background jobs",
+        "See queued, failed and dead background jobs.",
+    ),
+    ("Operations", "jobs.retry", "Retry background jobs", "Requeue dead background jobs."),
 )
 
 

@@ -2,6 +2,7 @@
 
 from openflow.models.application import Application, StageTransition
 from openflow.models.audit import AuditLogEntry
+from openflow.models.background_job import BackgroundJob, BackgroundJobAttempt
 from openflow.models.base import Base
 from openflow.models.candidate import Candidate
 from openflow.models.job import Job, JobTeamMember
@@ -15,6 +16,8 @@ from openflow.models.user import User
 __all__ = [
     "Application",
     "AuditLogEntry",
+    "BackgroundJob",
+    "BackgroundJobAttempt",
     "Base",
     "Candidate",
     "FormDefinition",

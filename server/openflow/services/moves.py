@@ -16,7 +16,7 @@ from openflow.repositories import applications as applications_repository
 from openflow.repositories import submissions as submissions_repository
 from openflow.repositories import transitions as transitions_repository
 from openflow.schemas.moves import MoveResult
-from openflow.services import pipelines, scope
+from openflow.services import outbox, pipelines, scope
 
 VIEW_PERMISSION = "application.view"
 MOVE_PERMISSION = "application.move"
@@ -184,6 +184,7 @@ async def move_application(
         session,
         principal,
         application_id,
+        loaded,
         application.version,
         from_stage,
         to_stage,
@@ -220,14 +221,15 @@ async def _apply_move(
     session: AsyncSession,
     principal: Principal,
     application_id: UUID,
+    loaded: pipelines.LoadedVersion,
     version: int,
     from_stage: str,
     to_stage: str,
     reason: str | None,
     gate_overridden: bool,
 ) -> MoveResult:
-    """Insert the transition, bump the application and record the audit entry."""
-    await transitions_repository.insert_transition(
+    """Insert the transition, queue its on_enter jobs, bump the application and audit it."""
+    transition_id = await transitions_repository.insert_transition(
         session,
         org_id=principal.org_id,
         application_id=application_id,
@@ -239,6 +241,14 @@ async def _apply_move(
     )
     await applications_repository.advance_application(
         session, application_id, to_stage=to_stage, new_version=version + 1
+    )
+    # Queued in this transaction: the jobs exist if and only if the move commits.
+    job_ids = await outbox.enqueue_stage_actions(
+        session,
+        org_id=principal.org_id,
+        application_id=application_id,
+        transition_id=transition_id,
+        stage=find_stage(loaded.definition, to_stage),
     )
     await audit.record(
         session,
@@ -252,6 +262,7 @@ async def _apply_move(
             "to_stage": to_stage,
             "gate_overridden": gate_overridden,
             "reason": reason,
+            "job_ids": [str(job_id) for job_id in job_ids],
         },
     )
     return MoveResult(

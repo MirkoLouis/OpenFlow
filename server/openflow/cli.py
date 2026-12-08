@@ -2,36 +2,58 @@
 
 import asyncio
 import os
+import signal
+import socket
 import sys
 from collections.abc import Coroutine
-from typing import Annotated, Any
+from datetime import timedelta
+from pathlib import Path
+from typing import Annotated, Any, get_args
 
 import typer
-from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy import make_url
 
 from openflow.core import error_catalog
+from openflow.core.config import LogLevel
 from openflow.core.db import engine_for, session_factory_for
 from openflow.core.error_catalog import ErrorKind
 from openflow.core.errors import (
     AppError,
+    as_app_error,
     cause_for_log,
-    database_error_spec,
     log_app_error,
-    origin_of_exception,
     refine_origin,
 )
 from openflow.core.logging import configure_logging
 from openflow.services.demo import DemoSummary, seed_demo
 from openflow.services.orgs import create_org
+from openflow.worker.loop import run_forever
+from openflow.worker.runner import Worker, WorkerConfig
 
 app = typer.Typer(help="OpenFlow administration commands.", no_args_is_help=True)
+
+
+# Upper bound of --concurrency (each concurrent job holds one database connection).
+MAX_CONCURRENCY = 32
+
+
+def log_level_from_environment() -> str:
+    """LOG_LEVEL (any casing, default INFO), validated against the API settings' level names."""
+    level = os.environ.get("LOG_LEVEL", "INFO").upper()
+    # Fail fast on a typo instead of silently logging at the wrong level.
+    if level not in get_args(LogLevel):
+        names = ", ".join(get_args(LogLevel))
+        raise fail_with(
+            AppError(error_catalog.CONFIG_MISSING_SETTING, f"LOG_LEVEL must be one of: {names}")
+        )
+    return level
 
 
 @app.callback()
 def main() -> None:
     """Keep `create-org` a named subcommand even while it is the only one; log JSON to stderr."""
     # stdout carries command results (e.g. the org id), so log lines go to stderr.
-    configure_logging("INFO", sys.stderr)
+    configure_logging(log_level_from_environment(), sys.stderr)
 
 
 # CLI exit code per error kind (internal is the generic failure, 1).
@@ -64,29 +86,12 @@ def fail_with(err: AppError) -> typer.Exit:
     return typer.Exit(code=exit_code_for(err.kind))
 
 
-def to_app_error(error: Exception) -> AppError:
-    """Normalize any failure to a taxonomy error (database trouble keeps its dependency code)."""
-    if isinstance(error, AppError):
-        return error
-    origin = origin_of_exception(error)
-    # Connectivity, deadlock and timeout failures map exactly like the API handlers (which are
-    # registered for these two types only); other database errors stay internal.
-    spec = (
-        database_error_spec(error) if isinstance(error, OperationalError | InterfaceError) else None
-    )
-    if spec is not None:
-        return AppError(spec, cause_origin=origin)
-    # Name the exception type only: its text may carry connection strings or SQL.
-    message = f"{error_catalog.INTERNAL_UNEXPECTED.message} ({type(error).__name__})"
-    return AppError(error_catalog.INTERNAL_UNEXPECTED, message, cause_origin=origin)
-
-
 def run_command[T](coroutine: Coroutine[Any, Any, T]) -> T:
     """Run the coroutine to completion, raising any failure as an AppError (no tracebacks)."""
     try:
         return asyncio.run(coroutine)
     except Exception as error:
-        raise to_app_error(error) from error
+        raise as_app_error(error) from error
 
 
 def migration_database_url() -> str:
@@ -183,3 +188,66 @@ def seed_demo_command(
     for email in summary.emails:
         typer.echo(f"  {email}")
     typer.echo(f"Password: {summary.password}")
+
+
+def database_url() -> str:
+    """Read DATABASE_URL directly (the worker must not need the API's settings)."""
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        raise fail_with(AppError(error_catalog.CONFIG_MISSING_SETTING, "DATABASE_URL is not set"))
+    return url
+
+
+def worker_pool_size(concurrency: int) -> int:
+    """Connections the worker's pool keeps: one per concurrent job plus claim and renewal."""
+    return concurrency + 2
+
+
+async def run_worker(url: str, config: WorkerConfig, health_file: Path | None, once: bool) -> None:
+    """Run the worker loop until SIGTERM/SIGINT (or until the queue is drained with --once)."""
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    # Both signals request a graceful shutdown.
+    for signal_number in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(signal_number, stop.set)
+    # Up to `concurrency` job sessions plus the claim and the lease renewal hold connections.
+    engine = engine_for(url, pool_size=worker_pool_size(config.concurrency))
+    # The LISTEN connection speaks plain psycopg: swap the SQLAlchemy driver name.
+    listen_url = make_url(url).set(drivername="postgresql").render_as_string(hide_password=False)
+    try:
+        worker = Worker(session_factory_for(engine), config)
+        await run_forever(worker, listen_url, stop, health_file, once=once)
+    finally:
+        await engine.dispose()
+
+
+@app.command("worker")
+def worker_command(
+    concurrency: Annotated[
+        int, typer.Option(min=1, max=MAX_CONCURRENCY, help="Jobs processed in parallel.")
+    ] = 4,
+    once: Annotated[bool, typer.Option("--once", help="Drain the queue, then exit.")] = False,
+    lease_seconds: Annotated[float, typer.Option(min=0.1, help="Job lease length.")] = 120,
+    poll_seconds: Annotated[
+        float, typer.Option(min=0.05, help="Fallback poll interval without NOTIFY.")
+    ] = 5,
+    shutdown_grace_seconds: Annotated[
+        float, typer.Option(min=0, help="Wait for in-flight jobs on SIGTERM before releasing.")
+    ] = 30,
+    health_file: Annotated[
+        Path | None, typer.Option(help="File refreshed every 5 s while the worker runs (liveness).")
+    ] = None,
+) -> None:
+    """Run the background job worker (LISTEN/NOTIFY with a polling fallback)."""
+    url = database_url()
+    config = WorkerConfig(
+        worker_id=f"{socket.gethostname()}:{os.getpid()}",
+        concurrency=concurrency,
+        lease=timedelta(seconds=lease_seconds),
+        poll_seconds=poll_seconds,
+        shutdown_grace_seconds=shutdown_grace_seconds,
+    )
+    try:
+        run_command(run_worker(url, config, health_file, once))
+    except AppError as error:
+        raise fail_with(error) from error

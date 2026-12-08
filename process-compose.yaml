@@ -65,6 +65,21 @@ processes:
       migrate:
         condition: process_completed_successfully
 
+  # Background job worker (outbox); the health file is refreshed every 5 s while it runs, probed for freshness
+  worker:
+    availability:
+      restart: on_failure
+    command: cd server && uv run openflow worker --health-file ../.worker-health
+    readiness_probe:
+      exec:
+        command: cd server && find ../.worker-health -newermt '-30 seconds' | grep -q .
+      initial_delay_seconds: 3
+      period_seconds: 5
+      failure_threshold: 6
+    depends_on:
+      migrate:
+        condition: process_completed_successfully
+
   # Vite dev server on :5173, proxying /api to the API
   web:
     command: cd web && npm install --no-audit --no-fund && npm run dev

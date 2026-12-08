@@ -16,15 +16,18 @@ from sqlalchemy.exc import DataError, ProgrammingError
 from typer.testing import CliRunner
 
 import openflow.cli
-from openflow.cli import EXIT_CODES, app, to_app_error
+from openflow.cli import EXIT_CODES, app
 from openflow.core import error_catalog
 from openflow.core.error_catalog import AREAS, CATALOG, ErrorKind, ErrorSpec
-from openflow.core.errors import spec_for_status
+from openflow.core.errors import as_app_error, spec_for_status
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent / "openflow"
 # Directories (and the CLI module) whose raises must stay inside the taxonomy.
-RAISE_SCOPES = ("services", "api", "repositories", "core", "cli.py")
+RAISE_SCOPES = ("services", "api", "repositories", "core", "worker", "cli.py")
 CATALOG_MODULE = PACKAGE_ROOT / "core" / "error_catalog.py"
+# Raises outside the taxonomy that are deliberate: (path, enclosing function, exception name).
+# test_noop.run raises RuntimeError on request to exercise the worker's unexpected-error path.
+ALLOWED_RAISES = (("worker/test_noop.py", "run", "RuntimeError"),)
 
 
 def parse_file(path: Path) -> ast.Module:
@@ -143,6 +146,35 @@ def raise_offenders(source: str, path: str, helpers: set[str]) -> list[str]:
     ]
 
 
+def allowed_raise_lines(source: str, path: str) -> set[int]:
+    """Line numbers of the allowlisted raises (exact file, function and exception) in the source."""
+    lines: set[int] = set()
+    # Only raises of the named exception inside the named function qualify.
+    for allowed_path, function_name, exception_name in ALLOWED_RAISES:
+        if allowed_path != path:
+            continue
+        for function in ast.walk(ast.parse(source, filename=path)):
+            if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            if function.name != function_name:
+                continue
+            lines.update(
+                node.lineno
+                for node in ast.walk(function)
+                if isinstance(node, ast.Raise)
+                and isinstance(node.exc, ast.Call)
+                and called_name(node.exc.func) == exception_name
+            )
+    return lines
+
+
+def test_allowed_raises_still_exist() -> None:
+    """Each allowlist entry matches a real raise, so the entry cannot go stale."""
+    for allowed_path, function_name, exception_name in ALLOWED_RAISES:
+        source = (PACKAGE_ROOT / allowed_path).read_text()
+        assert allowed_raise_lines(source, allowed_path), (function_name, exception_name)
+
+
 def test_no_non_taxonomy_raises() -> None:
     """Only AppError, typer.Exit, AppError helpers and re-raises appear in application code."""
     # The catalog validates its own integrity with ValueError; it cannot import AppError.
@@ -150,8 +182,12 @@ def test_no_non_taxonomy_raises() -> None:
     helpers = taxonomy_helper_names(files)
     offenders: list[str] = []
     for path in files:
+        relative = str(path.relative_to(PACKAGE_ROOT))
+        allowed = allowed_raise_lines(path.read_text(), relative)
         offenders.extend(
-            raise_offenders(path.read_text(), str(path.relative_to(PACKAGE_ROOT)), helpers)
+            offender
+            for offender in raise_offenders(path.read_text(), relative, helpers)
+            if int(offender.rsplit(":", 1)[1]) not in allowed
         )
     assert not offenders, f"raise a catalog AppError instead: {offenders}"
 
@@ -201,13 +237,27 @@ def referenced_spec_constants() -> set[str]:
     return names
 
 
+# Specs registered ahead of the code that raises them (slice 3b, Tasks 4 and 6). Remove each
+# name here as it gets referenced; the test below fails once an entry is no longer needed.
+PENDING_SPECS: frozenset[str] = frozenset()
+
+# Specs emitted by SQL, never referenced from Python: the claim function in migration 0003
+# writes the background_job.lease_expired error itself.
+DB_ONLY_SPECS = frozenset({"BACKGROUND_JOB_LEASE_EXPIRED"})
+
+
 def test_every_catalog_spec_is_used() -> None:
     """No dead codes: each spec is referenced (the status mapping references the http.* ones)."""
     constants = {
         name: value for name, value in vars(error_catalog).items() if isinstance(value, ErrorSpec)
     }
-    unused = sorted(set(constants) - referenced_spec_constants())
+    referenced = referenced_spec_constants()
+    unused = sorted(set(constants) - referenced - PENDING_SPECS - DB_ONLY_SPECS)
     assert not unused, f"unused catalog specs: {unused}"
+    # A pending entry that is now referenced (or no longer exists) must be dropped from the list.
+    allowlisted = PENDING_SPECS | DB_ONLY_SPECS
+    stale = sorted(allowlisted & referenced | allowlisted - constants.keys())
+    assert not stale, f"stale PENDING_SPECS/DB_ONLY_SPECS entries: {stale}"
 
 
 def test_catalog_modules_are_known_areas() -> None:
@@ -297,7 +347,7 @@ def test_cli_non_connectivity_database_errors_are_internal(
     result = CliRunner().invoke(app, ["seed-demo"])
     assert result.exit_code == 1
     assert result.stderr.startswith("Error [internal.unexpected]:")
-    assert to_app_error(error_type("SELECT 1", {}, Exception("x"))).code == "internal.unexpected"
+    assert as_app_error(error_type("SELECT 1", {}, Exception("x"))).code == "internal.unexpected"
 
 
 @pytest.mark.parametrize(

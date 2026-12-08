@@ -19,10 +19,11 @@ async def insert_transition(
     actor_id: UUID | None,
     reason: str | None = None,
     gate_overridden: bool = False,
-) -> None:
-    """Append one transition row (from_stage is None for the initial entry)."""
-    await session.execute(
-        insert(StageTransition).values(
+) -> UUID:
+    """Append one transition row (from_stage is None for the initial entry); return its id."""
+    result = await session.execute(
+        insert(StageTransition)
+        .values(
             org_id=org_id,
             application_id=application_id,
             from_stage=from_stage,
@@ -31,7 +32,9 @@ async def insert_transition(
             reason=reason,
             gate_overridden=gate_overridden,
         )
+        .returning(StageTransition.id)
     )
+    return result.scalar_one()
 
 
 async def list_history(
