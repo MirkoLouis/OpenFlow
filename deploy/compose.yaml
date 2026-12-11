@@ -58,10 +58,19 @@ services:
     image: openflow:${OPENFLOW_VERSION:?set OPENFLOW_VERSION in .env (must match server/pyproject.toml)}
     restart: unless-stopped
     entrypoint: ["openflow", "worker", "--health-file", "/tmp/worker-health"]
-    # Explicit list: the worker needs only the runtime database URL and the log level
+    # Explicit list: the worker needs the runtime database URL, the log level and the email settings
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
       LOG_LEVEL: ${LOG_LEVEL:?set LOG_LEVEL in .env}
+      # Literal: production sends only through real SMTP; mock_api and flaky are dev/test only
+      EMAIL_BACKEND: smtp
+      SMTP_HOST: ${SMTP_HOST:?set SMTP_HOST in .env}
+      SMTP_PORT: ${SMTP_PORT:?set SMTP_PORT in .env}
+      SMTP_FROM: ${SMTP_FROM:?set SMTP_FROM in .env}
+      SMTP_TLS: ${SMTP_TLS:?set SMTP_TLS in .env (none, starttls or tls)}
+      # May be empty (no authentication)
+      SMTP_USER: ${SMTP_USER?set SMTP_USER in .env (empty for none)}
+      SMTP_PASSWORD: ${SMTP_PASSWORD?set SMTP_PASSWORD in .env (empty for none)}
     depends_on:
       # The server container applies migrations before it turns healthy
       server:

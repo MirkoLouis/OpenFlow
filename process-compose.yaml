@@ -47,7 +47,7 @@ processes:
 
   # Prints the login hint once seeding is done
   banner:
-    command: "echo \"OpenFlow dev: http://localhost:5173 — log in as <role>@demo-a.test / $DEMO_PASSWORD (roles: owner, hr_admin, recruiter, hiring_manager, evaluator, viewer)\""
+    command: "echo \"OpenFlow dev: http://localhost:5173 — inbox: http://localhost:8025 — log in as <role>@demo-a.test / $DEMO_PASSWORD (roles: owner, hr_admin, recruiter, hiring_manager, evaluator, viewer)\""
     depends_on:
       seed:
         condition: process_completed_successfully
@@ -65,6 +65,18 @@ processes:
       migrate:
         condition: process_completed_successfully
 
+  # Local SMTP sink: SMTP on :1025, inbox UI and API on :8025 (dev and demo only)
+  mailpit:
+    availability:
+      restart: on_failure
+    command: mailpit --smtp 127.0.0.1:1025 --listen 127.0.0.1:8025
+    readiness_probe:
+      exec:
+        command: curl -sf http://127.0.0.1:8025/api/v1/messages
+      initial_delay_seconds: 1
+      period_seconds: 2
+      failure_threshold: 30
+
   # Background job worker (outbox); the health file is refreshed every 5 s while it runs, probed for freshness
   worker:
     availability:
@@ -79,6 +91,8 @@ processes:
     depends_on:
       migrate:
         condition: process_completed_successfully
+      mailpit:
+        condition: process_healthy
 
   # Vite dev server on :5173, proxying /api to the API
   web:

@@ -213,6 +213,8 @@ class Worker:
             payload=job.payload,
             idempotency_key=job.idempotency_key,
             attempt=job.attempts,
+            application_id=job.application_id,
+            source_transition_id=job.source_transition_id,
         )
 
     async def record_success(self, session: AsyncSession, job: BackgroundJob) -> None:

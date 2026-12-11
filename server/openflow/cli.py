@@ -25,8 +25,11 @@ from openflow.core.errors import (
     refine_origin,
 )
 from openflow.core.logging import configure_logging
+from openflow.email.backends import backend_from_settings
+from openflow.email.config import EmailSettings
 from openflow.services.demo import DemoSummary, seed_demo
 from openflow.services.orgs import create_org
+from openflow.worker.handlers import build_handlers
 from openflow.worker.loop import run_forever
 from openflow.worker.runner import Worker, WorkerConfig
 
@@ -203,7 +206,13 @@ def worker_pool_size(concurrency: int) -> int:
     return concurrency + 2
 
 
-async def run_worker(url: str, config: WorkerConfig, health_file: Path | None, once: bool) -> None:
+async def run_worker(
+    url: str,
+    config: WorkerConfig,
+    email_settings: EmailSettings,
+    health_file: Path | None,
+    once: bool,
+) -> None:
     """Run the worker loop until SIGTERM/SIGINT (or until the queue is drained with --once)."""
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -215,7 +224,9 @@ async def run_worker(url: str, config: WorkerConfig, health_file: Path | None, o
     # The LISTEN connection speaks plain psycopg: swap the SQLAlchemy driver name.
     listen_url = make_url(url).set(drivername="postgresql").render_as_string(hide_password=False)
     try:
-        worker = Worker(session_factory_for(engine), config)
+        session_factory = session_factory_for(engine)
+        handlers = build_handlers(backend_from_settings(email_settings, session_factory))
+        worker = Worker(session_factory, config, handlers=handlers)
         await run_forever(worker, listen_url, stop, health_file, once=once)
     finally:
         await engine.dispose()
@@ -240,6 +251,11 @@ def worker_command(
 ) -> None:
     """Run the background job worker (LISTEN/NOTIFY with a polling fallback)."""
     url = database_url()
+    # Fail fast, before any connection, when the email settings are absent or invalid.
+    try:
+        email_settings = EmailSettings.from_env()
+    except AppError as error:
+        raise fail_with(error) from error
     config = WorkerConfig(
         worker_id=f"{socket.gethostname()}:{os.getpid()}",
         concurrency=concurrency,
@@ -248,6 +264,6 @@ def worker_command(
         shutdown_grace_seconds=shutdown_grace_seconds,
     )
     try:
-        run_command(run_worker(url, config, health_file, once))
+        run_command(run_worker(url, config, email_settings, health_file, once))
     except AppError as error:
         raise fail_with(error) from error

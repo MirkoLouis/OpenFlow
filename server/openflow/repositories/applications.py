@@ -1,5 +1,6 @@
 """Application queries (tenant context must be set)."""
 
+from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
@@ -8,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from openflow.models.application import Application, StageTransition
 from openflow.models.candidate import Candidate
+from openflow.models.job import Job
+from openflow.models.org import Org
 
 
 async def insert_application(
@@ -89,3 +92,38 @@ async def list_board_rows(
         .order_by(Application.created_at, Application.id)
     )
     return [(row[0], row[1], row[2], row[3], row[4]) for row in result.all()]
+
+
+@dataclass(frozen=True)
+class EmailSubject:
+    """The application, candidate, job and org values an outgoing email is built from."""
+
+    pipeline_version_id: UUID
+    candidate_full_name: str
+    candidate_email: str | None
+    job_title: str
+    job_department: str | None
+    org_name: str
+
+
+async def get_email_subject(session: AsyncSession, application_id: UUID) -> EmailSubject | None:
+    """Join the application with its candidate, job and org (None when missing or hidden)."""
+    result = await session.execute(
+        select(
+            Application.pipeline_version_id,
+            Candidate.full_name,
+            Candidate.email,
+            Job.title,
+            Job.department,
+            Org.name,
+        )
+        .join(Candidate, Candidate.id == Application.candidate_id)
+        .join(Job, Job.id == Application.job_id)
+        .join(Org, Org.id == Application.org_id)
+        .where(Application.id == application_id)
+    )
+    row = result.one_or_none()
+    # Missing or hidden by RLS.
+    if row is None:
+        return None
+    return EmailSubject(*row)

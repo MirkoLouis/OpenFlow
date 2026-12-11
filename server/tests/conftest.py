@@ -27,10 +27,11 @@ from openflow.main import create_app
 from openflow.repositories import roles as roles_repository
 from openflow.repositories import users as users_repository
 from openflow.services.orgs import create_org
+from tests.email.mailpit import MailpitServer, start_mailpit
 
 TEST_DATABASE_NAME = "openflow_test"
 # Tables whose rows are immutable (guarded by row and TRUNCATE triggers).
-IMMUTABLE_TABLES = ("pipeline_versions", "form_definitions")
+IMMUTABLE_TABLES = ("pipeline_versions", "form_definitions", "message_templates")
 TEST_PASSWORD = "correct horse"
 SERVER_DIR = Path(__file__).resolve().parent.parent
 
@@ -380,7 +381,12 @@ async def jobs_b(owner_engine: AsyncEngine, org_b: SeededUser, org_users: OrgUse
 
 
 async def seed_application(
-    owner_engine: AsyncEngine, jobs: SeededJobs, stage: str, *, tech: bool = False
+    owner_engine: AsyncEngine,
+    jobs: SeededJobs,
+    stage: str,
+    *,
+    tech: bool = False,
+    email: str | None = None,
 ) -> tuple[UUID, UUID]:
     """Insert a candidate and an application at the stage; return (application id, version id)."""
     job_id = jobs.tech_job_id if tech else jobs.deped_job_id
@@ -393,7 +399,7 @@ async def seed_application(
                     "INSERT INTO candidates (org_id, full_name, email) "
                     "VALUES (:o, 'Ann', :e) RETURNING id"
                 ),
-                {"o": jobs.org_id, "e": f"{stage}-{tech}@c.test"},
+                {"o": jobs.org_id, "e": email or f"{stage}-{tech}@c.test"},
             )
         ).scalar_one()
         application_id = (
@@ -587,6 +593,20 @@ async def seed_engine_rows(
         ),
         params | ids,
     )
+    await connection.execute(
+        text(
+            "INSERT INTO message_templates (org_id, pipeline_version_id, key, kind, content) "
+            "VALUES (:org, :version, 'seed', 'email', '{}')"
+        ),
+        params | ids,
+    )
+    await connection.execute(
+        text(
+            "INSERT INTO email_mock_deliveries (org_id, idempotency_key, message_id) "
+            "VALUES (:org, 'seed-delivery', 'seed-message')"
+        ),
+        params,
+    )
     return ids
 
 
@@ -702,3 +722,16 @@ async def assert_still_blocked(task: asyncio.Task[object]) -> None:
     """Assert the task is waiting (on a row lock) rather than finished."""
     done, _ = await asyncio.wait({task}, timeout=0.5)
     assert not done, "the request should be waiting for the job row lock"
+
+
+@pytest.fixture(scope="session")
+def mailpit_server() -> Iterator[MailpitServer]:
+    """One Mailpit process for the whole session (shared by the email and action tests)."""
+    yield from start_mailpit()
+
+
+@pytest.fixture
+def mailpit(mailpit_server: MailpitServer) -> MailpitServer:
+    """The shared Mailpit with an empty mailbox."""
+    mailpit_server.clear()
+    return mailpit_server

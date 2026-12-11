@@ -17,6 +17,8 @@ nix run .#dev     # development: hot reload, web on :5173, API on :8000
 nix run .#demo    # built app on :8080
 ```
 
+Both commands also start Mailpit; the inbox with every email the worker sent is at http://localhost:8025.
+
 Both commands start their own Postgres, apply migrations, seed demo data and print the URL and logins.
 Press Ctrl-C to stop everything they started. Run them from the repository root.
 Dev and demo can run side by side (different ports and data directories).
@@ -64,7 +66,13 @@ openflow worker [--concurrency 4] [--once] [--lease-seconds 120] [--poll-seconds
 - `--once` drains the queue and exits; `--health-file` is refreshed every 5 s while the worker runs and used for the readiness probe.
 - Jobs and their attempt history are on the Operations page (permission `jobs.view`; dead jobs can be retried with `jobs.retry`).
 - Job kinds without a handler stay `queued`. The action kinds (`send_email`, `generate_document`, `notify_role`, `remind_after_days`) start running as their slices land; until then only `test_noop` runs.
-- The compose deployment runs it as the `worker` service. Design: [ADR 0010](docs/decisions/0010-outbox-and-worker.md).
+- Email:
+  - `EMAIL_BACKEND` selects `smtp` (real delivery; dev uses Mailpit on 127.0.0.1:1025), `mock_api` (a provider stand-in that deduplicates by idempotency key) or `flaky` (mock_api plus injected timeouts, 503s and dropped acknowledgements at `EMAIL_FLAKY_RATE`, optionally seeded with `EMAIL_FLAKY_SEED`).
+  - `nix run .#dev` uses `smtp`; `nix run .#demo` uses `flaky` at 0.3, so retries show on Operations.
+  - Settings: `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_TLS` (`none`, `starttls`, `tls`), optional `SMTP_USER`/`SMTP_PASSWORD`. The worker exits with `config.missing_setting` if they are missing, and refuses `SMTP_USER` with `SMTP_TLS=none` unless the host is loopback.
+  - Mailpit is dev/demo only; the compose deployment has no Mailpit, always uses the `smtp` backend and needs a real SMTP server.
+  - Upgrading an existing deploy: add the `SMTP_*` variables to your `deploy/.env` (copy them from `deploy/.env.example`); compose refuses to start the worker without them.
+- The compose deployment runs it as the `worker` service. Design: [ADR 0010](docs/decisions/0010-outbox-and-worker.md), email: [ADR 0011](docs/decisions/0011-email-delivery.md).
 
 ## Resetting data
 
@@ -81,7 +89,7 @@ rm -rf .demo-data     # demo
 - `Postgres in ... is already running`: stop it with `nix develop -c scripts/dev-db.sh stop` (dev) or `nix develop -c pg_ctl -D .demo-data stop` (demo), then run the app again.
 - No terminal (CI, scripts, ssh without a TTY): the apps detect this and run without the TUI; the URL and logins are printed first.
 - The first run was interrupted during setup: stop the app, remove its data directory (see Resetting data) and run again.
-- A port is in use: the apps need 5173, 8000 and 54329 (dev) or 8080 and 54330 (demo). Stop whatever holds the port.
+- A port is in use: the apps need 5173, 8000 and 54329 (dev) or 8080 and 54330 (demo), plus 1025 and 8025 for Mailpit. Stop whatever holds the port.
 
 ## Docs
 

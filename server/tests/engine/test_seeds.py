@@ -229,3 +229,29 @@ def test_gated_stage_passes_good_and_blocks_bad(slug, stage_key, good, bad):
     # A stage with no failing sample (count-only gate) is checked with no submissions
     failing = {stage.form_key: bad} if bad else {}
     assert not evaluate_gate(stage.gate, failing).passed
+
+
+def test_deped_seed_has_acknowledgement_email():
+    email = seed_by_slug("deped_teacher_1").emails["acknowledgement"]
+    assert email.key == "acknowledgement"
+    assert "{{ job.title }}" in email.subject
+    for body in (email.html, email.text):
+        assert "{{ candidate.full_name }}" in body
+        assert "{{ application.id }}" in body
+
+
+def test_missing_email_template_is_a_seed_problem(tmp_path: Path):
+    seeds_dir = copy_seeds(tmp_path)
+    (seeds_dir / "deped_teacher_1" / "emails" / "acknowledgement.html.j2").unlink()
+    assert "deped_teacher_1: send_email template 'acknowledgement' is missing html.j2" in (
+        problems_of(seeds_dir)
+    )
+
+
+def test_email_template_syntax_error_is_a_seed_problem(tmp_path: Path):
+    seeds_dir = copy_seeds(tmp_path)
+    (seeds_dir / "deped_teacher_1" / "emails" / "acknowledgement.txt.j2").write_text(
+        "Hello {% if candidate.full_name %}"
+    )
+    problems = problems_of(seeds_dir)
+    assert "deped_teacher_1: email template 'acknowledgement' txt.j2:" in problems
