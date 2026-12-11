@@ -1,5 +1,7 @@
 import { Link, useParams } from "react-router";
 import { QueryStatus, hasNoData } from "../../components/QueryStatus";
+import { useMe } from "../auth/useMe";
+import { DocumentList } from "../documents/DocumentList";
 import { History } from "./History";
 import { MoveButtons } from "./MoveButtons";
 import { StageForm } from "./StageForm";
@@ -10,6 +12,8 @@ export function ApplicationPanel() {
     const { jobId = "", applicationId = "" } = useParams();
     const applicationQuery = useApplication(applicationId);
     const application = applicationQuery.data;
+    const { data: me } = useMe();
+    const canViewDocuments = Boolean(me?.permissions["document.view"]);
 
     // Loading or error state.
     if (hasNoData(applicationQuery) || !application) {
@@ -62,6 +66,13 @@ export function ApplicationPanel() {
                 <h3 className="text-sm font-semibold text-slate-700">History</h3>
                 <History entries={application.history} />
             </section>
+
+            {canViewDocuments && (
+                <section aria-label="Documents" className="space-y-2">
+                    <h3 className="text-sm font-semibold text-slate-700">Documents</h3>
+                    <DocumentList applicationId={application.id} />
+                </section>
+            )}
         </aside>
     );
 }
