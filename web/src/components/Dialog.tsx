@@ -35,6 +35,11 @@ export function Dialog({ open, onClose, title, children }: DialogProps) {
                 event.preventDefault();
                 onClose();
             }}
+            // The element can close natively (e.g. a non-cancelable Escape); keep the parent's
+            // state in step. After a parent-driven close `open` is already false, so no double call.
+            onClose={() => {
+                if (open) onClose();
+            }}
             className="m-auto w-full max-w-3xl rounded-lg p-0 backdrop:bg-slate-900/50"
         >
             {open && (

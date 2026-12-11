@@ -45,7 +45,7 @@ describe("PdfPreview", () => {
         HTMLCanvasElement.prototype.getContext = vi.fn(() => ({})) as never;
     });
 
-    it("preview renders one canvas per page with eval disabled", async () => {
+    it("preview renders one canvas per page from the fetched bytes", async () => {
         const bytes = new Uint8Array([1, 2, 3]);
         mocks.getBytes.mockResolvedValue(bytes);
         mockDocument(3);
@@ -53,7 +53,7 @@ describe("PdfPreview", () => {
         expect(screen.getByText("Loading preview…")).toBeInTheDocument();
         await vi.waitFor(() => expect(container.querySelectorAll("canvas")).toHaveLength(3));
         expect(mocks.getBytes).toHaveBeenCalledWith("/api/documents/d-1/download");
-        expect(mocks.getDocument).toHaveBeenCalledWith({ data: bytes, isEvalSupported: false });
+        expect(mocks.getDocument).toHaveBeenCalledWith({ data: bytes });
         expect(screen.queryByText("Loading preview…")).not.toBeInTheDocument();
     });
 

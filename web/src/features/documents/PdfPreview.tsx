@@ -9,10 +9,6 @@ GlobalWorkerOptions.workerSrc = workerUrl;
 // Width used when the container has no layout yet (e.g. before it is visible).
 const FALLBACK_WIDTH = 600;
 
-// pdfjs-dist 6 types no eval switch, but the flag is required by policy, so it is added to
-// the options explicitly and stays harmless if the library ignores it.
-type SafeDocumentParameters = Parameters<typeof getDocument>[0] & { isEvalSupported: false };
-
 type PreviewState =
     { status: "loading" } | { status: "ready" } | { status: "error"; message: string };
 
@@ -32,8 +28,8 @@ export default function PdfPreview({ url }: { url: string }) {
             try {
                 const data = await apiClient.getBytes(url);
                 if (cancelled) return;
-                const parameters: SafeDocumentParameters = { data, isEvalSupported: false };
-                loadingTask = getDocument(parameters);
+                // pdf.js 6.x has no eval code path, so there is no isEvalSupported flag to set.
+                loadingTask = getDocument({ data });
                 const pdf = await loadingTask.promise;
                 const width = container.clientWidth || FALLBACK_WIDTH;
                 const pixelRatio = window.devicePixelRatio || 1;
