@@ -28,6 +28,6 @@ async def download_document(
     return FileResponse(
         path,
         media_type=PDF_MEDIA_TYPE,
-        filename=f"{document.template_key}-{document.id}.pdf",
+        filename=f"{document.template_key}-{document.application_id}.pdf",
         headers={"X-Content-Type-Options": "nosniff"},
     )

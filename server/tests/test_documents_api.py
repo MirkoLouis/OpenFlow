@@ -22,7 +22,7 @@ SENTINEL = b"SENTINEL-OUTSIDE-BASE"
 INSERT_DOCUMENT_SQL = text(
     "INSERT INTO documents (id, org_id, application_id, template_key, storage_path, media_type, "
     "size, sha256, created_by_job_id, created_at) "
-    "VALUES (:id, :org, :application, 'appointment', :path, 'application/pdf', :size, :sha, "
+    "VALUES (:id, :org, :application, 'appointment_paper', :path, 'application/pdf', :size, :sha, "
     ":job, :created_at)"
 )
 INSERT_JOB_SQL = text(
@@ -100,7 +100,7 @@ async def test_list_documents_newest_first(
     assert [item["id"] for item in body] == [str(newer), str(older)]
     first = body[0]
     assert first["application_id"] == str(application_id)
-    assert first["template_key"] == "appointment"
+    assert first["template_key"] == "appointment_paper"
     assert first["media_type"] == "application/pdf"
     assert first["size"] == len(PDF_BYTES)
     assert first["download_url"] == f"/api/documents/{newer}/download"
@@ -121,8 +121,9 @@ async def test_download_streams_pdf_with_attachment_headers(
     assert response.content == PDF_BYTES
     assert response.headers["content-type"] == "application/pdf"
     assert response.headers["x-content-type-options"] == "nosniff"
-    assert response.headers["content-disposition"].startswith("attachment")
-    assert ".pdf" in response.headers["content-disposition"]
+    assert response.headers["content-disposition"] == (
+        f'attachment; filename="appointment_paper-{application_id}.pdf"'
+    )
 
 
 async def test_download_respects_scope_and_org(
@@ -177,16 +178,23 @@ async def test_download_refuses_path_outside_base(
     sentinel.write_bytes(SENTINEL)
     application_id, _ = await seed_application(owner_engine, jobs_a, "applied")
     document_id = await seed_document(owner_engine, jobs_a, application_id, base)
-    async with session_factory_for(owner_engine)() as session:
-        await set_org_context(session, jobs_a.org_id)
-        real_row = await documents_repository.get_document(session, document_id)
-    assert real_row is not None
+    # A transient row (never added to a session) with a traversal path.
+    escaping = Document(
+        id=document_id,
+        org_id=jobs_a.org_id,
+        application_id=application_id,
+        template_key="appointment_paper",
+        storage_path="../../etc/passwd",
+        media_type="application/pdf",
+        size=len(PDF_BYTES),
+        sha256=DIGEST,
+        created_by_job_id=uuid4(),
+        created_at=datetime.now(UTC),
+    )
 
     async def escaping_row(_session: object, _document_id: UUID) -> Document:
-        """Return the row with a traversal path (the table CHECK normally prevents it)."""
-        assert real_row is not None
-        real_row.storage_path = "../../etc/passwd"
-        return real_row
+        """Return the transient row (the table CHECK normally prevents such a path)."""
+        return escaping
 
     monkeypatch.setattr(documents_repository, "get_document", escaping_row)
     client = await login_as("hr_admin")
