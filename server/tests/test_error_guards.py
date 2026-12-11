@@ -237,9 +237,17 @@ def referenced_spec_constants() -> set[str]:
     return names
 
 
-# Specs registered ahead of the code that raises them (slice 3c, Tasks 3-5). Remove each
+# Specs registered ahead of the code that raises them (slice 3d, Task 3 onward). Remove each
 # name here as it gets referenced; the test below fails once an entry is no longer needed.
-PENDING_SPECS: frozenset[str] = frozenset()
+PENDING_SPECS: frozenset[str] = frozenset(
+    {
+        "DOCUMENT_TEMPLATE_MISSING",
+        "DOCUMENT_TEMPLATE_ERROR",
+        "DOCUMENT_FILE_MISSING",
+        "DEPENDENCY_LIBREOFFICE_FAILED",
+        "DEPENDENCY_FILE_STORAGE_FAILED",
+    }
+)
 
 # Specs emitted by SQL, never referenced from Python: the claim function in migration 0003
 # writes the background_job.lease_expired error itself.

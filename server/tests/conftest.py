@@ -607,6 +607,17 @@ async def seed_engine_rows(
         ),
         params,
     )
+    ids["document"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO documents (org_id, application_id, template_key, storage_path, "
+                "media_type, size, sha256, created_by_job_id) "
+                "VALUES (:org, :application, 'seed', 'seed.pdf', 'application/pdf', 1, "
+                "repeat('0', 64), :background_job) RETURNING id"
+            ),
+            params | ids,
+        )
+    ).scalar_one()
     return ids
 
 

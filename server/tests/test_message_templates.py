@@ -69,7 +69,11 @@ async def test_seed_install_writes_email_templates(
                     "html": email.html,
                     "text": email.text,
                 }
-        total = (await session.execute(text("SELECT count(*) FROM message_templates"))).scalar_one()
+        total = (
+            await session.execute(
+                text("SELECT count(*) FROM message_templates WHERE kind = 'email'")
+            )
+        ).scalar_one()
         assert total == sum(len(seed.emails) for seed in seeds)
 
 

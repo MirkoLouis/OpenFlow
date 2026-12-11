@@ -35,6 +35,7 @@ ORG_SCOPED_TABLES = [
     "background_job_attempts",
     "message_templates",
     "email_mock_deliveries",
+    "documents",
 ]
 
 
@@ -134,6 +135,7 @@ APPEND_ONLY_TABLES = {
     "background_job_attempts",
     "message_templates",
     "email_mock_deliveries",
+    "documents",
 }
 WRITABLE_TABLES = [table for table in ORG_SCOPED_TABLES if table not in APPEND_ONLY_TABLES]
 
@@ -203,6 +205,12 @@ INSERT_FOR_OTHER_ORG = {
     "email_mock_deliveries": (
         "INSERT INTO email_mock_deliveries (org_id, idempotency_key, message_id) "
         "VALUES (:b, 'other-org-key', 'other-org-message')"
+    ),
+    "documents": (
+        "INSERT INTO documents (org_id, application_id, template_key, storage_path, media_type, "
+        "size, sha256, created_by_job_id) "
+        "VALUES (:b, :application_b, 'x', 'other-org.pdf', 'application/pdf', 1, "
+        "repeat('0', 64), :background_job_b)"
     ),
 }
 

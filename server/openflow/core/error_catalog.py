@@ -26,6 +26,7 @@ AREAS = frozenset(
         "config",
         "demo",
         "dependency",
+        "document",
         "email",
         "http",
         "internal",
@@ -339,6 +340,39 @@ DEPENDENCY_EMAIL_API_TIMEOUT = ErrorSpec(
     "dependency",
     504,
     "The email API did not answer in time",
+    "dependency",
+)
+
+# --- documents ---
+DOCUMENT_TEMPLATE_MISSING = ErrorSpec(
+    "document.template_missing",
+    "internal",
+    500,
+    "The document template does not exist for this pipeline version",
+    "document",
+)
+DOCUMENT_TEMPLATE_ERROR = ErrorSpec(
+    "document.template_error",
+    "internal",
+    500,
+    "The document template could not be rendered",
+    "document",
+)
+DOCUMENT_FILE_MISSING = ErrorSpec(
+    "document.file_missing", "internal", 500, "The document file is missing", "document"
+)
+DEPENDENCY_LIBREOFFICE_FAILED = ErrorSpec(
+    "dependency.libreoffice_failed",
+    "dependency",
+    503,
+    "The document converter failed",
+    "dependency",
+)
+DEPENDENCY_FILE_STORAGE_FAILED = ErrorSpec(
+    "dependency.file_storage_failed",
+    "dependency",
+    503,
+    "The document file could not be stored",
     "dependency",
 )
 
