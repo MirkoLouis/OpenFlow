@@ -1,18 +1,21 @@
 """The shared template context: variables for rendering and loading from a job's context."""
 
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from openflow.actions import send_email
 from openflow.actions.context import TemplateContext, load_template_context
 from openflow.core.db import session_factory_for, set_org_context
 from openflow.core.errors import AppError
+from openflow.email.message import OutgoingEmail
 from openflow.engine.seeds import load_seed_pipelines
 from openflow.worker.handlers import JobContext
 from tests.actions.test_send_email import CANDIDATE_ADDRESS, move_to_initial_eval
-from tests.conftest import LoginAs, SeededJobs
+from tests.conftest import LoginAs, SeededJobs, seed_application
 from tests.test_outbox import jobs_of
+from tests.worker.test_runner import owner_sql
 
 SAMPLE_ADDRESS = "ada@c.test"
 
@@ -72,12 +75,63 @@ async def test_context_stage_name_from_source_transition(
     assert loaded.candidate_email == CANDIDATE_ADDRESS
 
 
-async def test_context_missing_application_or_transition_is_not_found(
+async def test_context_without_application_id_is_not_found(
     jobs_a: SeededJobs, app_engine: AsyncEngine
 ) -> None:
-    """No application id, or no source transition, is resource.not_found."""
+    """A job that names no application is resource.not_found."""
     async with session_factory_for(app_engine)() as session, session.begin():
         await set_org_context(session, jobs_a.org_id)
-        with pytest.raises(AppError) as missing_application:
+        with pytest.raises(AppError) as raised:
             await load_template_context(session, make_job_context(jobs_a.org_id, None, None))
-    assert missing_application.value.code == "resource.not_found"
+    assert raised.value.code == "resource.not_found"
+
+
+@pytest.mark.parametrize(
+    "transition_id", [None, uuid4()], ids=["no_transition", "unknown_transition"]
+)
+async def test_context_missing_source_transition_is_not_found(
+    transition_id: UUID | None,
+    jobs_a: SeededJobs,
+    owner_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+) -> None:
+    """No source transition, or one that does not exist, is resource.not_found."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "applied")
+    async with session_factory_for(app_engine)() as session, session.begin():
+        await set_org_context(session, jobs_a.org_id)
+        with pytest.raises(AppError) as raised:
+            await load_template_context(
+                session, make_job_context(jobs_a.org_id, application_id, transition_id)
+            )
+    assert raised.value.code == "resource.not_found"
+
+
+class UnreachableBackend:
+    """A backend that must never be reached: any send fails the test."""
+
+    async def send(self, email: OutgoingEmail, *, org_id: UUID) -> str:
+        """Fail loudly; the handler should have raised before sending."""
+        raise AssertionError("send_email reached the backend")
+
+
+async def test_send_email_loads_context_before_no_recipient_check(
+    jobs_a: SeededJobs, owner_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """Pinned order: no recipient plus a missing transition reports not_found, not no_recipient."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "applied")
+    await owner_sql(
+        owner_engine,
+        jobs_a.org_id,
+        "UPDATE candidates SET email = NULL "
+        "WHERE id = (SELECT candidate_id FROM applications WHERE id = :a)",
+        a=application_id,
+    )
+    async with session_factory_for(app_engine)() as session, session.begin():
+        await set_org_context(session, jobs_a.org_id)
+        with pytest.raises(AppError) as raised:
+            await send_email.run(
+                session,
+                make_job_context(jobs_a.org_id, application_id, None),
+                backend=UnreachableBackend(),
+            )
+    assert raised.value.code == "resource.not_found"
