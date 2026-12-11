@@ -15,7 +15,8 @@ def test_resolve_inside_rejects_traversal_and_absolute(tmp_path: Path) -> None:
     base = tmp_path / "files"
     base.mkdir()
     (base / "link").symlink_to(tmp_path)
-    for bad in ("../outside.pdf", "a/../../outside.pdf", "/etc/passwd", "link/secret.pdf"):
+    bad_paths = ("../outside.pdf", "a/../../outside.pdf", "/etc/passwd", "link/secret.pdf", "", ".")
+    for bad in bad_paths:
         with pytest.raises(AppError) as raised:
             resolve_inside(base, bad)
         assert raised.value.spec is error_catalog.DOCUMENT_FILE_MISSING, bad

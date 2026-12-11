@@ -116,10 +116,10 @@ async def test_crash_and_no_output_are_retryable_dependency_errors(tmp_path: Pat
         assert raised.value.details == details, mode
 
 
-async def test_missing_binary_is_libreoffice_failed() -> None:
+async def test_missing_binary_is_libreoffice_failed(tmp_path: Path) -> None:
     """SOFFICE_PATH pointing nowhere is a not_found converter failure."""
     settings = load_document_settings(
-        {"FILE_STORAGE_DIR": "/tmp/openflow-files", "SOFFICE_PATH": "/nonexistent/soffice"}
+        {"FILE_STORAGE_DIR": str(tmp_path / "files"), "SOFFICE_PATH": "/nonexistent/soffice"}
     )
     with pytest.raises(AppError) as raised:
         await Converter(settings).to_pdf(b"docx")
@@ -136,6 +136,18 @@ def test_settings_missing_storage_dir_is_config_error() -> None:
     with pytest.raises(AppError) as bad:
         load_document_settings({"FILE_STORAGE_DIR": "/x", "LIBREOFFICE_TIMEOUT_SECONDS": "0"})
     assert bad.value.spec is error_catalog.CONFIG_MISSING_SETTING
+
+
+def test_settings_create_the_storage_dir(tmp_path: Path) -> None:
+    """A missing storage dir is created at load; an uncreatable one is a config error."""
+    target = tmp_path / "new" / "files"
+    load_document_settings({"FILE_STORAGE_DIR": str(target)})
+    assert target.is_dir()
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file, not a directory")
+    with pytest.raises(AppError) as raised:
+        load_document_settings({"FILE_STORAGE_DIR": str(blocker / "files")})
+    assert raised.value.spec is error_catalog.CONFIG_MISSING_SETTING
 
 
 def test_settings_defaults_and_resolution(tmp_path: Path) -> None:

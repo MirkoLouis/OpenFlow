@@ -13,7 +13,7 @@ from openflow.actions.context import TemplateContext
 from openflow.core import error_catalog
 from openflow.core.cache import OrgCache
 from openflow.core.errors import AppError
-from openflow.documents.docx import INVALID_DOCX_ERRORS, render_with
+from openflow.documents.docx import render_with
 from openflow.repositories import message_templates as templates_repository
 
 DOCUMENT_KIND = "document"
@@ -50,8 +50,9 @@ def render_docx(template: bytes, context: TemplateContext, issued_on: date) -> b
     environment = SandboxedEnvironment(undefined=StrictUndefined)
     try:
         return render_with(template, variables, environment)
-    except INVALID_DOCX_ERRORS as error:
-        # Jinja's message may quote template text or values: only the line number is exposed.
+    except Exception as error:
+        # Template code can fail any way (ZeroDivisionError, TypeError, ...), and Jinja's
+        # message may quote template text or values: only the line number is exposed.
         line = error.lineno if isinstance(error, TemplateSyntaxError) else None
         raise AppError(
             error_catalog.DOCUMENT_TEMPLATE_ERROR,

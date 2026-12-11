@@ -13,7 +13,8 @@ def resolve_inside(base: Path, relative: str) -> Path:
     root = base.resolve()
     resolved = (root / relative).resolve()
     # Absolute paths, `..` and symlinks that escape the base all end up outside it.
-    if not resolved.is_relative_to(root):
+    # The base itself ("" or ".") is not a file either.
+    if resolved == root or not resolved.is_relative_to(root):
         raise AppError(error_catalog.DOCUMENT_FILE_MISSING, "Document file not found")
     return resolved
 

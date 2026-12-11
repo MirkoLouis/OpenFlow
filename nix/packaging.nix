@@ -155,7 +155,7 @@ let
       devEnv
       pkgs.postgresql_18
       pkgs.mailpit
-      pkgs.libreoffice-still
+      pkgs.libreoffice-stable
       pkgs.dejavu_fonts
     ] ''
       # Unix socket paths are limited to 107 bytes: a short dir under $TMPDIR stays below that

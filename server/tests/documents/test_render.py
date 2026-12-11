@@ -101,6 +101,15 @@ def test_render_sandbox_violation_is_template_error() -> None:
     assert raised.value.spec is error_catalog.DOCUMENT_TEMPLATE_ERROR
 
 
+@pytest.mark.parametrize("expression", ["1/0", '"a" + 1'])
+def test_render_runtime_failure_is_template_error(expression: str) -> None:
+    """Non-Jinja runtime errors (ZeroDivisionError, TypeError) stay inside the taxonomy."""
+    with pytest.raises(AppError) as raised:
+        render_docx(docx_with_text("{{ " + expression + " }}"), CONTEXT, ISSUED_ON)
+    assert raised.value.spec is error_catalog.DOCUMENT_TEMPLATE_ERROR
+    assert raised.value.details == {"line": None}
+
+
 def test_render_syntax_error_reports_only_the_line() -> None:
     """A Jinja syntax error exposes a line number and nothing of its message."""
     with pytest.raises(AppError) as raised:

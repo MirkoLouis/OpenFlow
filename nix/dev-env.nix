@@ -68,7 +68,7 @@ in
     pkgs.pyright
     pkgs.mailpit
     # Headless DOCX to PDF conversion (documents) and a font so rendered text has glyphs
-    pkgs.libreoffice-still
+    pkgs.libreoffice-stable
     pkgs.dejavu_fonts
   ];
 

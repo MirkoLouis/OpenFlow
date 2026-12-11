@@ -39,4 +39,12 @@ def load_document_settings(env: Mapping[str, str] | None = None) -> DocumentSett
         raise AppError(error_catalog.CONFIG_MISSING_SETTING, message, {"settings": names}) from None
     # A relative storage dir would depend on the working directory.
     resolved = settings.file_storage_dir.resolve()
+    # Fail fast at startup when the directory cannot be created.
+    try:
+        resolved.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        message = "Missing or invalid document settings: FILE_STORAGE_DIR"
+        raise AppError(
+            error_catalog.CONFIG_MISSING_SETTING, message, {"settings": ["FILE_STORAGE_DIR"]}
+        ) from None
     return settings.model_copy(update={"file_storage_dir": resolved})
