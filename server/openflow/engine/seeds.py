@@ -1,7 +1,6 @@
 """Seed pipelines shipped with the package: load and validate them with the engine. No DB I/O."""
 
 import json
-import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -10,13 +9,13 @@ from jinja2 import TemplateSyntaxError
 from jinja2.sandbox import SandboxedEnvironment
 from pydantic import ValidationError
 
+from openflow.documents.docx import INVALID_DOCX_ERRORS, undeclared_variables
 from openflow.engine.definition import (
     GenerateDocumentAction,
     PipelineDefinition,
     SendEmailAction,
     StrictModel,
 )
-from openflow.engine.docx_template import undeclared_variables
 from openflow.engine.forms import FormDefinitionDoc, check_form_definition
 from openflow.engine.validate import validate_definition
 
@@ -193,7 +192,7 @@ def _document_problem(key: str, docx: bytes) -> str | None:
     # A syntax error or a corrupt package would otherwise only surface when the job runs
     try:
         variables = undeclared_variables(docx, SandboxedEnvironment())
-    except (TemplateSyntaxError, zipfile.BadZipFile, KeyError, ValueError, OSError) as error:
+    except INVALID_DOCX_ERRORS as error:
         return f"document template '{key}': {_first_line(error)}"
     unknown = sorted(variables - DOCUMENT_VARIABLES)
     if unknown:

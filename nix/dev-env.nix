@@ -67,6 +67,9 @@ in
     pkgs.ruff
     pkgs.pyright
     pkgs.mailpit
+    # Headless DOCX to PDF conversion (documents) and a font so rendered text has glyphs
+    pkgs.libreoffice-still
+    pkgs.dejavu_fonts
   ];
 
   inherit env appEnv demoEnv;

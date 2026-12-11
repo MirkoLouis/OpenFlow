@@ -290,6 +290,12 @@ def test_document_template_syntax_error_is_a_seed_problem(tmp_path: Path):
     assert "deped_teacher_1: document template 'appointment_paper':" in problems_of(seeds_dir)
 
 
+def test_non_zip_document_template_is_a_seed_problem(tmp_path: Path):
+    seeds_dir = copy_seeds(tmp_path)
+    appointment_paper_path(seeds_dir).write_bytes(b"not a zip")
+    assert "deped_teacher_1: document template 'appointment_paper':" in problems_of(seeds_dir)
+
+
 def test_document_template_unknown_variable_is_a_seed_problem(tmp_path: Path):
     seeds_dir = copy_seeds(tmp_path)
     write_docx_with_text(appointment_paper_path(seeds_dir), "Mail {{ candidate_email }}")

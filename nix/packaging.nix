@@ -151,7 +151,13 @@ let
     '';
 
     # Full test suite against a throwaway Postgres 18 in a short-path temp dir
-    pytest = pythonCheck "pytest" [ devEnv pkgs.postgresql_18 pkgs.mailpit ] ''
+    pytest = pythonCheck "pytest" [
+      devEnv
+      pkgs.postgresql_18
+      pkgs.mailpit
+      pkgs.libreoffice-still
+      pkgs.dejavu_fonts
+    ] ''
       # Unix socket paths are limited to 107 bytes: a short dir under $TMPDIR stays below that
       pg_root="$(mktemp -d -p "$TMPDIR" ofpg.XXXXXX)"
       pg_data="$pg_root/data"

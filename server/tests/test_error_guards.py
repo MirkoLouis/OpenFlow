@@ -23,7 +23,17 @@ from openflow.core.errors import as_app_error, spec_for_status
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent / "openflow"
 # Directories (and the CLI module) whose raises must stay inside the taxonomy.
-RAISE_SCOPES = ("services", "api", "repositories", "core", "worker", "email", "actions", "cli.py")
+RAISE_SCOPES = (
+    "services",
+    "api",
+    "repositories",
+    "core",
+    "worker",
+    "email",
+    "actions",
+    "documents",
+    "cli.py",
+)
 CATALOG_MODULE = PACKAGE_ROOT / "core" / "error_catalog.py"
 # Raises outside the taxonomy that are deliberate: (path, enclosing function, exception name).
 # test_noop.run raises RuntimeError on request to exercise the worker's unexpected-error path.
@@ -239,15 +249,7 @@ def referenced_spec_constants() -> set[str]:
 
 # Specs registered ahead of the code that raises them (slice 3d, Task 3 onward). Remove each
 # name here as it gets referenced; the test below fails once an entry is no longer needed.
-PENDING_SPECS: frozenset[str] = frozenset(
-    {
-        "DOCUMENT_TEMPLATE_MISSING",
-        "DOCUMENT_TEMPLATE_ERROR",
-        "DOCUMENT_FILE_MISSING",
-        "DEPENDENCY_LIBREOFFICE_FAILED",
-        "DEPENDENCY_FILE_STORAGE_FAILED",
-    }
-)
+PENDING_SPECS: frozenset[str] = frozenset()
 
 # Specs emitted by SQL, never referenced from Python: the claim function in migration 0003
 # writes the background_job.lease_expired error itself.
