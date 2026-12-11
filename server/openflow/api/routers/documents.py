@@ -24,10 +24,11 @@ async def download_document(
     """Stream the PDF as an attachment; reads are not audited."""
     base = request.app.state.settings.file_storage_dir
     document, path = await documents_service.open_document(session, principal, document_id, base)
-    # nosniff keeps browsers from reinterpreting the bytes as another type.
+    # nosniff keeps browsers from reinterpreting the bytes as another type; the PDF is
+    # authenticated candidate data, so no cache (browser or proxy) may keep a copy.
     return FileResponse(
         path,
         media_type=PDF_MEDIA_TYPE,
         filename=f"{document.template_key}-{document.application_id}.pdf",
-        headers={"X-Content-Type-Options": "nosniff"},
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
     )

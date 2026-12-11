@@ -65,11 +65,11 @@ class Converter:
         return pdf_path.read_bytes()
 
     async def _run_soffice(self, profile_dir: Path, out_dir: Path, docx_path: Path) -> None:
-        """Run the converter in its own session; kill the group on timeout or cancellation."""
+        """Run the converter in its own session; the group is always killed afterwards."""
         try:
             process = await asyncio.create_subprocess_exec(
                 self._settings.soffice_path,
-                f"-env:UserInstallation=file://{profile_dir}",
+                f"-env:UserInstallation={profile_dir.as_uri()}",
                 "--headless",
                 "--norestore",
                 "--convert-to",
@@ -90,12 +90,11 @@ class Converter:
                 process.communicate(), self._settings.libreoffice_timeout_seconds
             )
         except TimeoutError:
-            await kill_process_group(process)
             raise libreoffice_failed("timeout") from None
         finally:
-            # Cancellation or an unexpected error must not leave soffice running.
-            if process.returncode is None:
-                await kill_process_group(process)
+            # Always reap the group: timeout, cancellation, a non-zero exit or a lingering
+            # soffice.bin left behind by a parent that already exited.
+            await kill_process_group(process)
         if process.returncode != 0:
             logger.warning(
                 "libreoffice_failed",

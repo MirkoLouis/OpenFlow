@@ -25,6 +25,10 @@ exactly-once in effect, and candidate data must never run as template code.
   (`docx_base64`) in JSON, like the other versioned templates. This keeps
   one storage shape and one transaction for forms, e-mail and documents,
   at the price of about a third more bytes; templates are small.
+  Rejected: a `bytea` column on `message_templates` (a nullable column plus
+  a kind/column `CHECK` for one ~15 KB value per version) and per-format JS
+  renderers such as docx-preview or SheetJS (uneven fidelity, one library
+  per format).
 - **Sandboxed rendering.** docxtpl runs on a Jinja2 `SandboxedEnvironment`
   with `StrictUndefined` and autoescape on. Only these top-level names
   exist: `candidate.full_name`, `job.title`, `job.department`, `org.name`,
@@ -39,7 +43,11 @@ exactly-once in effect, and candidate data must never run as template code.
   `asyncio.Semaphore` caps concurrency at `LIBREOFFICE_MAX_CONCURRENT`
   (default 2): one conversion takes seconds and a few hundred MiB. Failures
   are `dependency.libreoffice_failed` (retryable); stderr is logged
-  truncated, never stored in job rows.
+  truncated, never stored in job rows. The group is killed in a `finally`,
+  so a non-zero exit or a lingering `soffice.bin` is reaped too. The
+  worker's job lease (120 s) is renewed by a background task every
+  lease/3 (40 s) while the job is in flight, so a conversion up to the
+  60 s timeout is safe against the lease.
 - **Atomic write.** The PDF is written to a temporary file in the target
   directory, flushed, renamed into place and the directory entry flushed. A
   reader never sees a partial file. Every path goes through

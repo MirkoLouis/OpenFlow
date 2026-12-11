@@ -247,10 +247,6 @@ def referenced_spec_constants() -> set[str]:
     return names
 
 
-# Specs registered ahead of the code that raises them (slice 3d, Task 3 onward). Remove each
-# name here as it gets referenced; the test below fails once an entry is no longer needed.
-PENDING_SPECS: frozenset[str] = frozenset()
-
 # Specs emitted by SQL, never referenced from Python: the claim function in migration 0003
 # writes the background_job.lease_expired error itself.
 DB_ONLY_SPECS = frozenset({"BACKGROUND_JOB_LEASE_EXPIRED"})
@@ -262,12 +258,11 @@ def test_every_catalog_spec_is_used() -> None:
         name: value for name, value in vars(error_catalog).items() if isinstance(value, ErrorSpec)
     }
     referenced = referenced_spec_constants()
-    unused = sorted(set(constants) - referenced - PENDING_SPECS - DB_ONLY_SPECS)
+    unused = sorted(set(constants) - referenced - DB_ONLY_SPECS)
     assert not unused, f"unused catalog specs: {unused}"
-    # A pending entry that is now referenced (or no longer exists) must be dropped from the list.
-    allowlisted = PENDING_SPECS | DB_ONLY_SPECS
-    stale = sorted(allowlisted & referenced | allowlisted - constants.keys())
-    assert not stale, f"stale PENDING_SPECS/DB_ONLY_SPECS entries: {stale}"
+    # An allowlisted entry that is now referenced (or no longer exists) must be dropped.
+    stale = sorted(DB_ONLY_SPECS & referenced | DB_ONLY_SPECS - constants.keys())
+    assert not stale, f"stale DB_ONLY_SPECS entries: {stale}"
 
 
 def test_catalog_modules_are_known_areas() -> None:

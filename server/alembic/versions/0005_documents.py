@@ -759,6 +759,8 @@ def downgrade() -> None:
     """Drop documents and the document templates (the immutability trigger is lifted for it)."""
     op.execute("DROP TABLE documents")
     # message_templates rows are immutable; disable the user triggers for this one statement.
+    # DISABLE TRIGGER USER also disables the statement-level no-truncate trigger for this
+    # window; it is re-enabled below, before the transaction commits.
     # FORCE RLS would hide every org's rows from the owner, so it is lifted for the delete too.
     op.execute("ALTER TABLE message_templates DISABLE TRIGGER USER")
     op.execute("ALTER TABLE message_templates NO FORCE ROW LEVEL SECURITY")

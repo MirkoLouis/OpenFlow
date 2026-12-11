@@ -121,6 +121,7 @@ async def test_download_streams_pdf_with_attachment_headers(
     assert response.content == PDF_BYTES
     assert response.headers["content-type"] == "application/pdf"
     assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["cache-control"] == "private, no-store"
     assert response.headers["content-disposition"] == (
         f'attachment; filename="appointment_paper-{application_id}.pdf"'
     )

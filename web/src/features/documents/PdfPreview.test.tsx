@@ -66,6 +66,25 @@ describe("PdfPreview", () => {
         expect(mocks.getDocument).not.toHaveBeenCalled();
     });
 
+    it("clears already rendered pages when a later page fails", async () => {
+        mocks.getBytes.mockResolvedValue(new Uint8Array([1]));
+        const failingPage = {
+            ...fakePage(),
+            render: () => ({ promise: Promise.reject(new Error("boom")) }),
+        };
+        const pdf = {
+            numPages: 2,
+            getPage: async (pageNumber: number) => (pageNumber === 1 ? fakePage() : failingPage),
+        };
+        mocks.getDocument.mockReturnValue({
+            promise: Promise.resolve(pdf),
+            destroy: vi.fn(async () => undefined),
+        });
+        const { container } = render(<PdfPreview url="/api/documents/d-1/download" />);
+        expect(await screen.findByRole("alert")).toBeInTheDocument();
+        expect(container.querySelectorAll("canvas")).toHaveLength(0);
+    });
+
     it("destroys the pdf document on unmount", async () => {
         mocks.getBytes.mockResolvedValue(new Uint8Array([1]));
         const { taskDestroy } = mockDocument(1);

@@ -12,8 +12,13 @@ const FALLBACK_WIDTH = 600;
 type PreviewState =
     { status: "loading" } | { status: "ready" } | { status: "error"; message: string };
 
-// Fetches the PDF through the API client (cookies) and renders one canvas per page with pdf.js.
+// Keyed by url so a new url remounts the body with fresh loading state and an empty container.
 export default function PdfPreview({ url }: { url: string }) {
+    return <PdfPreviewBody key={url} url={url} />;
+}
+
+// Fetches the PDF through the API client (cookies) and renders one canvas per page with pdf.js.
+function PdfPreviewBody({ url }: { url: string }) {
     const pagesRef = useRef<HTMLDivElement>(null);
     const [state, setState] = useState<PreviewState>({ status: "loading" });
 
@@ -50,6 +55,8 @@ export default function PdfPreview({ url }: { url: string }) {
                 if (!cancelled) setState({ status: "ready" });
             } catch (error) {
                 if (cancelled) return;
+                // Drop canvases from a render that failed half way.
+                container.replaceChildren();
                 setState({
                     status: "error",
                     message: errorMessage(error, "Could not display the preview."),

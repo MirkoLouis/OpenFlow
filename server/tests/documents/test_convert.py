@@ -3,6 +3,7 @@
 import asyncio
 import shutil
 import time
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any, cast
@@ -82,6 +83,14 @@ def process_is_gone(pid: int) -> bool:
     return stat.rsplit(")", 1)[1].split()[0] == "Z"
 
 
+async def wait_until_gone(pid: int) -> None:
+    """Poll briefly for a pid to disappear (the kill is asynchronous)."""
+    for _ in range(40):
+        if process_is_gone(pid):
+            return
+        await asyncio.sleep(0.05)
+
+
 async def test_timeout_kills_process_group(tmp_path: Path) -> None:
     """A hung soffice is killed with its children and reported as a timeout."""
     stub = write_stub(tmp_path, "hang")
@@ -94,11 +103,30 @@ async def test_timeout_kills_process_group(tmp_path: Path) -> None:
     assert time.monotonic() - started < 30
     # The stub's background child (not just the shell) must be dead.
     child_pid = int((tmp_path / "child.pid").read_text())
-    for _ in range(40):
-        if process_is_gone(child_pid):
-            break
-        await asyncio.sleep(0.05)
+    await wait_until_gone(child_pid)
     assert process_is_gone(child_pid)
+
+
+async def test_nonzero_exit_reaps_lingering_child(tmp_path: Path) -> None:
+    """A soffice that exits 1 but leaves a background child leaves no survivor."""
+    stub = write_stub(tmp_path, "crash_with_child")
+    converter = Converter(settings_for(tmp_path, str(stub)))
+    with pytest.raises(AppError) as raised:
+        await converter.to_pdf(b"docx")
+    assert raised.value.details == {"reason": "exit_code", "exit_code": 1}
+    child_pid = int((tmp_path / "child.pid").read_text())
+    await wait_until_gone(child_pid)
+    assert process_is_gone(child_pid)
+
+
+async def test_hostile_name_template_converts_to_pdf(tmp_path: Path) -> None:
+    """Markup and template syntax in the candidate name still yield a real PDF."""
+    hostile = replace(CONTEXT, candidate_full_name="Ana <b>&amp; {{ 7*7 }}")
+    seed = next(seed for seed in load_seed_pipelines() if seed.slug == "deped_teacher_1")
+    docx = render_docx(seed.documents["appointment_paper"].docx, hostile, date(2026, 12, 11))
+    converter = Converter(settings_for(tmp_path, real_soffice()))
+    pdf = await converter.to_pdf(docx)
+    assert pdf.startswith(b"%PDF-")
 
 
 async def test_crash_and_no_output_are_retryable_dependency_errors(tmp_path: Path) -> None:
