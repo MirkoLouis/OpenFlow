@@ -9,19 +9,22 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from openflow.actions.context import TemplateContext
 from openflow.core.db import session_factory_for, set_org_context
-from openflow.email.templates import EmailContext, render_email
+from openflow.email.templates import render_email
 from openflow.engine.seeds import load_seed_pipelines
 from openflow.repositories import message_templates as templates_repository
 from tests.conftest import SERVER_DIR, SeededUser, TwoOrgs, set_context
 
-SAMPLE_CONTEXT = EmailContext(
+SAMPLE_CONTEXT = TemplateContext(
     candidate_full_name="Ada Lovelace",
+    candidate_email="ada@c.test",
     job_title="Teacher I",
     job_department="Math",
     org_name="Acme School",
     stage_name="Screening",
     application_id=UUID("00000000-0000-7000-8000-000000000001"),
+    pipeline_version_id=UUID("00000000-0000-7000-8000-000000000002"),
 )
 MIGRATION_PATH = SERVER_DIR / "alembic" / "versions" / "0004_email.py"
 
