@@ -74,13 +74,22 @@ openflow worker [--concurrency 4] [--once] [--lease-seconds 120] [--poll-seconds
   - Upgrading an existing deploy: add the `SMTP_*` variables to your `deploy/.env` (copy them from `deploy/.env.example`); compose refuses to start the worker without them.
 - The compose deployment runs it as the `worker` service. Design: [ADR 0010](docs/decisions/0010-outbox-and-worker.md), email: [ADR 0011](docs/decisions/0011-email-delivery.md).
 
+## Documents
+
+The `generate_document` action renders a DOCX template (docxtpl), converts it to PDF with headless LibreOffice and stores the PDF; the application panel lists, previews (pdf.js) and downloads it.
+
+- Where the PDFs live (`FILE_STORAGE_DIR`, required by the API and the worker): `.files/` in dev, `.demo-data/files/` in the demo (both git-ignored; see Resetting data), the `files` volume at `/var/lib/openflow/files` in the compose deployment.
+- The dev shell and both apps ship LibreOffice and DejaVu fonts. Optional worker settings: `SOFFICE_PATH` (default `soffice`), `LIBREOFFICE_TIMEOUT_SECONDS` (60), `LIBREOFFICE_MAX_CONCURRENT` (2).
+- Image size: the server image grows from 128.4 MiB to 977.5 MiB (compressed archive) because it now contains LibreOffice.
+- Design: [ADR 0012](docs/decisions/0012-document-generation.md).
+
 ## Resetting data
 
 Stop the app, then remove its data directory:
 
 ```sh
-rm -rf .pgdata        # dev
-rm -rf .demo-data     # demo
+rm -rf .pgdata .files # dev (database and generated PDFs)
+rm -rf .demo-data     # demo (database and generated PDFs)
 ```
 
 ## Troubleshooting

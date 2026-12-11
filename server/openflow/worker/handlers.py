@@ -3,12 +3,14 @@
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from openflow.actions import send_email
+from openflow.actions import generate_document, send_email
+from openflow.documents.convert import Converter
 from openflow.email.backends import EmailBackend
 from openflow.worker import test_noop
 
@@ -35,10 +37,19 @@ Handler = Callable[[AsyncSession, JobContext], Awaitable[None]]
 HANDLERS: Mapping[str, Handler] = {"test_noop": test_noop.run}
 
 
-def build_handlers(email: EmailBackend | None) -> Mapping[str, Handler]:
-    """A new registry; send_email is handled only when a backend is given (else it stays queued)."""
+def build_handlers(
+    email: EmailBackend | None,
+    documents: Converter | None = None,
+    storage_dir: Path | None = None,
+) -> Mapping[str, Handler]:
+    """A new registry; send_email and generate_document are handled only once wired."""
     handlers: dict[str, Handler] = {"test_noop": test_noop.run}
     # Bind the backend so the handler keeps the common (session, ctx) shape.
     if email is not None:
         handlers["send_email"] = partial(send_email.run, backend=email)
+    # Documents need both the converter and the directory the PDFs are stored in.
+    if documents is not None and storage_dir is not None:
+        handlers["generate_document"] = partial(
+            generate_document.run, converter=documents, storage_dir=storage_dir
+        )
     return handlers

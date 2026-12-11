@@ -25,6 +25,8 @@ from openflow.core.errors import (
     refine_origin,
 )
 from openflow.core.logging import configure_logging
+from openflow.documents.config import DocumentSettings, load_document_settings
+from openflow.documents.convert import Converter
 from openflow.email.backends import backend_from_settings
 from openflow.email.config import EmailSettings
 from openflow.services.demo import DemoSummary, seed_demo
@@ -210,6 +212,7 @@ async def run_worker(
     url: str,
     config: WorkerConfig,
     email_settings: EmailSettings,
+    document_settings: DocumentSettings,
     health_file: Path | None,
     once: bool,
 ) -> None:
@@ -225,7 +228,11 @@ async def run_worker(
     listen_url = make_url(url).set(drivername="postgresql").render_as_string(hide_password=False)
     try:
         session_factory = session_factory_for(engine)
-        handlers = build_handlers(backend_from_settings(email_settings, session_factory))
+        handlers = build_handlers(
+            backend_from_settings(email_settings, session_factory),
+            Converter(document_settings),
+            document_settings.file_storage_dir,
+        )
         worker = Worker(session_factory, config, handlers=handlers)
         await run_forever(worker, listen_url, stop, health_file, once=once)
     finally:
@@ -256,6 +263,11 @@ def worker_command(
         email_settings = EmailSettings.from_env()
     except AppError as error:
         raise fail_with(error) from error
+    # Same for the document storage directory and LibreOffice settings.
+    try:
+        document_settings = load_document_settings()
+    except AppError as error:
+        raise fail_with(error) from error
     config = WorkerConfig(
         worker_id=f"{socket.gethostname()}:{os.getpid()}",
         concurrency=concurrency,
@@ -264,6 +276,6 @@ def worker_command(
         shutdown_grace_seconds=shutdown_grace_seconds,
     )
     try:
-        run_command(run_worker(url, config, email_settings, health_file, once))
+        run_command(run_worker(url, config, email_settings, document_settings, health_file, once))
     except AppError as error:
         raise fail_with(error) from error

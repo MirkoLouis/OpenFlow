@@ -5,6 +5,7 @@ from openflow.models.audit import AuditLogEntry
 from openflow.models.background_job import BackgroundJob, BackgroundJobAttempt
 from openflow.models.base import Base
 from openflow.models.candidate import Candidate
+from openflow.models.document import Document
 from openflow.models.job import Job, JobTeamMember
 from openflow.models.message_template import EmailMockDelivery, MessageTemplate
 from openflow.models.org import Org
@@ -21,6 +22,7 @@ __all__ = [
     "BackgroundJobAttempt",
     "Base",
     "Candidate",
+    "Document",
     "EmailMockDelivery",
     "FormDefinition",
     "FormSubmission",

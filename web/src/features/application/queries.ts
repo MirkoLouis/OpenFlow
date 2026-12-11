@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../lib/apiClient";
 import { boardQueryKey } from "../board/queries";
+import { documentsQueryKey } from "../documents/queries";
 import type { Job } from "../jobs/queries";
 
 // Mirrors server ApplicationDetailOut (server/openflow/schemas/board.py).
@@ -96,6 +97,8 @@ export function useRefreshApplication(application: ApplicationDetail) {
             queryClient.invalidateQueries({ queryKey: boardQueryKey(application.job.id) }),
             queryClient.invalidateQueries({ queryKey: applicationQueryKey(application.id) }),
             queryClient.invalidateQueries({ queryKey: submissionsQueryKey(application.id) }),
+            // A move may enqueue a generated document.
+            queryClient.invalidateQueries({ queryKey: documentsQueryKey(application.id) }),
         ]);
 }
 

@@ -91,8 +91,8 @@ async function toApiError(response: Response): Promise<ApiError> {
 }
 
 // Builds the fetch options: cookies always, JSON content type only when there is a body.
-function buildRequestInit(method: HttpMethod, body: unknown): RequestInit {
-    const headers: Record<string, string> = { Accept: "application/json" };
+function buildRequestInit(method: HttpMethod, body: unknown, accept: string): RequestInit {
+    const headers: Record<string, string> = { Accept: accept };
     const init: RequestInit = { method, credentials: "include", headers };
     if (body === undefined) return init;
     headers["Content-Type"] = "application/json";
@@ -100,21 +100,39 @@ function buildRequestInit(method: HttpMethod, body: unknown): RequestInit {
     return init;
 }
 
-// The single fetch call site of the app; resolves to parsed JSON (undefined on 204).
-async function request<T>(method: HttpMethod, path: string, body?: unknown): Promise<T> {
+// The single fetch call site of the app; resolves to the 2xx response, throws ApiError otherwise.
+async function send(
+    method: HttpMethod,
+    path: string,
+    body: unknown,
+    accept: string,
+): Promise<Response> {
     let response: Response;
     try {
-        response = await fetch(path, buildRequestInit(method, body));
+        response = await fetch(path, buildRequestInit(method, body, accept));
     } catch {
         throw new ApiError(0, ERROR_CODES.network, "Could not reach the server.");
     }
     if (!response.ok) throw await toApiError(response);
+    return response;
+}
+
+// Resolves to parsed JSON (undefined on 204).
+async function request<T>(method: HttpMethod, path: string, body?: unknown): Promise<T> {
+    const response = await send(method, path, body, "application/json");
     if (response.status === 204) return undefined as T;
     return (await readJsonBody(response)) as T;
 }
 
+// GETs a binary body (e.g. a PDF) as bytes, with the same cookies and error handling.
+async function getBytes(path: string): Promise<Uint8Array> {
+    const response = await send("GET", path, undefined, "*/*");
+    return new Uint8Array(await response.arrayBuffer());
+}
+
 export const apiClient = {
     request,
+    getBytes,
     get: <T>(path: string) => request<T>("GET", path),
     post: <T>(path: string, body?: unknown) => request<T>("POST", path, body),
     put: <T>(path: string, body?: unknown) => request<T>("PUT", path, body),

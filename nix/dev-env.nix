@@ -40,6 +40,8 @@ let
     VITE_DEMO_PASSWORD = DEMO_PASSWORD;
     # Dev delivers straight to Mailpit
     EMAIL_BACKEND = "smtp";
+    # Generated PDFs (git-ignored); the API and the worker both require it
+    FILE_STORAGE_DIR = "$PWD/.files";
   }
   // smtpEnv;
 
@@ -48,6 +50,8 @@ let
   demoEnv = {
     EMAIL_BACKEND = "flaky";
     EMAIL_FLAKY_RATE = "0.3";
+    # Demo PDFs live next to the demo database so "rm -rf .demo-data" resets both
+    FILE_STORAGE_DIR = "$PWD/.demo-data/files";
   };
 
   # An attribute set rendered as `export K="V"` lines
@@ -67,6 +71,9 @@ in
     pkgs.ruff
     pkgs.pyright
     pkgs.mailpit
+    # Headless DOCX to PDF conversion (documents) and a font so rendered text has glyphs
+    pkgs.libreoffice-stable
+    pkgs.dejavu_fonts
   ];
 
   inherit env appEnv demoEnv;

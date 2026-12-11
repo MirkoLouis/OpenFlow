@@ -5,6 +5,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from docx import Document
 
 from openflow.engine.forms import validate_submission
 from openflow.engine.gates import evaluate_gate
@@ -255,3 +256,49 @@ def test_email_template_syntax_error_is_a_seed_problem(tmp_path: Path):
     )
     problems = problems_of(seeds_dir)
     assert "deped_teacher_1: email template 'acknowledgement' txt.j2:" in problems
+
+
+def write_docx_with_text(path: Path, text: str) -> None:
+    """Write a one-paragraph DOCX holding `text` verbatim."""
+    document = Document()
+    document.add_paragraph(text)
+    document.save(str(path))
+
+
+def appointment_paper_path(seeds_dir: Path) -> Path:
+    """Path of the DepEd appointment paper template inside a seeds copy."""
+    return seeds_dir / "deped_teacher_1" / "documents" / "appointment_paper.docx"
+
+
+def test_deped_seed_has_appointment_paper_document():
+    document = seed_by_slug("deped_teacher_1").documents["appointment_paper"]
+    assert document.key == "appointment_paper"
+    assert document.docx.startswith(b"PK")
+
+
+def test_missing_document_template_is_a_seed_problem(tmp_path: Path):
+    seeds_dir = copy_seeds(tmp_path)
+    appointment_paper_path(seeds_dir).unlink()
+    assert "deped_teacher_1: generate_document template 'appointment_paper' is missing" in (
+        problems_of(seeds_dir)
+    )
+
+
+def test_document_template_syntax_error_is_a_seed_problem(tmp_path: Path):
+    seeds_dir = copy_seeds(tmp_path)
+    write_docx_with_text(appointment_paper_path(seeds_dir), "Dear {{ candidate.full_name ")
+    assert "deped_teacher_1: document template 'appointment_paper':" in problems_of(seeds_dir)
+
+
+def test_non_zip_document_template_is_a_seed_problem(tmp_path: Path):
+    seeds_dir = copy_seeds(tmp_path)
+    appointment_paper_path(seeds_dir).write_bytes(b"not a zip")
+    assert "deped_teacher_1: document template 'appointment_paper':" in problems_of(seeds_dir)
+
+
+def test_document_template_unknown_variable_is_a_seed_problem(tmp_path: Path):
+    seeds_dir = copy_seeds(tmp_path)
+    write_docx_with_text(appointment_paper_path(seeds_dir), "Mail {{ candidate_email }}")
+    problems = problems_of(seeds_dir)
+    assert "document template 'appointment_paper' uses unknown variable" in problems
+    assert "candidate_email" in problems

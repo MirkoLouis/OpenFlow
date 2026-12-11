@@ -40,7 +40,7 @@ let
     inherit version;
     src = webSource;
     nodejs = pkgs.nodejs_22;
-    npmDepsHash = "sha256-dS7vlxkg2pZlSH5DklslfUqO+8wTc7P/X1ImLq+FTJs=";
+    npmDepsHash = "sha256-RUPYTYM6CLQvehsoBH7sxJXnFPSaez66KP4NoC4wF0Q=";
     # `npm run build` runs tsc --noEmit && vite build and writes dist/
     installPhase = ''
       runHook preInstall
@@ -73,11 +73,18 @@ let
       server
       entrypoint
       pkgs.cacert
+      # Headless DOCX to PDF conversion (worker), a font and fontconfig so rendered text has glyphs
+      pkgs.libreoffice-stable
+      pkgs.dejavu_fonts
+      pkgs.fontconfig
     ];
-    # Writable /tmp for the non-root user
+    # Writable /tmp for the non-root user, and the document storage dir owned by it so a
+    # fresh named volume mounted there inherits the ownership
     fakeRootCommands = ''
       mkdir -p tmp
       chmod 1777 tmp
+      mkdir -p var/lib/openflow/files
+      chown 1000:1000 var/lib/openflow/files
     '';
     config = {
       Cmd = [ "${entrypoint}/bin/openflow-entrypoint" ];
@@ -85,7 +92,10 @@ let
       WorkingDir = "${server}/share/openflow";
       ExposedPorts."8080/tcp" = { };
       Env = [
-        "PATH=${server}/bin"
+        # soffice must be on PATH for the worker (SOFFICE_PATH defaults to "soffice")
+        "PATH=${server}/bin:${pkgs.libreoffice-stable}/bin"
+        # The image has no /etc/fonts: point fontconfig at DejaVu explicitly
+        "FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}"
         "WEB_DIST_DIR=${server}/share/openflow/web"
         "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
         "HOME=/tmp"
@@ -151,7 +161,13 @@ let
     '';
 
     # Full test suite against a throwaway Postgres 18 in a short-path temp dir
-    pytest = pythonCheck "pytest" [ devEnv pkgs.postgresql_18 pkgs.mailpit ] ''
+    pytest = pythonCheck "pytest" [
+      devEnv
+      pkgs.postgresql_18
+      pkgs.mailpit
+      pkgs.libreoffice-stable
+      pkgs.dejavu_fonts
+    ] ''
       # Unix socket paths are limited to 107 bytes: a short dir under $TMPDIR stays below that
       pg_root="$(mktemp -d -p "$TMPDIR" ofpg.XXXXXX)"
       pg_data="$pg_root/data"

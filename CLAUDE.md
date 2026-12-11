@@ -7,13 +7,13 @@ FastAPI + Postgres 18 + React applicant tracking system (ATS).
 All tooling runs inside the Nix dev shell: prefix with `nix develop -c`.
 
 - `scripts/dev-db.sh start|stop|status` manages the project-local Postgres in `./.pgdata` (127.0.0.1:54329, socket in `./.pgdata`). `start` also applies `db/bootstrap.sql`.
-- `process-compose up` runs db, db-bootstrap, migrate, api, web (migrate/api/web are enabled as their tasks land).
+- `nix run .#dev` (and `nix run .#demo`) is the supported launcher: it exports the app environment (`FILE_STORAGE_DIR`, `EMAIL_*`/`SMTP_*`) and runs process-compose (db, db-bootstrap, migrate, seed, api, worker, web, mailpit). A bare `nix develop -c process-compose up` lacks that environment, so the api and worker exit with `config.missing_setting`.
 - Server (`server/`): `uv run pytest`, `uv run ruff check`, `uv run pyright`, `uv run alembic upgrade head`.
 - Web (`web/`): `npm run dev`, `npm test`.
 
 ## Layout
 
-- `flake.nix` dev shell (python 3.14, uv, node 22, postgres 18, process-compose, ruff, pyright)
+- `flake.nix` dev shell (python 3.14, uv, node 22, postgres 18, process-compose, ruff, pyright, LibreOffice + DejaVu fonts for PDF conversion)
 - `db/bootstrap.sql` idempotent roles/databases/extensions
 - `scripts/` dev helpers; `server/` FastAPI app (routers -> services -> repositories); `web/` React app; `docs/` blueprint, design, plans
 
