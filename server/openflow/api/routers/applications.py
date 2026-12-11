@@ -9,10 +9,12 @@ from openflow.core.authz import Principal, require
 from openflow.core.db import DbSession
 from openflow.schemas.applications import ApplicationCreate, ApplicationOut
 from openflow.schemas.board import ApplicationDetailOut
+from openflow.schemas.documents import DocumentOut
 from openflow.schemas.moves import MoveRequest, MoveResult
 from openflow.schemas.submissions import SubmissionCreate, SubmissionOut
 from openflow.services import applications as applications_service
 from openflow.services import board as board_service
+from openflow.services import documents as documents_service
 from openflow.services import moves as moves_service
 from openflow.services import submissions as submissions_service
 
@@ -57,6 +59,16 @@ async def move_application(
         reason=body.reason,
         override_gate=body.override_gate,
     )
+
+
+@router.get("/{application_id}/documents")
+async def list_documents(
+    application_id: UUID,
+    session: DbSession,
+    principal: Annotated[Principal, Depends(require("document.view"))],
+) -> list[DocumentOut]:
+    """The application's generated documents, newest first."""
+    return await documents_service.list_documents(session, principal, application_id)
 
 
 @router.post("/{application_id}/submissions", status_code=201)

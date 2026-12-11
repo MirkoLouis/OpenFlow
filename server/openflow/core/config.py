@@ -1,6 +1,7 @@
 """Application settings loaded from environment variables (fail fast when invalid)."""
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
@@ -23,6 +24,8 @@ class Settings(BaseSettings):
     # Required (fail fast); NoDecode keeps the raw comma-separated string for the validator.
     allowed_origins: Annotated[list[str], NoDecode]
     web_dist_dir: str | None = None
+    # Required: where generated PDFs are stored (downloads resolve paths below it).
+    file_storage_dir: Path
     # Dev and tests show the raising function of internal errors in responses; production hides it.
     expose_internal_origin: bool = False
 

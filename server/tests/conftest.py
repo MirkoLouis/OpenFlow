@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -29,6 +30,8 @@ from openflow.repositories import users as users_repository
 from openflow.services.orgs import create_org
 from tests.email.mailpit import MailpitServer, start_mailpit
 
+# Settings requires a storage directory; set before anything builds Settings or spawns a process.
+os.environ.setdefault("FILE_STORAGE_DIR", tempfile.mkdtemp(prefix="openflow-test-files-"))
 TEST_DATABASE_NAME = "openflow_test"
 # Tables whose rows are immutable (guarded by row and TRUNCATE triggers).
 IMMUTABLE_TABLES = ("pipeline_versions", "form_definitions", "message_templates")
@@ -75,6 +78,7 @@ def test_settings() -> Settings:
         allowed_origins=["http://testserver"],
         cookie_secure=False,
         expose_internal_origin=True,
+        file_storage_dir=Path(required_env("FILE_STORAGE_DIR")),
     )
 
 
