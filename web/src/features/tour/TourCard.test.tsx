@@ -177,4 +177,32 @@ describe("TourCard", () => {
             expect(screen.queryByText("Could not sign in as X.")).not.toBeInTheDocument(),
         );
     });
+
+    it("a logout that cannot reach the server says the server did not answer", async () => {
+        serveWorld(newWorld({ logoutNetworkFailure: true }));
+        renderCard();
+        await userEvent.setup().click(screen.getByRole("button", { name: "Start the tour" }));
+        const alert = await screen.findByRole("alert");
+        expect(alert).toHaveTextContent(
+            "Could not sign in as Recruiter. The server did not answer.",
+        );
+        expect(alert).not.toHaveTextContent("reset");
+    });
+
+    it("a logout answering 500 says switching did not work and claims nothing else", async () => {
+        serveWorld(
+            newWorld({
+                logoutReply: {
+                    status: 500,
+                    body: { error: { code: "x", message: "x", details: null } },
+                },
+            }),
+        );
+        renderCard();
+        await userEvent.setup().click(screen.getByRole("button", { name: "Start the tour" }));
+        const alert = await screen.findByRole("alert");
+        expect(alert).toHaveTextContent("Switching to Recruiter did not work. Try again.");
+        expect(alert).not.toHaveTextContent("signed in as before");
+        expect(alert).not.toHaveTextContent("reset");
+    });
 });

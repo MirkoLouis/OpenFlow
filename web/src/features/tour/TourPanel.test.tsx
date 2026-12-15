@@ -355,7 +355,9 @@ describe("TourPanel with blocked storage", () => {
             expect(
                 await screen.findByRole("heading", { name: "Fill in an evaluation" }),
             ).toBeInTheDocument();
-            expect(screen.queryByRole("button", { name: "Start the tour" })).not.toBeInTheDocument();
+            expect(
+                screen.queryByRole("button", { name: "Start the tour" }),
+            ).not.toBeInTheDocument();
         } finally {
             vi.restoreAllMocks();
         }
@@ -429,13 +431,29 @@ describe("TourPanel failed switch", () => {
             .setup()
             .click(await screen.findByRole("button", { name: "Continue as Evaluator" }));
         const alert = await screen.findByRole("alert");
-        expect(alert).toHaveTextContent("Switching to Evaluator did not work");
-        expect(alert).toHaveTextContent("still signed in as before");
+        expect(alert).toHaveTextContent("Switching to Evaluator did not work. Try again.");
+        expect(alert).not.toHaveTextContent("signed in as before");
         expect(alert).not.toHaveTextContent("reset");
         expect(router.state.location.pathname).toBe("/jobs");
         expect(queryClient.getQueryData(["me"])).toMatchObject({ roles: ["recruiter"] });
         expect(world.user).toEqual({ login: "recruiter", org: "demo-a" });
         expect(screen.getByRole("button", { name: "Continue as Evaluator" })).toBeEnabled();
+    });
+});
+
+describe("TourPanel failed first logout", () => {
+    it("says the server did not answer when the logout cannot reach it", async () => {
+        worldAs("recruiter", "demo-a", { logoutNetworkFailure: true });
+        startedAt(4);
+        renderShell("/jobs");
+        await userEvent
+            .setup()
+            .click(await screen.findByRole("button", { name: "Continue as Evaluator" }));
+        const alert = await screen.findByRole("alert");
+        expect(alert).toHaveTextContent(
+            "Could not sign in as Evaluator. The server did not answer.",
+        );
+        expect(alert).not.toHaveTextContent("reset");
     });
 });
 

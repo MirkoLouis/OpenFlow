@@ -21,6 +21,7 @@ export interface World {
     loginReply: Reply | Promise<Reply> | null; // overrides the next logins
     loginNetworkFailure: boolean; // logins never reach the server
     logoutReply: Reply | null; // overrides the logout answer
+    logoutNetworkFailure: boolean; // logouts never reach the server
     boardOverride: Reply | null;
     moveReply: Reply | null; // answer to POST .../moves
     calls: string[]; // "METHOD /path" of every request
@@ -42,6 +43,7 @@ export function newWorld(overrides: Partial<World> = {}): World {
         loginReply: null,
         loginNetworkFailure: false,
         logoutReply: null,
+        logoutNetworkFailure: false,
         boardOverride: null,
         moveReply: null,
         calls: [],
@@ -94,6 +96,7 @@ async function answer(world: World, method: string, path: string, body: unknown)
         return ok(meBodyFor(world.user.login, world.user.org));
     }
     if (method === "POST" && path === "/api/auth/logout") {
+        if (world.logoutNetworkFailure) throw new TypeError("Failed to fetch");
         if (world.logoutReply) return world.logoutReply;
         world.user = null;
         return { status: 204 };
