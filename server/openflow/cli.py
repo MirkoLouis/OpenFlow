@@ -25,6 +25,7 @@ from openflow.core.errors import (
     refine_origin,
 )
 from openflow.core.logging import configure_logging
+from openflow.core.mfa_secrets import new_encryption_key
 from openflow.documents.config import DocumentSettings, load_document_settings
 from openflow.documents.convert import Converter
 from openflow.email.backends import backend_from_settings
@@ -193,6 +194,12 @@ def seed_demo_command(
     for email in summary.emails:
         typer.echo(f"  {email}")
     typer.echo(f"Password: {summary.password}")
+
+
+@app.command("new-mfa-key")
+def new_mfa_key_command() -> None:
+    """Print a new key for MFA_ENCRYPTION_KEYS (needs no database or other setting)."""
+    typer.echo(new_encryption_key())
 
 
 def database_url() -> str:

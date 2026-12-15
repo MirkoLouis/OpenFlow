@@ -3,7 +3,7 @@
 import httpx
 
 from openflow.core.security import SESSION_COOKIE
-from tests.conftest import SeededUser
+from tests.conftest import TEST_ORIGIN, SeededUser
 
 
 async def logged_in_without_origin(client_no_origin: httpx.AsyncClient, user: SeededUser) -> None:
@@ -38,7 +38,7 @@ async def test_post_with_foreign_origin_rejected(
 ) -> None:
     """An Origin outside ALLOWED_ORIGINS is rejected, including the literal "null"."""
     await logged_in_without_origin(client_no_origin, org_a)
-    for origin in ("http://evil.test", "null", "http://testserver.evil.test"):
+    for origin in ("http://evil.test", "null", f"{TEST_ORIGIN}.evil.test"):
         response = await client_no_origin.post("/api/auth/logout", headers={"Origin": origin})
         assert response.status_code == 403
         assert response.json()["error"]["code"] == "request.bad_origin"
@@ -49,9 +49,7 @@ async def test_post_with_allowed_origin_passes(
 ) -> None:
     """An allowed Origin lets the request through."""
     await logged_in_without_origin(client_no_origin, org_a)
-    response = await client_no_origin.post(
-        "/api/auth/logout", headers={"Origin": "http://testserver"}
-    )
+    response = await client_no_origin.post("/api/auth/logout", headers={"Origin": TEST_ORIGIN})
     assert response.status_code == 204
 
 

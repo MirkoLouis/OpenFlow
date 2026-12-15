@@ -91,6 +91,13 @@ AUTH_TOO_MANY_ATTEMPTS = ErrorSpec(
     "Too many failed attempts, try again later",
     "auth",
 )
+AUTH_MFA_SECRET_UNREADABLE = ErrorSpec(
+    "auth.mfa_secret_unreadable",
+    "internal",
+    500,
+    "The authenticator secret could not be read",
+    "auth",
+)
 AUTHZ_MISSING_PERMISSION = ErrorSpec(
     "authz.missing_permission", "permission", 403, "You do not have permission to do this", "authz"
 )

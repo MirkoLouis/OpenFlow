@@ -9,6 +9,7 @@ import pytest_asyncio
 
 from openflow.core.config import Settings
 from openflow.main import create_app
+from tests.conftest import TEST_ORIGIN
 
 # Encoded, backslash and NUL variants of path traversal.
 TRAVERSAL_PATHS = (
@@ -48,7 +49,7 @@ def app_client(test_settings: Settings, dist: Path | None) -> httpx.AsyncClient:
     if dist is not None:
         settings = test_settings.model_copy(update={"web_dist_dir": str(dist)})
     transport = httpx.ASGITransport(app=create_app(settings))
-    return httpx.AsyncClient(transport=transport, base_url="http://testserver")
+    return httpx.AsyncClient(transport=transport, base_url=TEST_ORIGIN)
 
 
 async def test_spa_fallback_and_files(client: httpx.AsyncClient, dist_dir: Path) -> None:

@@ -16,6 +16,7 @@ from openflow.core.authz import Principal, require
 from openflow.core.config import Settings
 from openflow.core.security import SESSION_COOKIE, hash_token
 from openflow.main import create_app
+from tests.conftest import TEST_ORIGIN
 
 
 async def seed_session(
@@ -92,8 +93,8 @@ async def principal_client(test_settings: Settings) -> AsyncIterator[httpx.Async
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
         transport=transport,
-        base_url="http://testserver",
-        headers={"Origin": "http://testserver"},
+        base_url=TEST_ORIGIN,
+        headers={"Origin": TEST_ORIGIN},
     ) as http_client:
         yield http_client
     await app.state.engine.dispose()

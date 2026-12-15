@@ -37,6 +37,10 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:?set COOKIE_SECURE in .env}
       LOG_LEVEL: ${LOG_LEVEL:?set LOG_LEVEL in .env}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set ALLOWED_ORIGINS in .env}
+      # Literal, so .env cannot switch it off (the example origin is local too, where the server
+      # would allow false; a real deployment must keep the second factor)
+      MFA_REQUIRED: "true"
+      MFA_ENCRYPTION_KEYS: ${MFA_ENCRYPTION_KEYS:?set MFA_ENCRYPTION_KEYS in .env}
       # Literal: a container path, not a secret (generated PDFs live on the files volume)
       FILE_STORAGE_DIR: /var/lib/openflow/files
     volumes:

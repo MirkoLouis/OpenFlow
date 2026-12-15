@@ -189,7 +189,9 @@ let
       export TEST_MIGRATION_DATABASE_URL="postgresql+psycopg://openflow_owner:owner_dev@/openflow_test?host=$pg_root"
       export DATABASE_URL="$TEST_DATABASE_URL"
       export MIGRATION_DATABASE_URL="$TEST_MIGRATION_DATABASE_URL"
-      export ALLOWED_ORIGINS="http://testserver"
+      export ALLOWED_ORIGINS="http://localhost"
+      # Public development key, never use it elsewhere
+      export MFA_ENCRYPTION_KEYS="${import ./mfa-dev-key.nix}"
       pytest -q -p no:cacheprovider
     '';
 

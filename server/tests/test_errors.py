@@ -20,7 +20,7 @@ from openflow.core.error_catalog import CATALOG, ErrorSpec
 from openflow.core.errors import AppError
 from openflow.main import create_app
 from openflow.services import moves
-from tests.conftest import LoginAs, SeededUser
+from tests.conftest import TEST_ORIGIN, LoginAs, SeededUser
 
 LogEvents = list[dict[str, Any]]
 
@@ -102,8 +102,8 @@ def build_client(settings: Settings) -> tuple[httpx.AsyncClient, Callable[[], An
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     http_client = httpx.AsyncClient(
         transport=transport,
-        base_url="http://testserver",
-        headers={"Origin": "http://testserver"},
+        base_url=TEST_ORIGIN,
+        headers={"Origin": TEST_ORIGIN},
     )
     return http_client, app.state.engine.dispose
 

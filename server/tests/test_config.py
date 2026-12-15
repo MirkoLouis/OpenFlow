@@ -6,6 +6,16 @@ import pytest
 from pydantic import ValidationError
 
 from openflow.core.config import Settings
+from openflow.core.mfa_secrets import new_encryption_key
+
+
+@pytest.fixture(autouse=True)
+def mfa_key(monkeypatch: pytest.MonkeyPatch) -> str:
+    """A valid MFA_ENCRYPTION_KEYS in every test, so only the rule under test can raise."""
+    key = new_encryption_key()
+    monkeypatch.setenv("MFA_ENCRYPTION_KEYS", key)
+    monkeypatch.delenv("MFA_REQUIRED", raising=False)
+    return key
 
 
 def test_settings_fail_fast_without_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -158,3 +168,47 @@ def test_demo_password_alone_keeps_the_tour_off(demo_environment: pytest.MonkeyP
     demo_environment.setenv("DEMO_PASSWORD", "s3cret-sample")
     settings = Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
     assert settings.demo_tour is False
+
+
+def test_mfa_is_required_by_default(demo_environment: pytest.MonkeyPatch) -> None:
+    """Without MFA_REQUIRED the second factor is mandatory."""
+    settings = Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
+    assert settings.mfa_required is True
+
+
+@pytest.mark.parametrize("kind", ["missing", "empty", "garbage", "good-then-garbage"])
+def test_settings_reject_missing_or_invalid_mfa_keys(
+    demo_environment: pytest.MonkeyPatch, mfa_key: str, kind: str
+) -> None:
+    """A missing or malformed key list stops start-up and the error never shows the value."""
+    values = {"empty": "", "garbage": "not-a-key", "good-then-garbage": f"{mfa_key},not-a-key"}
+    if kind == "missing":
+        demo_environment.delenv("MFA_ENCRYPTION_KEYS")
+    else:
+        demo_environment.setenv("MFA_ENCRYPTION_KEYS", values[kind])
+    with pytest.raises(ValidationError, match="mfa_encryption_keys") as raised:
+        Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
+    assert mfa_key not in str(raised.value)
+    assert "not-a-key" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "origins",
+    ["https://hr.example.com", "http://localhost:8080,https://hr.example.com", ""],
+)
+def test_mfa_can_only_be_optional_on_local_origins(
+    demo_environment: pytest.MonkeyPatch, origins: str
+) -> None:
+    """MFA_REQUIRED=false needs at least one origin and every origin local."""
+    demo_environment.setenv("ALLOWED_ORIGINS", origins)
+    demo_environment.setenv("MFA_REQUIRED", "false")
+    with pytest.raises(ValidationError, match="MFA_REQUIRED"):
+        Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
+
+
+def test_mfa_optional_on_local_origins_starts(demo_environment: pytest.MonkeyPatch) -> None:
+    """A local-only deployment may turn the requirement off."""
+    demo_environment.setenv("ALLOWED_ORIGINS", "http://localhost:8080")
+    demo_environment.setenv("MFA_REQUIRED", "false")
+    settings = Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
+    assert settings.mfa_required is False

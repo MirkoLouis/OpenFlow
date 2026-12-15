@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 from openflow.cli import app, log_level_from_environment, worker_pool_size
 from openflow.core.db import engine_for, set_org_context
 from openflow.core.errors import AppError
+from openflow.core.mfa_secrets import SecretCipher
 from openflow.core.permissions import REGISTRY
 from openflow.core.security import hash_password, verify_password
 from openflow.repositories import pipelines as pipelines_repository
@@ -420,3 +421,15 @@ def test_cli_configures_logging_with_log_level(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.delenv("MIGRATION_DATABASE_URL", raising=False)
     CliRunner().invoke(app, ["seed-demo"])
     assert seen == ["WARNING"]
+
+
+def test_new_mfa_key_prints_a_usable_key_without_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """new-mfa-key needs no database or other setting and prints one working key."""
+    monkeypatch.delenv("MIGRATION_DATABASE_URL", raising=False)
+    result = CliRunner().invoke(app, ["new-mfa-key"])
+    assert result.exit_code == 0
+    cipher = SecretCipher(result.stdout.strip())
+    user_id = uuid.uuid4()
+    assert cipher.decrypt(user_id, cipher.encrypt(user_id, "ABC")) == "ABC"
