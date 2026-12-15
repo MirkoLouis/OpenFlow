@@ -63,6 +63,25 @@ Production never shows either, because `DEMO_TOUR` is off there and the Vite dev
 | `evaluator` | Views assigned jobs and candidates and submits evaluations; sees only their own. |
 | `viewer` | Read-only access to everything viewable. |
 
+## Multi-factor sign-in
+
+Users whose role can change access or export data sign in with a password and a 6-digit code from an authenticator app (any TOTP app).
+With the preset roles these are `owner`, `hr_admin` and `recruiter`; a custom role counts as soon as it holds one of the permissions in `server/openflow/core/mfa_policy.py`.
+
+- **First sign-in:** after the password, the page shows a QR code to scan, asks for the first code and then shows ten recovery codes, once. Save them.
+- **Wrong codes:** five in a row lock the code step for 5 minutes, and every five more double that, up to an hour.
+- **Lost phone:** "Use a recovery code" on the code step; each works once. Without recovery codes, whoever runs the server resets the user, who then sets up MFA again at the next sign-in (in `deploy/`, with the server running):
+
+  ```sh
+  docker compose exec server openflow reset-mfa --email person@example.com
+  ```
+
+- **Encryption key:** `MFA_ENCRYPTION_KEYS` encrypts the authenticator secrets, and the server does not start without it. Back it up apart from the database: if it is lost, every user with MFA has to be reset, and recovery codes do not help.
+  To replace it, put the new key first and keep the old one after a comma. Keep the old one as long as anyone still uses an authenticator set up with it.
+- **Upgrading an existing deploy:** add `MFA_ENCRYPTION_KEYS` to your `deploy/.env` (copy the lines from `deploy/.env.example`, which show how to make a key). Users who must use MFA are signed out once and set it up at the next sign-in.
+- **Dev and demo** do not ask for it (`MFA_REQUIRED=false`, which the server accepts only with local addresses). To try it in dev: `env MFA_REQUIRED=true nix run .#dev`.
+- Design: [ADR 0015](docs/decisions/0015-multi-factor-sign-in.md).
+
 ## Development
 
 ```sh
