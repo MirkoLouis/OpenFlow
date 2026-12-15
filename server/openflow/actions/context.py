@@ -47,14 +47,20 @@ def not_found(what: str) -> AppError:
     return AppError(error_catalog.RESOURCE_NOT_FOUND, f"{what} not found")
 
 
-async def stage_name_of(session: AsyncSession, version_id: UUID, transition_id: UUID | None) -> str:
-    """The display name of the stage the source transition entered, from the pinned version."""
+async def entered_stage_key(session: AsyncSession, transition_id: UUID | None) -> str:
+    """The key of the stage the source transition entered."""
     # A job without a source transition cannot say which stage it is about.
     if transition_id is None:
         raise not_found("Source transition")
     to_stage = await transitions_repository.get_to_stage(session, transition_id)
     if to_stage is None:
         raise not_found("Source transition")
+    return to_stage
+
+
+async def stage_name_of(session: AsyncSession, version_id: UUID, transition_id: UUID | None) -> str:
+    """The display name of the stage the source transition entered, from the pinned version."""
+    to_stage = await entered_stage_key(session, transition_id)
     loaded = await pipelines.get_version(session, version_id)
     stage = moves.find_stage(loaded.definition, to_stage)
     # A system stage (not in the definition) has no configured name: fall back to its key.

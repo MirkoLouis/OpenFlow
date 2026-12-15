@@ -35,6 +35,7 @@ AREAS = frozenset(
         "notification",
         "org",
         "pipeline",
+        "reminder",
         "request",
         "resource",
         "role",
@@ -384,6 +385,13 @@ NOTIFICATION_NO_RECIPIENTS = ErrorSpec(
     404,
     "Nobody with the role or permission has this application in scope",
     "notification",
+)
+REMINDER_STALE = ErrorSpec(
+    "reminder.stale",
+    "conflict",
+    409,
+    "The application left the stage before the reminder was due",
+    "reminder",
 )
 
 # --- infrastructure ---

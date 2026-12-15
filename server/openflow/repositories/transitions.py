@@ -56,3 +56,18 @@ async def get_to_stage(session: AsyncSession, transition_id: UUID) -> str | None
         select(StageTransition.to_stage).where(StageTransition.id == transition_id)
     )
     return result.scalar_one_or_none()
+
+
+async def get_latest_transition_id(session: AsyncSession, application_id: UUID) -> UUID | None:
+    """The application's newest transition (None when it has none or RLS hides it).
+
+    Ordered by the uuidv7 id, generated at the insert and so after the move's row lock. `at` is
+    the transaction start: a move that waited on the lock can carry an earlier one.
+    """
+    result = await session.execute(
+        select(StageTransition.id)
+        .where(StageTransition.application_id == application_id)
+        .order_by(StageTransition.id.desc())
+        .limit(1)
+    )
+    return result.scalar_one_or_none()
