@@ -60,7 +60,10 @@ for roles that buyers create later. Holding any of these makes it required:
 
 With the preset roles that means Owner, HR Admin and Recruiter. Hiring
 manager, Evaluator and Viewer may turn it on themselves. One constant holds
-the list, and a test pins the result for all six presets.
+the list, and a test pins the result for all six presets. The check takes
+the user's current grants, at any scope, so that temporary grants count
+later without a change here. New permissions are added to the list when
+they are as sensitive as these.
 
 **It is also checked on every request.** A session records whether a second
 factor was used. A session without one is refused as "not signed in" as
@@ -111,12 +114,17 @@ turn off. The last is missing, with the reason, for users who must use MFA.
 
 ### Login challenge
 - 32 random bytes in an HttpOnly cookie limited to `/api/auth`, stored only
-  as a hash, usable once.
+  as a hash. **A wrong code leaves it usable; only success uses it up**, in
+  one atomic step, so it can never open two sessions.
 - It lasts 5 minutes for entering a code and **15 minutes for setup**,
   because installing an app takes longer.
 - A new sign-in by the same user replaces the previous challenge.
 - Its cookie triggers the same `Origin` check as the session cookie.
-- The deactivation of a user also ends their challenges.
+- Whether the user is still active is checked again at every step. A
+  deactivated user's challenge is therefore worthless, without a hook in a
+  deactivation feature that does not exist yet.
+- Its routes are public routes for the coverage test, since nobody is signed
+  in yet. Each one checks the challenge itself.
 
 ### Codes
 - 6 digits, 30 seconds, and the step before and after the current one are
@@ -130,6 +138,9 @@ turn off. The last is missing, with the reason, for users who must use MFA.
   count. Recovery codes use the same count.
 - The count and its audit entry must be stored even though the request ends
   in an error, which normally undoes everything the request wrote.
+- Wrong codes while confirming a new authenticator do not count: the secret
+  is on that person's screen, so there is nothing to guess. When replacing,
+  the code from the old authenticator does count, and a lock blocks it.
 - The existing login limiter is cleared by a correct password and therefore
   does not protect this step.
 
@@ -145,7 +156,10 @@ turn off. The last is missing, with the reason, for users who must use MFA.
 2. Without codes, whoever runs the server uses
    `openflow reset-mfa --email <address>`. It removes the authenticator and
    recovery codes and ends all sessions and challenges of that user. The
-   next sign-in starts setup again. There is no reset page, because no user
+   next sign-in starts setup again. Like the other commands it connects as
+   the owner role and sets the organization first; emails are unique across
+   organizations, and an unknown one is an error. It only deletes, so it
+   does not need the encryption key. There is no reset page, because no user
    management page exists yet; phase 4 can add one.
 
 ### Changing it
@@ -153,6 +167,9 @@ turn off. The last is missing, with the reason, for users who must use MFA.
   and turning off ask for the password and a code.
 - While replacing, the old authenticator works until the new one is
   confirmed. Replacing also creates new recovery codes.
+- A session counts as second-factor verified after a code from the
+  authenticator, after a recovery code, and after confirming a new
+  authenticator. Turning MFA off removes that mark from the session.
 - Wrong passwords here are limited like sign-in attempts.
 - Every change ends the user's other sessions and gives the current one a
   new token.
@@ -162,8 +179,9 @@ turn off. The last is missing, with the reason, for users who must use MFA.
 - The authenticator secret is encrypted with a key from the required
   setting `MFA_ENCRYPTION_KEYS`. It holds one or more comma-separated keys:
   the first encrypts and all decrypt, so a key can be replaced.
-- `openflow new-mfa-key` prints a key. The server refuses to start without
-  a valid one. Only the server gets it, not the worker.
+- `openflow new-mfa-key` prints a key and needs no settings. The server
+  refuses to start without a valid one. Only the server gets it, not the
+  worker.
 - The encrypted value is tied to its user, so a value copied to another
   user's row does not decrypt into a working secret.
 - **Losing the key means resetting every user's MFA.** The deployment
@@ -184,9 +202,18 @@ local and there is at least one, sharing the check with `DEMO_TOUR`.
 `deploy/compose.yaml` sets it to true literally, because its example address
 is local too.
 
-With false, nobody must use MFA on that installation, and any sample account
-can still turn it on. The launchers bring a fixed development key, which is
-public and must never be used elsewhere.
+With false, nobody must use MFA on that installation: neither the sign-in
+nor the check on each request requires it. Any account can still turn it on,
+and is then always asked for a code. Switching back to true takes effect on
+the next request of everyone who must use it.
+
+The server tests use an address that does not count as local
+(`http://testserver`). They move to a local one so that they can run with
+false, and the start-up rule gets no exception for tests. Tests about MFA
+run with true.
+
+The launchers bring a fixed development key, which is public and must never
+be used elsewhere.
 
 If a visitor turns MFA on for a sample account, the tour cannot switch to it
 by itself. It then ends on the login page and says that this account asks
