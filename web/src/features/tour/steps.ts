@@ -85,7 +85,8 @@ export const TOUR_STEPS: readonly TourStep[] = [
         account: { login: "recruiter", org: "demo-a", label: "Recruiter" },
         instruction: `Open the job "${DEPED_JOB_TITLE}". Its board shows every applicant in the stage they are in.`,
         why: "A job is a posting you hire for. The board is where you see who is in which stage.",
-        doneText: "You opened a job board. Each column is a stage of the hiring process.",
+        doneText:
+            "You opened a job. Its board has one column for each stage of the hiring process.",
         path: () => "/jobs",
         needs: [],
         isDone: (facts, ids) =>
@@ -120,7 +121,8 @@ export const TOUR_STEPS: readonly TourStep[] = [
         account: { login: "hr_admin", org: "demo-a", label: "HR admin" },
         instruction: `Open ${MARIA_NAME} and try to move them to "${STAGE_ASSESSMENT}". If they are still in Applied, move them to "${STAGE_INITIAL_EVALUATION}" first.`,
         why: "A gate is a rule a stage must meet before an applicant can leave it. Here, the evaluation must be done first.",
-        doneText: "The move was refused because the gate is not met. That is the gate working.",
+        doneText:
+            "A gate keeps an applicant in a stage until its rule is met. Only someone allowed to override it can move them on, and they must give a reason.",
         path: (ids) => applicationPath(ids.jobId, ids.mariaId),
         needs: ["maria"],
         isDone: (facts) => isPastEvaluation(facts.maria),
@@ -134,8 +136,9 @@ export const TOUR_STEPS: readonly TourStep[] = [
         title: "Fill in an evaluation",
         account: { login: "evaluator", org: "demo-a", label: "Evaluator" },
         instruction: `Open ${MARIA_NAME}. Set every criterion to QUALIFIED and click Save.`,
-        why: "Evaluators score applicants with a form. Only evaluators fill it in, and that is what opens the gate.",
-        doneText: "Your evaluation is saved. The gate can now be passed.",
+        why: "People on the job's team score applicants with a form. Evaluators, hiring managers and HR admins can do this. The saved form is what the gate checks.",
+        doneText:
+            "Saved evaluations are what the gate checks. The gate opens only when every criterion is marked QUALIFIED.",
         path: (ids) => applicationPath(ids.jobId, ids.mariaId),
         needs: ["maria", "mariaSubmissions"],
         isDone: (facts) =>
@@ -150,7 +153,8 @@ export const TOUR_STEPS: readonly TourStep[] = [
         account: { login: "hr_admin", org: "demo-a", label: "HR admin" },
         instruction: `Move ${MARIA_NAME} to "${STAGE_ASSESSMENT}", then read the History section. If the gate still refuses because a criterion was not marked QUALIFIED, use "Override with reason". The history records the override.`,
         why: "The history shows who moved an applicant, when and why. Nothing is removed from it.",
-        doneText: `${MARIA_NAME} is in Assessment, and the move is in their history.`,
+        doneText:
+            "The history lists every move with who made it and why. A gate override is marked there.",
         path: (ids) => applicationPath(ids.jobId, ids.mariaId),
         needs: ["maria"],
         isDone: (facts) => isPastEvaluation(facts.maria),
@@ -161,7 +165,8 @@ export const TOUR_STEPS: readonly TourStep[] = [
         account: { login: "hiring_manager", org: "demo-a", label: "Hiring manager" },
         instruction: `Open ${LUIS_NAME}, click "${STAGE_APPOINTMENT}" under Move, then click Preview in the Documents section.`,
         why: "Some moves create a document, such as an appointment paper. It is made in the background, so it may take a moment to appear.",
-        doneText: "You opened the generated document. You can also download it.",
+        doneText:
+            "Moving someone to Appointment creates a document. Preview opens it, and Download saves it.",
         path: (ids) => applicationPath(ids.jobId, ids.luisId),
         needs: ["luis", "luisDocuments"],
         isDone: (facts) =>
