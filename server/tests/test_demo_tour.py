@@ -273,3 +273,36 @@ async def test_whole_tour_through_the_api(tour: Tour) -> None:
     other_recruiter = await tour.sign_in("recruiter", "demo-b")
     hidden = await other_recruiter.get(f"/api/applications/{ids.maria_id}")
     assert hidden.status_code == 404, hidden.text
+
+
+async def test_stage_keys_and_buttons_the_tour_relies_on(tour: Tour) -> None:
+    """STAGES_LEFT are real moves from Appointment; the quoted move buttons carry their names."""
+    # Contract with STAGES_LEFT and the quoted button names in web/src/features/tour/steps.ts.
+    recruiter = await tour.sign_in("recruiter", "demo-a")
+    ids = await find_samples(recruiter)
+    hr_admin = await tour.sign_in("hr_admin", "demo-a")
+    manager = await tour.sign_in("hiring_manager", "demo-a")
+
+    # Step 7 button: the hiring manager sees "Appointment" on Luis (in Ranking).
+    luis_moves = {
+        item["to_stage"]: item["name"]
+        for item in (await detail_of(manager, ids.luis_id))["allowed_moves"]
+    }
+    assert luis_moves["appointment"] == STAGE_NAMES["appointment"]
+
+    # Steps 4 and 6 button: once Maria is in Initial evaluation, the HR admin sees "Assessment".
+    moved = await move(recruiter, ids.maria_id, "initial_eval")
+    assert moved.status_code == 200, moved.text
+    maria_moves = {
+        item["to_stage"]: item["name"]
+        for item in (await detail_of(hr_admin, ids.maria_id))["allowed_moves"]
+    }
+    assert maria_moves["assessment"] == STAGE_NAMES["assessment"]
+
+    # Step 7 check: with Luis in Appointment, the stages that mean "left it" are real targets.
+    appointed = await move(manager, ids.luis_id, "appointment")
+    assert appointed.status_code == 200, appointed.text
+    from_appointment = {
+        item["to_stage"] for item in (await detail_of(hr_admin, ids.luis_id))["allowed_moves"]
+    }
+    assert {"not_selected", "withdrawn"} <= from_appointment
