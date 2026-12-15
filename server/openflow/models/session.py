@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKeyConstraint, Index, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKeyConstraint, Index, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from openflow.models.base import Base, created_at_column, org_id_column, uuid_primary_key
@@ -17,6 +17,10 @@ class UserSession(Base):
         # Same-org reference: a session can only belong to a user of its own org.
         ForeignKeyConstraint(["org_id", "user_id"], ["users.org_id", "users.id"]),
         Index("ix_sessions_org_user", "org_id", "user_id"),
+        CheckConstraint(
+            "num_nulls(pending_mfa_secret, pending_mfa_replaces, pending_mfa_expires_at) IN (0, 3)",
+            name="sessions_pending_mfa_complete",
+        ),
     )
 
     id: Mapped[UUID] = uuid_primary_key()
@@ -30,3 +34,8 @@ class UserSession(Base):
     )
     # When the second factor was verified; NULL for a session made by the password alone.
     mfa_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # A started MFA setup: the encrypted secret not yet confirmed, whether it replaces an
+    # authenticator, and when it lapses. All three are set or all are NULL.
+    pending_mfa_secret: Mapped[bytes | None] = mapped_column()
+    pending_mfa_replaces: Mapped[bool | None] = mapped_column()
+    pending_mfa_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
