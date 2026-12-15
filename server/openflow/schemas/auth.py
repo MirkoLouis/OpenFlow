@@ -83,3 +83,38 @@ class SetupResponse(BaseModel):
 
     me: MeResponse
     recovery_codes: list[str]
+
+
+class MfaStatusResponse(BaseModel):
+    """What the account page shows about the user's own multi-factor sign-in."""
+
+    enabled: bool
+    required: bool
+    recovery_codes_left: int
+
+
+class EnrollmentRequest(BaseModel):
+    """Start a setup; the code is needed when it replaces an authenticator."""
+
+    password: PasswordInput
+    code: CodeInput | None = None
+
+
+class EnrollmentResponse(BaseModel):
+    """The new key, not active until a code confirms it."""
+
+    secret: str
+    qr_data_uri: str
+
+
+class StepUpRequest(BaseModel):
+    """The password and a code, asked for again before a sensitive change."""
+
+    password: PasswordInput
+    code: CodeInput
+
+
+class RecoveryCodesResponse(BaseModel):
+    """Fresh recovery codes, shown only this once."""
+
+    recovery_codes: list[str]

@@ -115,6 +115,19 @@ AUTH_LOGIN_CHALLENGE_INVALID = ErrorSpec(
     "Your sign-in timed out, enter your password again",
     "auth",
 )
+AUTH_MFA_ENROLLMENT_EXPIRED = ErrorSpec(
+    "auth.mfa_enrollment_expired", "conflict", 409, "This setup timed out, start again", "auth"
+)
+AUTH_MFA_STATE_CHANGED = ErrorSpec(
+    "auth.mfa_state_changed",
+    "conflict",
+    409,
+    "Your sign-in settings have changed, reload the page",
+    "auth",
+)
+AUTH_MFA_REQUIRED = ErrorSpec(
+    "auth.mfa_required", "conflict", 409, "Your role needs multi-factor sign-in", "auth"
+)
 AUTH_USER_NOT_FOUND = ErrorSpec(
     "auth.user_not_found", "not_found", 404, "No user has this email address", "auth"
 )
