@@ -3,7 +3,7 @@
 Date: 2026-12-15
 Scope: slices 3a-3e, one plan and one pull request each (PRs #5-#8, then
 the 3e branch). Server tests: 542 after 3a, 628 after 3b, 697 after 3c,
-757 after 3d, 792 after 3e. Web tests: 108.
+757 after 3d, 797 after 3e. Web tests: 108.
 
 ## What shipped
 
@@ -46,6 +46,7 @@ the 3e branch). Server tests: 542 after 3a, 628 after 3b, 697 after 3c,
 | The plan named a pdf.js option that the installed version does not have | 3d | Option removed, checked against the built files (`86b0fc4`) |
 | ADR 0013 claimed that `read-all` never marks an unseen notification; two concurrent jobs can break that | 3e | Accepted and documented in the ADR |
 | The spec allowed the worker to use roles up to 60 seconds old, so a revoked user could still be notified | 3e | Owner review: cache removed, access read for every job |
+| A notification kept showing the candidate's name after its reader lost access to the application | 3e | Need-to-know check on every read |
 
 ## Deviations from the spec
 
@@ -68,8 +69,6 @@ the 3e branch). Server tests: 542 after 3a, 628 after 3b, 697 after 3c,
 - A failed "mark read" on a single notification is not shown to the user.
 - Only logout clears the browser's query cache. After a session expires,
   another user signing in on the same tab can briefly see cached data.
-- A notification already in the list keeps its title after its reader
-  loses access to the application.
 - Missing access controls: multi-factor authentication, just-in-time
   elevation, and separation of duties between evaluating and deciding.
 - CD, and a fuller CI with it, is the project's last task.

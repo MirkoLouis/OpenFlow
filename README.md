@@ -92,7 +92,7 @@ The bell in the header shows the signed-in user's notifications and unread count
 - `notify_role` tells the holders of one role that an application entered a stage.
 - `remind_after_days` tells the users who can move the application that it is still in the stage. It does nothing if the application has moved since.
 - Both reach only active users whose scope covers the application, for example an evaluator on that job's team. If nobody qualifies, or a reminder is stale, the job's attempt on the Operations page says so.
-- Access is checked when the job runs: after a role, permission or user is removed, the next job no longer notifies them.
+- Access is checked when the job runs: after a role, permission or user is removed, the next job no longer notifies them. The bell also hides notifications about applications the user can no longer view.
 - Design: [ADR 0013](docs/decisions/0013-notifications.md).
 
 ## Resetting data

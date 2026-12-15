@@ -29,6 +29,12 @@ block a move.
   lookup in every process. This replaces the 60-second cache in the phase
   3 spec, which broke least privilege: someone who had just lost a role
   could still be sent a candidate's name.
+- **Access is checked again on every read.** A title names a candidate, so
+  the list, the unread count and both read routes include only
+  notifications whose application the user may view at that moment. Losing
+  access hides them; regaining it shows them again. The application is
+  found through the job that wrote the notification, so no extra column is
+  needed.
 - **Stale reminders are detected, not cancelled.** A reminder is a job
   scheduled `days` ahead. When it runs it compares its own transition with
   the application's latest one. Any later transition makes it stale, even
@@ -82,10 +88,9 @@ block a move.
   user at the same moment and the later id commits first, `read-all` can
   mark the other one read unseen. The window is one job transaction, and
   the row stays in the list, so this is accepted.
-- Titles contain the candidate's name as it was when the job ran. Access
-  is checked when a notification is written, not when it is listed, so a
-  user who later loses access still sees the old title. The link itself
-  is checked on every request.
+- Titles contain the candidate's name as it was when the job ran.
+- A notification always needs an application. A later kind that is about
+  something else stays hidden until the scope clause covers it.
 
 ## AI Assistance
 

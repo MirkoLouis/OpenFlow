@@ -14,8 +14,10 @@ from openflow.core import error_catalog
 from openflow.core.authz import Principal
 from openflow.core.errors import AppError
 from openflow.models.application import Application
+from openflow.models.background_job import BackgroundJob
 from openflow.models.candidate import Candidate
 from openflow.models.job import Job, JobTeamMember
+from openflow.models.notification import Notification
 from openflow.models.submission import FormSubmission
 
 
@@ -78,6 +80,21 @@ def submission_scope_clause(principal: Principal, permission: str) -> ColumnElem
     if level == "own":
         return FormSubmission.evaluator_id == principal.user_id
     return false()
+
+
+def notification_scope_clause(principal: Principal, permission: str) -> ColumnElement[bool]:
+    """Filter on `notifications`: the application of the job that wrote it must be in scope.
+
+    Fails closed: a notification whose job has no application is hidden.
+    """
+    # Without a grant SQLAlchemy folds the conditions below to false and warns about lost joins.
+    if principal.scope(permission) is None:
+        return false()
+    return exists().where(
+        BackgroundJob.id == Notification.created_by_job_id,
+        Application.id == BackgroundJob.application_id,
+        application_scope_clause(principal, permission),
+    )
 
 
 def raise_unless_in_scope(in_scope: bool, what: str) -> None:

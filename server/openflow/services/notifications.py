@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+from sqlalchemy import ColumnElement
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from openflow.core import audit, error_catalog
@@ -11,6 +12,8 @@ from openflow.core.authz import Principal
 from openflow.core.errors import AppError
 from openflow.repositories import notifications as notifications_repository
 from openflow.schemas.notifications import NotificationListOut, NotificationOut
+from openflow.services import scope
+from openflow.services.moves import VIEW_PERMISSION
 
 if TYPE_CHECKING:
     from openflow.worker.handlers import JobContext
@@ -67,10 +70,18 @@ async def notify(
     return None
 
 
+def visible_to(principal: Principal) -> ColumnElement[bool]:
+    """Need to know: titles name a candidate, so the caller must still see the application."""
+    return scope.notification_scope_clause(principal, VIEW_PERMISSION)
+
+
 async def list_own(session: AsyncSession, principal: Principal) -> NotificationListOut:
     """The caller's newest notifications and their total unread count."""
-    rows = await notifications_repository.list_for_user(session, principal.user_id, LIST_LIMIT)
-    unread_count = await notifications_repository.count_unread(session, principal.user_id)
+    in_scope = visible_to(principal)
+    rows = await notifications_repository.list_for_user(
+        session, principal.user_id, in_scope, LIST_LIMIT
+    )
+    unread_count = await notifications_repository.count_unread(session, principal.user_id, in_scope)
     return NotificationListOut(
         items=[NotificationOut.model_validate(row) for row in rows], unread_count=unread_count
     )
@@ -78,7 +89,10 @@ async def list_own(session: AsyncSession, principal: Principal) -> NotificationL
 
 async def mark_read(session: AsyncSession, principal: Principal, notification_id: UUID) -> None:
     """Mark one own notification read; repeating it changes and audits nothing."""
-    changed = await notifications_repository.mark_read(session, principal.user_id, notification_id)
+    in_scope = visible_to(principal)
+    changed = await notifications_repository.mark_read(
+        session, principal.user_id, in_scope, notification_id
+    )
     if changed:
         await audit.record(
             session,
@@ -90,16 +104,18 @@ async def mark_read(session: AsyncSession, principal: Principal, notification_id
         )
         return
     existing = await notifications_repository.find_for_user(
-        session, principal.user_id, notification_id
+        session, principal.user_id, in_scope, notification_id
     )
-    # Missing, another org's (RLS) and another user's are the same answer.
+    # Missing, another org's (RLS), another user's and out of scope are the same answer.
     if existing is None:
         raise AppError(error_catalog.RESOURCE_NOT_FOUND, "Notification not found")
 
 
 async def mark_all_read(session: AsyncSession, principal: Principal, up_to: UUID) -> None:
     """Mark the caller's notifications read up to `up_to`; newer, unseen ones stay unread."""
-    count = await notifications_repository.mark_read_up_to(session, principal.user_id, up_to)
+    count = await notifications_repository.mark_read_up_to(
+        session, principal.user_id, visible_to(principal), up_to
+    )
     # Nothing was unread: no write, so no audit row.
     if count == 0:
         return
