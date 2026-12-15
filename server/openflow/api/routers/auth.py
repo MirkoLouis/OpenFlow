@@ -19,7 +19,6 @@ from openflow.schemas.auth import (
     SignedInResponse,
 )
 from openflow.services import auth as auth_service
-from openflow.services.auth import LoginResult
 from openflow.services.login_challenge import ChallengeIssued
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -65,10 +64,15 @@ def challenge_cookie_attributes(settings: Settings) -> dict[str, object]:
     }
 
 
-def start_session(response: Response, settings: Settings, result: LoginResult) -> None:
+def client_address(request: Request) -> str:
+    """The peer address that the password limiter counts by."""
+    return request.client.host if request.client else UNKNOWN_CLIENT
+
+
+def start_session(response: Response, settings: Settings, token: str) -> None:
     """Set the session cookie and drop the challenge cookie that led here."""
     response.set_cookie(
-        value=result.token,
+        value=token,
         max_age=settings.session_ttl_hours * 3600,
         **cookie_attributes(settings),  # pyright: ignore[reportArgumentType]
     )
@@ -86,13 +90,12 @@ async def login(
     cipher: Annotated[SecretCipher, Depends(secret_cipher)],
 ) -> LoginResponse:
     """Verify the password, then open a session or hand out a login challenge."""
-    client_ip = request.client.host if request.client else UNKNOWN_CLIENT
     result = await auth_service.login(
         session,
         limiter,
         email=body.email,
         password=body.password,
-        client_ip=client_ip,
+        client_ip=client_address(request),
         ttl_hours=settings.session_ttl_hours,
         mfa_required=settings.mfa_required,
         cipher=cipher,
@@ -107,7 +110,7 @@ async def login(
         if result.secret is None or result.qr_data_uri is None:
             return MfaCodeResponse()
         return MfaSetupResponse(secret=result.secret, qr_data_uri=result.qr_data_uri)
-    start_session(response, settings, result)
+    start_session(response, settings, result.token)
     return SignedInResponse(me=result.me)
 
 

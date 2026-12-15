@@ -39,9 +39,9 @@ export function AppShell() {
                 </nav>
                 <div className="flex flex-wrap items-center gap-4 text-sm text-slate-700">
                     <NotificationBell />
-                    <span>
+                    <Link to="/account" className="underline">
                         {me.user.display_name} ({me.user.email})
-                    </span>
+                    </Link>
                     <span>{me.roles.join(", ")}</span>
                     <button
                         type="button"

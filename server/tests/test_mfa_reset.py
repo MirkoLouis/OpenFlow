@@ -1,81 +1,31 @@
 """The reset-mfa command: what it removes, whom it leaves alone and how it races sign-in."""
 
 import asyncio
-from contextlib import AsyncExitStack
 from typing import Any
 
-import httpx
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from typer.testing import CliRunner, Result
 
 from openflow.cli import app
-from openflow.core.config import Settings
 from openflow.core.db import session_factory_for, set_org_context
 from openflow.core.logging import configure_logging
 from openflow.core.mfa_secrets import new_encryption_key
 from openflow.core.security import LOGIN_CHALLENGE_COOKIE
 from openflow.services import mfa as mfa_service
-from tests.conftest import SeededUser, seed_user_with_role
-from tests.test_mfa_sign_in import (  # noqa: F401  (fixtures reused from the sign-in tests)
+from tests.conftest import SeededUser
+from tests.mfa_helpers import (
     OWNER_EMAIL,
-    client_with,
     code_for,
     enroll_with_codes,
     error_code,
-    frozen_clock,
     login,
-    mfa_settings,
     post_code,
     rows,
+    sign_in_with_mfa,
+    user_rows,
 )
-
-USER_TABLES = ("mfa_credentials", "mfa_recovery_codes", "login_challenges", "sessions")
-
-
-@pytest_asyncio.fixture
-async def clients(mfa_settings: Settings, frozen_clock: None) -> Any:  # noqa: F811
-    """A factory for independent browsers (own cookies), closed together at the end."""
-    async with AsyncExitStack() as stack:
-
-        async def new_client() -> httpx.AsyncClient:
-            """Open one more browser on its own app instance."""
-            return await stack.enter_async_context(client_with(mfa_settings))
-
-        yield new_client
-
-
-@pytest_asyncio.fixture
-async def hr_admin_a(owner_engine: AsyncEngine, org_a: SeededUser) -> SeededUser:
-    """A second privileged user of org A."""
-    return await seed_user_with_role(
-        owner_engine, org_id=org_a.org_id, email="hr@x.test", role_key="hr_admin"
-    )
-
-
-async def sign_in_with_mfa(client: httpx.AsyncClient, user: SeededUser) -> tuple[str, list[str]]:
-    """Set MFA up and stay signed in; return the secret and the recovery codes."""
-    secret, codes = await enroll_with_codes(client, user)
-    assert (await login(client, user)).json() == {"status": "mfa_code"}
-    assert (await post_code(client, "verify", code_for(secret, 1))).status_code == 200
-    return secret, codes
-
-
-async def user_rows(owner_engine: AsyncEngine, user: SeededUser) -> dict[str, int]:
-    """How many rows of each MFA-related table belong to the user."""
-    counts = {}
-    # The table names come from the fixed tuple above, never from input.
-    for table in USER_TABLES:
-        found = await rows(
-            owner_engine,
-            user.org_id,
-            f"SELECT count(*) AS total FROM {table} WHERE user_id = :user_id",
-            user_id=user.user_id,
-        )
-        counts[table] = found[0].total
-    return counts
 
 
 async def run_reset(email: str) -> Result:
@@ -233,17 +183,6 @@ async def test_reset_works_for_a_deactivated_user(
     result = await run_reset(hr_admin_a.email)
     assert result.exit_code == 0, result.output
     assert set((await user_rows(owner_engine, hr_admin_a)).values()) == {0}
-
-
-async def test_app_role_cannot_delete_mfa_rows(owner_engine: AsyncEngine) -> None:
-    """Only the owner role resets: the app role gains no DELETE on the MFA tables."""
-    async with session_factory_for(owner_engine)() as session:
-        for table in ("mfa_credentials", "mfa_recovery_codes"):
-            result = await session.execute(
-                text("SELECT has_table_privilege('openflow_app', :table, 'DELETE')"),
-                {"table": table},
-            )
-            assert result.scalar_one() is False, table
 
 
 async def test_failed_audit_undoes_the_deletes(

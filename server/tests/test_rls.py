@@ -305,9 +305,9 @@ async def test_orgs_own_row_updatable_but_not_the_other(
     assert (own.rowcount, other.rowcount) == (1, 0)
 
 
-# Updatable but never deletable by the app role (see test_app_role_cannot_delete_jobs,
-# test_app_role_cannot_delete_notifications and test_app_role_cannot_delete_mfa_records).
-NO_DELETE_TABLES = {"background_jobs", "notifications", "mfa_credentials", "mfa_recovery_codes"}
+# Updatable but never deletable by the app role (see test_app_role_cannot_delete_jobs and
+# test_app_role_cannot_delete_notifications).
+NO_DELETE_TABLES = {"background_jobs", "notifications"}
 
 
 @pytest.mark.parametrize("table", [t for t in WRITABLE_TABLES if t not in NO_DELETE_TABLES])
@@ -566,14 +566,35 @@ async def test_auth_resolve_login_challenge_inactive_user_returns_nothing(
 
 
 @pytest.mark.parametrize("table", ["mfa_credentials", "mfa_recovery_codes"])
-async def test_app_role_cannot_delete_mfa_records(
+async def test_app_role_deletes_mfa_records_of_its_own_org_only(
     app_conn: AsyncConnection, two_orgs: TwoOrgs, table: str
 ) -> None:
-    """The app role has no DELETE grant on the credential and recovery code tables."""
+    """An unfiltered DELETE empties the table for the own org and leaves the other org's rows."""
     await set_context(app_conn, two_orgs.a)
     # The table name comes from the parametrize list above.
-    with pytest.raises(DBAPIError, match="permission denied"):
-        await app_conn.execute(text(f"DELETE FROM {table}"))
+    await app_conn.execute(text(f"DELETE FROM {table}"))
+    assert (await app_conn.execute(text(f"SELECT count(*) FROM {table}"))).scalar_one() == 0
+    await set_context(app_conn, two_orgs.b)
+    assert (await app_conn.execute(text(f"SELECT count(*) FROM {table}"))).scalar_one() > 0
+
+
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "pending_mfa_secret = 'x'",
+        "pending_mfa_replaces = false",
+        "pending_mfa_expires_at = now()",
+        "pending_mfa_secret = 'x', pending_mfa_replaces = true",
+    ],
+)
+async def test_pending_setup_is_complete_or_absent(
+    app_conn: AsyncConnection, two_orgs: TwoOrgs, assignment: str
+) -> None:
+    """A session holds all three parts of a started MFA setup or none of them."""
+    await set_context(app_conn, two_orgs.a)
+    # The assignment comes from the parametrize list above.
+    with pytest.raises(IntegrityError, match="sessions_pending_mfa_complete"):
+        await app_conn.execute(text(f"UPDATE sessions SET {assignment}"))
 
 
 async def test_login_challenge_secret_matches_purpose(

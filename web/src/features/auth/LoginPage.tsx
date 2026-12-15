@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import type { Me, SignInResult } from "./authApi";
+import { confirmMfaSetup, type Me, type SignInResult } from "./authApi";
 import { MfaCodeStep } from "./MfaCodeStep";
 import { MfaSetupStep } from "./MfaSetupStep";
 import { resolveNextPath } from "./nextPath";
@@ -54,6 +54,12 @@ export function LoginPage() {
         setStep({ kind: "setup", secret: result.secret, qrDataUri: result.qr_data_uri });
     };
 
+    // Confirms the authenticator; the session exists afterwards but the page stays on the codes.
+    const confirmSetup = async (code: string) => {
+        const result = await confirmMfaSetup(code);
+        setStep({ kind: "recovery", me: result.me, codes: result.recovery_codes });
+    };
+
     return (
         <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-50 p-4">
             {step.kind === "password" && (
@@ -74,7 +80,9 @@ export function LoginPage() {
                 <MfaSetupStep
                     secret={step.secret}
                     qrDataUri={step.qrDataUri}
-                    onConfirmed={(me, codes) => setStep({ kind: "recovery", me, codes })}
+                    submitLabel="Turn on"
+                    backLabel="Back to sign in"
+                    confirm={confirmSetup}
                     onRestart={toPassword}
                     onBack={() => toPassword(null)}
                 />

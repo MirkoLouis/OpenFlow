@@ -64,6 +64,19 @@ async def insert_credential(
     )
 
 
+async def replace_secret(
+    session: AsyncSession, user_id: UUID, *, secret: bytes, last_time_step: int
+) -> None:
+    """Swap in a newly confirmed authenticator; wrong guesses and the lock start over."""
+    await session.execute(
+        text(
+            "UPDATE mfa_credentials SET secret = :secret, last_time_step = :last_time_step, "
+            "failed_attempts = 0, locked_until = NULL WHERE user_id = :user_id"
+        ),
+        {"user_id": user_id, "secret": secret, "last_time_step": last_time_step},
+    )
+
+
 async def store_time_step(session: AsyncSession, user_id: UUID, time_step: int) -> None:
     """Record an accepted time step and clear the wrong guesses and the lock.
 

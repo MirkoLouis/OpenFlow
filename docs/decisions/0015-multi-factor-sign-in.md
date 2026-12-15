@@ -51,12 +51,29 @@ owner. Design: `docs/superpowers/specs/2026-12-15-mfa-design.md`.
   too long came back in the answer. This applies to every route.
 - **Login challenges are not audited.** They are short-lived state, like
   `sessions.last_seen_at`. What they lead to is audited: `auth.login` (with
-  the second factor used), `auth.mfa_enabled`, `auth.mfa_failed`,
+  the second factor used), `auth.mfa_enabled`, `auth.mfa_replaced`,
+  `auth.mfa_disabled`, `auth.recovery_codes_created`, `auth.mfa_failed`,
   `auth.mfa_locked`, `auth.recovery_code_used` and `auth.mfa_reset`.
 - **A lost phone needs a recovery code or server access.**
   `openflow reset-mfa --email <address>` removes the authenticator, recovery
-  codes, challenge and sessions of one user. It connects as the owner role;
-  the app role cannot delete these rows. It does not need the key.
+  codes, challenge and sessions of one user. It connects as the owner role
+  and does not need the key.
+- **Users manage their own MFA on the account page** (`/api/auth/mfa`).
+  Turning it on asks for the password. Replacing the authenticator, creating
+  new recovery codes and turning MFA off ask for the password and a code
+  (step-up authentication), under the same limits and locks as the sign-in.
+  Turning it off is refused while the user's permissions require it.
+- **A started setup waits on the session that started it**, encrypted, for 15
+  minutes. It ends with that session, and after ten wrong codes: they do not
+  count towards the lock, but a stolen session must not be able to guess. It also records whether it replaces an
+  authenticator, so a setup started with the password alone never replaces
+  one that appeared since.
+- **Every change signs out the user's other devices**, ends a sign-in that
+  waits for its code and gives the current session a new token. The session
+  still expires when it would have.
+- **The app role may delete authenticators and recovery codes.** Turning MFA
+  off and renewing codes need it. Row-level security keeps other
+  organizations out; the queries filter on the user.
 
 ## Rejected alternatives
 
@@ -69,6 +86,9 @@ owner. Design: `docs/superpowers/specs/2026-12-15-mfa-design.md`.
 - **Counting wrong codes in memory**, like the password limiter. A restart or
   a second process would reset the count.
 
+- **Keeping a started setup in `login_challenges`.** Each user has one
+  challenge, so a sign-in on another device would replace the setup.
+
 ## Consequences
 
 - After the upgrade, everyone who must use MFA is signed out once and sets it
@@ -80,7 +100,8 @@ owner. Design: `docs/superpowers/specs/2026-12-15-mfa-design.md`.
   key up apart from the database.
 - Replacing the key means putting the new one first and keeping the old one
   in the list. Stored secrets are not encrypted again, so the old key is
-  needed until every user who set up MFA with it has done so again.
+  needed until every user who set up MFA with it has replaced their
+  authenticator on the account page.
 - A fake login page can still trick someone into giving a code. Only passkeys
   fix that.
 - The first setup trusts the password: whoever has it before the account's
@@ -90,9 +111,13 @@ owner. Design: `docs/superpowers/specs/2026-12-15-mfa-design.md`.
   page to change a password yet.
 - The server's clock has to be right within about 30 seconds.
 - Closing the page while the setup is being confirmed can leave an account
-  with an authenticator and recovery codes nobody saw. The account security
-  page, which follows in its own PR, will create new ones. Until then, users
-  who may choose cannot turn MFA on either.
+  with an authenticator and recovery codes nobody saw. The account page
+  creates new ones.
+- The code that signed someone in does not work again on the account page;
+  they wait for the next one, at most 30 seconds. Trying it counts as a wrong
+  code.
+- Two devices that change MFA at the same moment can block each other.
+  Postgres then ends one request, which answers with a retryable error.
 - The guided tour cannot switch to a sample account that has an
   authenticator. It says so and shows the reset command.
 

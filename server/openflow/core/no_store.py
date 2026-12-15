@@ -6,7 +6,18 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 # Answers that can carry a secret, a code or a session decision.
-SIGN_IN_PATHS = frozenset({"/api/auth/login", "/api/auth/mfa/setup", "/api/auth/mfa/verify"})
+SIGN_IN_PATHS = frozenset(
+    {
+        "/api/auth/login",
+        "/api/auth/mfa",
+        "/api/auth/mfa/setup",
+        "/api/auth/mfa/verify",
+        "/api/auth/mfa/enrollment",
+        "/api/auth/mfa/enrollment/confirm",
+        "/api/auth/mfa/recovery-codes",
+        "/api/auth/mfa/disable",
+    }
+)
 
 
 class NoStoreMiddleware:

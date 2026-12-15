@@ -5,8 +5,9 @@ import json
 import os
 import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -23,11 +24,13 @@ from alembic import command
 from openflow.core.config import Settings
 from openflow.core.db import engine_for, session_factory_for, set_org_context
 from openflow.core.logging import configure_logging
-from openflow.core.mfa_secrets import new_encryption_key
+from openflow.core.mfa_secrets import matched_time_step, new_encryption_key
 from openflow.core.security import hash_password
 from openflow.main import create_app
 from openflow.repositories import roles as roles_repository
 from openflow.repositories import users as users_repository
+from openflow.services import mfa as mfa_service
+from openflow.services import mfa_account
 from openflow.services.orgs import create_org
 from tests.email.mailpit import MailpitServer, start_mailpit
 
@@ -39,6 +42,9 @@ IMMUTABLE_TABLES = ("pipeline_versions", "form_definitions", "message_templates"
 TEST_PASSWORD = "correct horse"
 # The origin every test client uses; a local one, so MFA_REQUIRED=false is allowed.
 TEST_ORIGIN = "http://localhost"
+# The server's clock for matching codes; tests take codes for explicit offsets from it, so
+# no test depends on when a 30 second step ends.
+FIXED_NOW = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
 SERVER_DIR = Path(__file__).resolve().parent.parent
 
 # Lists every table with row level security enabled (org-scoped tables and orgs).
@@ -261,6 +267,57 @@ async def evaluator_a(owner_engine: AsyncEngine, org_a: SeededUser) -> SeededUse
     return await seed_user_with_role(
         owner_engine, org_id=org_a.org_id, email="eval@x.test", role_key="evaluator"
     )
+
+
+@asynccontextmanager
+async def client_with(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
+    """A same-origin client on a fresh app built from the settings."""
+    app = create_app(settings)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url=TEST_ORIGIN,
+        headers={"Origin": TEST_ORIGIN},
+    ) as http_client:
+        yield http_client
+    await app.state.engine.dispose()
+
+
+@pytest.fixture
+def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the service match codes against FIXED_NOW instead of the wall clock."""
+    # Both services match codes: one at sign-in, one on the account page.
+    for module in (mfa_service, mfa_account):
+        monkeypatch.setattr(
+            module,
+            "matched_time_step",
+            lambda secret, code: matched_time_step(secret, code, at=FIXED_NOW),
+        )
+
+
+@pytest.fixture
+def mfa_settings(test_settings: Settings) -> Settings:
+    """The test settings with the second factor required."""
+    return test_settings.model_copy(update={"mfa_required": True})
+
+
+@pytest_asyncio.fixture
+async def hr_admin_a(owner_engine: AsyncEngine, org_a: SeededUser) -> SeededUser:
+    """A second privileged user of org A."""
+    return await seed_user_with_role(
+        owner_engine, org_id=org_a.org_id, email="hr@x.test", role_key="hr_admin"
+    )
+
+
+@pytest_asyncio.fixture
+async def clients(mfa_settings: Settings, frozen_clock: None) -> Any:
+    """A factory for independent browsers (own cookies), closed together at the end."""
+    async with AsyncExitStack() as stack:
+
+        async def new_client() -> httpx.AsyncClient:
+            """Open one more browser on its own app instance."""
+            return await stack.enter_async_context(client_with(mfa_settings))
+
+        yield new_client
 
 
 # Preset roles in blueprint order; the owner is the org's own seeded user.
