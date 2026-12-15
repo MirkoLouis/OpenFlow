@@ -571,3 +571,46 @@ async def test_real_clock_accepts_the_current_code(
         # One step ahead is inside the tolerance whichever side of a step boundary we are on.
         later = totp.at(time.time() + STEP_SECONDS)
         assert (await post_code(client, "verify", later)).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("route", "body", "field"),
+    [
+        ("setup", {"code": "9" * 65}, "code"),
+        ("verify", {"code": "9" * 65}, "code"),
+        ("setup", {"code": 98765432}, "code"),
+        ("verify", {"code": 98765432}, "code"),
+        ("login", {"email": "a@x.test", "password": "pw-" + "y" * 1100}, "password"),
+    ],
+)
+async def test_invalid_input_is_not_echoed(
+    route: str, body: dict[str, Any], field: str, mfa_client: httpx.AsyncClient
+) -> None:
+    """A 422 names the field but never carries the submitted value."""
+    path = "/api/auth/login" if route == "login" else f"/api/auth/mfa/{route}"
+    response = await mfa_client.post(path, json=body)
+    assert response.status_code == 422
+    assert error_code(response) == "request.validation_error"
+    errors = response.json()["error"]["details"]["errors"]
+    assert any(item["loc"][-1] == field for item in errors)
+    for value in body.values():
+        assert str(value) not in response.text
+
+
+async def test_setup_challenge_of_an_enrolled_user_is_refused_on_verify(
+    mfa_client: httpx.AsyncClient, owner_engine: AsyncEngine, org_a: SeededUser
+) -> None:
+    """Only the purpose check stops a setup challenge from opening a session on /verify."""
+    secret = await enroll(mfa_client, org_a)
+    await login(mfa_client, org_a)
+    # The user has a credential and a live challenge of the wrong purpose.
+    await rows(
+        owner_engine,
+        org_a.org_id,
+        "UPDATE login_challenges SET purpose = 'setup', pending_secret = :pending",
+        pending=b"unused",
+    )
+    response = await post_code(mfa_client, "verify", code_for(secret, 1))
+    assert error_code(response) == "auth.login_challenge_invalid"
+    assert SESSION_COOKIE not in mfa_client.cookies
+    assert await rows(owner_engine, org_a.org_id, "SELECT 1 FROM sessions") == []

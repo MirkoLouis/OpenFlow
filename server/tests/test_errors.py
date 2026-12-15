@@ -405,3 +405,18 @@ async def test_health_database_failure_uses_the_shared_mapping(
     assert capture_logs[0]["exc_info"] is failure
     # The test module counts as application code, so the innermost frame is the stand-in.
     assert capture_logs[0]["origin_function"].endswith("failing_execute")
+
+
+async def test_validation_error_never_echoes_the_submitted_value(
+    client: httpx.AsyncClient, capture_logs: LogEvents
+) -> None:
+    """A 422 names the field and the kind of failure but not what was submitted, nor logs it."""
+    secret = "S3cr3t-value-" + "x" * 2000
+    response = await client.post("/api/auth/login", json={"email": "a@x.test", "password": secret})
+    assert response.status_code == 422
+    body = response.json()["error"]
+    assert body["code"] == "request.validation_error"
+    assert any(item["loc"][-1] == "password" for item in body["details"]["errors"])
+    assert secret not in response.text
+    assert "S3cr3t-value" not in response.text
+    assert "S3cr3t-value" not in str(capture_logs)
