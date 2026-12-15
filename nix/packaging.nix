@@ -40,7 +40,7 @@ let
     inherit version;
     src = webSource;
     nodejs = pkgs.nodejs_22;
-    npmDepsHash = "sha256-RUPYTYM6CLQvehsoBH7sxJXnFPSaez66KP4NoC4wF0Q=";
+    npmDepsHash = "sha256-1UHm2oxJs3Jut8iN+nrXjxH+ln8L/clIzZOa+zmZS3c=";
     # `npm run build` runs tsc --noEmit && vite build and writes dist/
     installPhase = ''
       runHook preInstall
