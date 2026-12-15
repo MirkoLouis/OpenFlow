@@ -46,5 +46,6 @@ code is held to the same security and quality standards as hand-written code.
 | 2026-12-15 | https://claude.ai/code/session_011MzDBrpopGF4hbYwynqLm9 | CI workflow (PR #9); phase 3e notifications: plan, inline test-first implementation (notifications table, notify_role and remind_after_days handlers, API, header bell, demo data), ADR 0013, phase 3 retro, whole-branch spec review |
 | 2026-12-15 | https://claude.ai/code/session_011MzDBrpopGF4hbYwynqLm9 | Guided demo tour: design, plan, subagent-driven implementation with per-task reviews (server route, user switching, steps, panel, whole-tour test, docs) |
 | 2026-12-15 | https://claude.ai/code/session_011MzDBrpopGF4hbYwynqLm9 | Multi-factor sign-in: design, plan, subagent-driven implementation with per-task reviews and mutation checks (settings and secrets, tables, per-request check, sign-in steps, recovery codes and lock, reset-mfa, login page), ADR 0015 |
+| 2026-12-15 | https://claude.ai/code/session_011MzDBrpopGF4hbYwynqLm9 | Account security page: design of the organization's MFA choice, plan, inline test-first implementation with mutation checks (second-factor check shared, setup kept on the session, routes, page), whole-branch spec review |
 
 Format based on https://ai-disclosure.trueberryless.org/.

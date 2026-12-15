@@ -70,14 +70,15 @@ With the preset roles these are `owner`, `hr_admin` and `recruiter`; a custom ro
 
 - **First sign-in:** after the password, the page shows a QR code to scan, asks for the first code and then shows ten recovery codes, once. Save them.
 - **Wrong codes:** five in a row lock the code step for 5 minutes, and every five more double that, up to an hour.
-- **Lost phone:** "Use a recovery code" on the code step; each works once. Without recovery codes, whoever runs the server resets the user, who then sets up MFA again at the next sign-in (in `deploy/`, with the server running):
+- **Your own account:** click your name in the header to turn MFA on, move to a new phone, create new recovery codes or turn MFA off (not while your role needs it). Each change asks for your password, and for a code if MFA is on, and signs out your other devices.
+- **Lost phone:** "Use a recovery code" on the code step; each works once. Then replace the authenticator on your account page, with another recovery code. Without recovery codes, whoever runs the server resets the user, who then sets up MFA again at the next sign-in (in `deploy/`, with the server running):
 
   ```sh
   docker compose exec server openflow reset-mfa --email person@example.com
   ```
 
 - **Encryption key:** `MFA_ENCRYPTION_KEYS` encrypts the authenticator secrets, and the server does not start without it. Back it up apart from the database: if it is lost, every user with MFA has to be reset, and recovery codes do not help.
-  To replace it, put the new key first and keep the old one after a comma. Keep the old one as long as anyone still uses an authenticator set up with it.
+  To replace it, put the new key first and keep the old one after a comma. Keep the old one until everyone who set up MFA with it has replaced their authenticator on the account page.
 - **Upgrading an existing deploy:** copy the `MFA_ENCRYPTION_KEYS` lines from `deploy/.env.example` to your `deploy/.env`, load the new image, run the command shown there and put the key it prints in place of `change-me-mfa-key`. The server does not start with the placeholder. Users who must use MFA are signed out once and set it up at the next sign-in.
 - **Dev and demo** do not ask for it (`MFA_REQUIRED=false`, which the server accepts only with local addresses). To try it in dev: `env MFA_REQUIRED=true nix run .#dev`.
 - Design: [ADR 0015](docs/decisions/0015-multi-factor-sign-in.md).
