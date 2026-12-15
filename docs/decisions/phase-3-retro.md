@@ -45,6 +45,7 @@ the 3e branch). Server tests: 542 after 3a, 628 after 3b, 697 after 3c,
 | A failed conversion could leave `soffice.bin` running | 3d | Kill the process group on every path (`6d37130`) |
 | The plan named a pdf.js option that the installed version does not have | 3d | Option removed, checked against the built files (`86b0fc4`) |
 | ADR 0013 claimed that `read-all` never marks an unseen notification; two concurrent jobs can break that | 3e | Accepted and documented in the ADR |
+| The spec allowed the worker to use roles up to 60 seconds old, so a revoked user could still be notified | 3e | Owner review: cache removed, access read for every job |
 
 ## Deviations from the spec
 
@@ -55,6 +56,8 @@ the 3e branch). Server tests: 542 after 3a, 628 after 3b, 697 after 3c,
   `notification.no_recipients`, so Operations explains the silence.
 - The latest transition is found by `id`. The spec does not say how, and
   ordering by `at` would be wrong after a lock wait.
+- The role-holder lookup is not cached. The spec's 60-second cache broke
+  least privilege.
 
 ## Follow-ups
 
@@ -65,8 +68,10 @@ the 3e branch). Server tests: 542 after 3a, 628 after 3b, 697 after 3c,
 - A failed "mark read" on a single notification is not shown to the user.
 - Only logout clears the browser's query cache. After a session expires,
   another user signing in on the same tab can briefly see cached data.
-- The role and user cache is per process; a change takes up to 60 seconds
-  to reach the worker.
+- A notification already in the list keeps its title after its reader
+  loses access to the application.
+- Missing access controls: multi-factor authentication, just-in-time
+  elevation, and separation of duties between evaluating and deciding.
 - CD, and a fuller CI with it, is the project's last task.
 
 ## Interview story: at least once, and exactly once

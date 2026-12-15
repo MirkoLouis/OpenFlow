@@ -24,10 +24,11 @@ block a move.
   `application.view`; a reminder needs `application.move` and one of the
   stage's `allowed_roles` (an empty list allows any role). An evaluator
   who is not on the job's team is not notified.
-- **Cached principals.** They are cached per org for 60 seconds in the
-  process that loaded them. A role or user change made in another process
-  can therefore reach the worker up to 60 seconds late. Scope itself (job
-  team) is read from the database every time.
+- **Access is never cached.** Users, roles, grants and job teams are read
+  from the database for every job, so a revocation applies from the next
+  lookup in every process. This replaces the 60-second cache in the phase
+  3 spec, which broke least privilege: someone who had just lost a role
+  could still be sent a candidate's name.
 - **Stale reminders are detected, not cancelled.** A reminder is a job
   scheduled `days` ahead. When it runs it compares its own transition with
   the application's latest one. Any later transition makes it stale, even
@@ -62,6 +63,9 @@ block a move.
 - **Locking the application while reminding.** It closes the small race
   above, but a slow reminder would then block a move.
 - **Ordering transitions by `at`.** Wrong under lock waits, as above.
+- **Caching principals and invalidating across processes.** A missed or
+  late invalidation silently extends access, and the lookup is only one
+  query per job in a background worker.
 - **Failing a job that has no recipient.** It would retry and dead-letter
   something no retry can fix.
 
@@ -78,7 +82,10 @@ block a move.
   user at the same moment and the later id commits first, `read-all` can
   mark the other one read unseen. The window is one job transaction, and
   the row stays in the list, so this is accepted.
-- Titles contain the candidate's name as it was when the job ran.
+- Titles contain the candidate's name as it was when the job ran. Access
+  is checked when a notification is written, not when it is listed, so a
+  user who later loses access still sees the old title. The link itself
+  is checked on every request.
 
 ## AI Assistance
 

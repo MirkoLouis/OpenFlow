@@ -5,12 +5,14 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from openflow.core.db import session_factory_for, set_org_context
 from openflow.core.errors import AppError
 from openflow.services import recipients
+from openflow.services.moves import VIEW_PERMISSION
 from openflow.worker.handlers import JobContext, build_handlers
 from openflow.worker.runner import Worker, WorkerConfig
 from tests.conftest import (
@@ -256,21 +258,38 @@ async def test_failure_after_insert_leaves_no_notification(
     assert len(await created_audits(owner_engine, jobs_a.org_id)) == 1
 
 
-async def test_principals_are_cached_until_invalidated(
-    org_users: OrgUsers, owner_engine: AsyncEngine, app_engine: AsyncEngine
+@pytest.mark.parametrize(
+    "revocation",
+    [
+        "DELETE FROM user_roles WHERE user_id = :u",
+        "UPDATE users SET is_active = false WHERE id = :u",
+        "DELETE FROM role_grants WHERE permission_key = 'application.view' "
+        "AND role_id IN (SELECT role_id FROM user_roles WHERE user_id = :u)",
+    ],
+    ids=["role_removed", "user_deactivated", "permission_removed"],
+)
+async def test_revoked_access_applies_to_the_next_lookup(
+    jobs_a: SeededJobs,
+    owner_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    team_evaluator: UUID,
+    revocation: str,
 ) -> None:
-    """A role assigned after the first lookup shows up only after an invalidation."""
-    viewer = org_users[("a", "viewer")]
+    """Least privilege: a lookup never reuses access that another process has since revoked."""
+    application_id, _ = await seed_application(owner_engine, jobs_a, "interview_loop", tech=True)
 
-    async def viewer_roles() -> frozenset[str]:
-        """The viewer's role keys as the recipient lookup sees them."""
+    async def reachable() -> set[UUID]:
+        """Evaluators the worker would notify about the application right now."""
         async with session_factory_for(app_engine)() as session, session.begin():
-            await set_org_context(session, viewer.org_id)
-            principals = await recipients.active_principals(session, viewer.org_id)
-        return next(p.role_keys for p in principals if p.user_id == viewer.user_id)
+            await set_org_context(session, jobs_a.org_id)
+            principals = await recipients.active_principals(session, jobs_a.org_id)
+            holders = [p for p in principals if "evaluator" in p.role_keys]
+            covered = await recipients.in_application_scope(
+                session, holders, VIEW_PERMISSION, application_id
+            )
+        return {principal.user_id for principal in covered}
 
-    assert await viewer_roles() == {"viewer"}
-    await give_role(owner_engine, viewer.org_id, viewer.user_id, "evaluator")
-    assert await viewer_roles() == {"viewer"}
-    recipients.invalidate(viewer.org_id)
-    assert await viewer_roles() == {"viewer", "evaluator"}
+    assert await reachable() == {team_evaluator}
+    # Written on another connection, as the API or the CLI would do it.
+    await owner_sql(owner_engine, jobs_a.org_id, revocation, u=team_evaluator)
+    assert await reachable() == set()

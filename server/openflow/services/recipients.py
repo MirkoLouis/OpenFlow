@@ -8,39 +8,24 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from openflow.core.authz import Principal, combine_grants
-from openflow.core.cache import OrgCache
 from openflow.models.application import Application
 from openflow.repositories import roles as roles_repository
 from openflow.services import scope
 
-# Role changes made by another process are seen once the TTL passes.
-CACHE_TTL_SECONDS = 60
-PRINCIPALS_CACHE: OrgCache[tuple[Principal, ...]] = OrgCache(
-    "notification_principals", maxsize=256, ttl=CACHE_TTL_SECONDS
-)
-# One entry per org, so the key inside the org is constant.
-CACHE_KEY = "active"
 # Postgres allows 1,664 columns per SELECT; in_application_scope uses one per principal.
 SCOPE_BATCH_SIZE = 500
 
 
 async def active_principals(session: AsyncSession, org_id: UUID) -> tuple[Principal, ...]:
-    """Every active user of the org with roles and merged grants (cached for 60 seconds)."""
+    """Every active user of the org with roles and merged grants.
 
-    async def load() -> tuple[Principal, ...]:
-        """Build the principals from the stored roles and grants."""
-        rows = await roles_repository.list_active_user_access(session, org_id)
-        return tuple(
-            Principal(row.user_id, org_id, frozenset(row.role_keys), combine_grants(row.grants))
-            for row in rows
-        )
-
-    return await PRINCIPALS_CACHE.get_or_load(org_id, CACHE_KEY, load)
-
-
-def invalidate(org_id: UUID) -> None:
-    """Forget the org's users; call after writing its users, roles or role assignments."""
-    PRINCIPALS_CACHE.invalidate(org_id)
+    Never cached: access revoked by another process must apply to the next lookup.
+    """
+    rows = await roles_repository.list_active_user_access(session, org_id)
+    return tuple(
+        Principal(row.user_id, org_id, frozenset(row.role_keys), combine_grants(row.grants))
+        for row in rows
+    )
 
 
 async def in_application_scope(

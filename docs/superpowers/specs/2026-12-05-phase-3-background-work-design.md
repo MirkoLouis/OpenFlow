@@ -374,9 +374,9 @@ What makes phase 3 a success, in the author's words:
 - What uses it:
   - pipeline versions (moved here from `services/pipelines.py`);
   - compiled email templates and DOCX bytes, keyed by version and
-    template, with no TTL;
-  - the role-holder lookup for notifications, with a 60-second TTL, and
-    invalidated on role and user writes in the same process.
+    template, with no TTL.
+- Nothing that decides access uses it. The role-holder lookup for
+  notifications reads the database for every job (changed in 3e, ADR 0013).
 
 ### Run and deploy
 
@@ -440,9 +440,9 @@ What makes phase 3 a success, in the author's words:
   (`email_mock_deliveries`, unique on the key), outside the worker
   process, so it survives a killed worker and the kill-test can check it.
   It is dev and test only, and production uses `smtp`.
-- The role-holder cache isn't invalidated across processes. In the
-  worker, a notification can go to recipients up to 60 seconds stale
-  (the TTL). That's accepted.
+- The worker reads roles and grants for every job, so a revocation applies
+  from the next lookup. (Changed in 3e: a 60-second cache was first
+  accepted here.)
 
 ## Left to the builder
 

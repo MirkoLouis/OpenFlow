@@ -15,7 +15,6 @@ from openflow.core.security import hash_password
 from openflow.repositories import orgs as orgs_repository
 from openflow.repositories import roles as roles_repository
 from openflow.repositories import users as users_repository
-from openflow.services import recipients
 from openflow.services.pipelines import install_seed_pipelines
 from openflow.services.roles import OWNER_ROLE_KEY, create_preset_roles
 
@@ -143,5 +142,4 @@ async def create_org(
         if conflict is None:
             raise
         raise conflict from error
-    recipients.invalidate(org_id)
     return CreatedOrg(org_id=org_id, owner_user_id=owner_user_id)
