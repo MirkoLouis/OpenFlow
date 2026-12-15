@@ -10,6 +10,7 @@ from openflow.api.routers import (
     applications,
     auth,
     candidates,
+    demo,
     documents,
     health,
     jobs,
@@ -60,6 +61,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(documents.router, prefix="/api")
     app.include_router(notifications.router, prefix="/api")
     app.include_router(pipelines.router, prefix="/api")
+    # Off by default: the route hands out the sample password, so it does not exist otherwise.
+    if settings.demo_tour:
+        app.include_router(demo.router, prefix="/api")
     # Registered last so the catch-all never shadows an API route.
     if settings.web_dist_dir:
         mount_spa(app, Path(settings.web_dist_dir))

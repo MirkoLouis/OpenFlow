@@ -2,19 +2,34 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
+from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # Standard log levels accepted for LOG_LEVEL.
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+# Hostnames the demo tour accepts in ALLOWED_ORIGINS (urlsplit strips the IPv6 brackets).
+LOCAL_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def is_local_origin(origin: str) -> bool:
+    """True only for an http(s) origin that parses cleanly and names a local host."""
+    try:
+        parts = urlsplit(origin)
+        # Reading the port validates it; an invalid one raises ValueError.
+        _ = parts.port
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and parts.hostname in LOCAL_HOSTNAMES
 
 
 class Settings(BaseSettings):
     """Typed settings; missing required variables raise ValidationError at startup."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # hide_input_in_errors: validation errors must not echo raw input (DEMO_PASSWORD, DB URLs).
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     database_url: str = Field(min_length=1)
     migration_database_url: str = Field(min_length=1)
@@ -28,6 +43,10 @@ class Settings(BaseSettings):
     file_storage_dir: Path
     # Dev and tests show the raising function of internal errors in responses; production hides it.
     expose_internal_origin: bool = False
+    # Guided demo tour: off by default; GET /api/demo hands out the sample password when on.
+    demo_tour: bool = False
+    demo_password: SecretStr | None = None
+    demo_inbox_url: str = "http://localhost:8025"
 
     @field_validator("log_level", mode="before")
     @classmethod
@@ -46,6 +65,23 @@ class Settings(BaseSettings):
         if not isinstance(value, str):
             return value
         return [origin.strip() for origin in value.split(",") if origin.strip()]
+
+    @model_validator(mode="after")
+    def check_demo_tour(self) -> Self:
+        """Refuse to start the tour on a non-local origin or without a sample password."""
+        # The tour is off: DEMO_PASSWORD alone (used by seeding) is harmless.
+        if not self.demo_tour:
+            return self
+        remote = [origin for origin in self.allowed_origins if not is_local_origin(origin)]
+        if remote:
+            raise ValueError(
+                f"DEMO_TOUR requires every ALLOWED_ORIGINS entry to be localhost, 127.0.0.1 "
+                f"or ::1; not local: {remote}"
+            )
+        # An empty password counts as missing.
+        if self.demo_password is None or not self.demo_password.get_secret_value():
+            raise ValueError("DEMO_TOUR requires DEMO_PASSWORD to be set")
+        return self
 
 
 @lru_cache

@@ -37,7 +37,12 @@ RAISE_SCOPES = (
 CATALOG_MODULE = PACKAGE_ROOT / "core" / "error_catalog.py"
 # Raises outside the taxonomy that are deliberate: (path, enclosing function, exception name).
 # test_noop.run raises RuntimeError on request to exercise the worker's unexpected-error path.
-ALLOWED_RAISES = (("worker/test_noop.py", "run", "RuntimeError"),)
+# Settings.check_demo_tour raises ValueError because pydantic turns it into the start-up
+# ValidationError; start-up validation runs before any AppError handler exists.
+ALLOWED_RAISES = (
+    ("worker/test_noop.py", "run", "RuntimeError"),
+    ("core/config.py", "check_demo_tour", "ValueError"),
+)
 
 
 def parse_file(path: Path) -> ast.Module:
