@@ -92,7 +92,7 @@ processes:
 
   # Prints the login hint once the server is up
   banner:
-    command: "echo \"OpenFlow demo: http://localhost:8080 — inbox: http://localhost:8025 — log in as <role>@demo-a.test / $DEMO_PASSWORD\""
+    command: "echo \"OpenFlow demo: learn what OpenFlow does, with a guided tour. http://localhost:8080 — inbox: http://localhost:8025 — log in as <role>@demo-a.test / $DEMO_PASSWORD\""
     depends_on:
       server:
         condition: process_healthy
