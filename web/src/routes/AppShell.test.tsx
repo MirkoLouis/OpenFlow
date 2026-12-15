@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { RequireAuth } from "../features/auth/RequireAuth";
@@ -41,6 +41,11 @@ function renderShell() {
         ],
         "/",
     );
+}
+
+// Counts the GET /api/auth/me calls a fetch spy has seen.
+function meRequests(spy: ReturnType<typeof mockShell>): number {
+    return spy.mock.calls.filter(([url]) => String(url) === "/api/auth/me").length;
 }
 
 describe("AppShell", () => {
@@ -101,5 +106,42 @@ describe("AppShell", () => {
         expect(router.state.location.pathname).toBe("/login");
         expect(queryClient.getQueryData(["me"])).toBeUndefined();
         expect(screen.queryByText("Logout failed. Please try again.")).not.toBeInTheDocument();
+    });
+
+    it("logout leaves /me forgotten even when the shell outlives the navigation", async () => {
+        const spy = mockShell();
+        // The login route is a child of the shell, so the shell stays mounted after logout.
+        const { router, queryClient } = renderWithProviders(
+            [
+                {
+                    path: "/",
+                    element: <AppShell />,
+                    children: [
+                        { index: true, element: <EmptyState /> },
+                        { path: "login", element: <p>Login page</p> },
+                    ],
+                },
+            ],
+            "/",
+        );
+        await userEvent.setup().click(await screen.findByRole("button", { name: "Logout" }));
+        // The shell renders nothing without a session, so watch the router, not the page.
+        await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+        // Let any refetch the mounted shell would start finish.
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+        expect(router.state.location.pathname).toBe("/login");
+        expect(queryClient.getQueryData(["me"])).toBeUndefined();
+        expect(meRequests(spy)).toBe(1);
+    });
+
+    it("logout requests /me no more and lands on a plain /login", async () => {
+        const spy = mockShell();
+        const { router } = renderShell();
+        await userEvent.setup().click(await screen.findByRole("button", { name: "Logout" }));
+        expect(await screen.findByText("Login page")).toBeInTheDocument();
+        expect(router.state.location.pathname + router.state.location.search).toBe("/login");
+        expect(meRequests(spy)).toBe(1);
     });
 });

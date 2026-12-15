@@ -2,16 +2,23 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { ME_QUERY_KEY, login, logout, type Me } from "./authApi";
 
-// Begins a session in the cache: nothing the previous user fetched survives, and me is the new user.
-export function startSession(queryClient: QueryClient, me: Me): void {
-    // Queries nobody observes can simply go.
+// Ends the old user's session in the cache without refetching anything: queries nobody observes
+// go; the rest (me included) are silently cancelled and emptied, so mounted observers never
+// show or re-create the old user's data.
+export function forgetSession(queryClient: QueryClient): void {
     queryClient.removeQueries({ type: "inactive" });
-    // Mounted observers keep their query: reset silently cancels an in-flight fetch (so a late
-    // answer for the old user is dropped), empties the data and refetches the active ones.
-    void queryClient.resetQueries({ predicate: (query) => query.queryKey[0] !== ME_QUERY_KEY[0] });
-    // Cancel is synchronous and reverts to the pre-fetch state, so the set below is the last write.
-    void queryClient.cancelQueries({ queryKey: ME_QUERY_KEY });
+    // Per-query reset, not resetQueries, which would refetch the active ones.
+    for (const query of queryClient.getQueryCache().getAll()) query.reset();
+}
+
+// Begins a session in the cache: forgets the old user, sets the new me and refetches what is mounted.
+export function startSession(queryClient: QueryClient, me: Me): void {
+    forgetSession(queryClient);
     queryClient.setQueryData(ME_QUERY_KEY, me);
+    void queryClient.refetchQueries({
+        type: "active",
+        predicate: (query) => query.queryKey[0] !== ME_QUERY_KEY[0],
+    });
 }
 
 // Returns a function that signs in as another user and lands on target.

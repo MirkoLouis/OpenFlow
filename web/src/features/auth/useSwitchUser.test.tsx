@@ -98,7 +98,6 @@ function Shell() {
 function renderShell() {
     return renderWithProviders(
         [
-            { path: "/other", element: <p>Other page</p> },
             {
                 path: "/",
                 element: <Shell />,
