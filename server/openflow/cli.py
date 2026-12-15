@@ -25,11 +25,13 @@ from openflow.core.errors import (
     refine_origin,
 )
 from openflow.core.logging import configure_logging
+from openflow.core.mfa_secrets import new_encryption_key
 from openflow.documents.config import DocumentSettings, load_document_settings
 from openflow.documents.convert import Converter
 from openflow.email.backends import backend_from_settings
 from openflow.email.config import EmailSettings
 from openflow.services.demo import DemoSummary, seed_demo
+from openflow.services.mfa import reset as reset_mfa
 from openflow.services.orgs import create_org
 from openflow.worker.handlers import build_handlers
 from openflow.worker.loop import run_forever
@@ -193,6 +195,35 @@ def seed_demo_command(
     for email in summary.emails:
         typer.echo(f"  {email}")
     typer.echo(f"Password: {summary.password}")
+
+
+@app.command("new-mfa-key")
+def new_mfa_key_command() -> None:
+    """Print a new key for MFA_ENCRYPTION_KEYS (needs no database or other setting)."""
+    typer.echo(new_encryption_key())
+
+
+async def reset_mfa_in_database(url: str, email: str) -> None:
+    """Reset the user's MFA in one transaction (the deletes and the audit row go together)."""
+    engine = engine_for(url)
+    try:
+        async with session_factory_for(engine)() as session, session.begin():
+            await reset_mfa(session, email)
+    finally:
+        await engine.dispose()
+
+
+@app.command("reset-mfa")
+def reset_mfa_command(
+    email: Annotated[str, typer.Option(help="Email of the user who lost the authenticator.")],
+) -> None:
+    """Remove a user's authenticator, recovery codes and sessions (needs no encryption key)."""
+    url = migration_database_url()
+    try:
+        run_command(reset_mfa_in_database(url, email))
+    except AppError as error:
+        raise fail_with(error) from error
+    typer.echo("MFA reset and all sessions ended; the user sets it up again at the next sign-in.")
 
 
 def database_url() -> str:

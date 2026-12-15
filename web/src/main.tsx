@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
 import { queryClient } from "./lib/queryClient";
 import { createAppRouter } from "./routes/router";
+import "@fontsource/inconsolata/latin-400.css";
 import "./styles.css";
 
 const rootElement = document.getElementById("root");

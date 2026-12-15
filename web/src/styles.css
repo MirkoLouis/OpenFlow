@@ -1,1 +1,6 @@
 @import "tailwindcss";
+
+/* Keys and codes are read and typed by hand: Inconsolata's slashed zero keeps 0 and O apart. */
+@theme {
+    --font-mono: "Inconsolata", ui-monospace, monospace;
+}

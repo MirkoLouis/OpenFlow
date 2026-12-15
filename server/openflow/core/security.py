@@ -8,6 +8,9 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 # Name of the HttpOnly session cookie.
 SESSION_COOKIE = "openflow_session"
 
+# Name of the HttpOnly cookie that carries a login challenge (sent to /api/auth only).
+LOGIN_CHALLENGE_COOKIE = "openflow_login"
+
 # Argon2id with the library defaults.
 _PASSWORD_HASHER = PasswordHasher()
 

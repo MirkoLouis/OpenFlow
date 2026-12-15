@@ -24,6 +24,31 @@ describe("apiClient", () => {
         });
     });
 
+    it.each([
+        ["300", 300],
+        [" 45 ", 45],
+        ["0", undefined],
+        ["soon", undefined],
+        ["-5", undefined],
+        ["1.5", undefined],
+        [null, undefined],
+    ])("reads Retry-After %j as %j seconds", async (header, expected) => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(
+                async () =>
+                    new Response(
+                        JSON.stringify({ error: { code: "x.y", message: "m", details: null } }),
+                        { status: 429, headers: header === null ? {} : { "Retry-After": header } },
+                    ),
+            ),
+        );
+        await expect(apiClient.post("/api/x", {})).rejects.toMatchObject({
+            status: 429,
+            retryAfterSeconds: expected,
+        });
+    });
+
     it("getBytes returns the body and throws ApiError on 401", async () => {
         mockFetch({ status: 200, rawText: "abc" });
         const bytes = await apiClient.getBytes("/api/documents/d-1/download");

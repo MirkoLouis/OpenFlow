@@ -12,6 +12,7 @@ from openflow.core.config import Settings
 from openflow.core.db import DbSession
 from openflow.core.errors import AppError
 from openflow.main import create_app
+from tests.conftest import TEST_ORIGIN
 
 
 def build_test_app(settings: Settings) -> FastAPI:
@@ -53,7 +54,7 @@ async def test_client(test_settings: Settings) -> AsyncIterator[httpx.AsyncClien
     """Client for the test app; server exceptions become responses, not raised errors."""
     app = build_test_app(test_settings)
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http_client:
+    async with httpx.AsyncClient(transport=transport, base_url=TEST_ORIGIN) as http_client:
         yield http_client
     await app.state.engine.dispose()
 

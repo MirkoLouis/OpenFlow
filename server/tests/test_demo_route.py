@@ -9,6 +9,7 @@ from pydantic import SecretStr
 
 from openflow.core.config import Settings
 from openflow.main import create_app
+from tests.conftest import TEST_ORIGIN
 from tests.test_route_coverage import effective_routes, route_marker_kinds
 
 
@@ -32,8 +33,8 @@ async def test_demo_route_returns_password_and_inbox(demo_app: FastAPI) -> None:
     """With the tour on, anyone can read the sample password and the inbox URL."""
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=demo_app),
-        base_url="http://testserver",
-        headers={"Origin": "http://testserver"},
+        base_url=TEST_ORIGIN,
+        headers={"Origin": TEST_ORIGIN},
     ) as http_client:
         response = await http_client.get("/api/demo")
     assert response.status_code == 200

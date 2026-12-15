@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from openflow.core.mfa_secrets import SecretCipher
+
 # Standard log levels accepted for LOG_LEVEL.
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 # Hostnames the demo tour accepts in ALLOWED_ORIGINS (urlsplit strips the IPv6 brackets).
@@ -47,6 +49,10 @@ class Settings(BaseSettings):
     demo_tour: bool = False
     demo_password: SecretStr | None = None
     demo_inbox_url: str = "http://localhost:8025"
+    # A second factor is mandatory unless a local-only deployment turns it off.
+    mfa_required: bool = True
+    # Required: comma-separated keys encrypting authenticator secrets (first encrypts, all decrypt).
+    mfa_encryption_keys: SecretStr
 
     @field_validator("log_level", mode="before")
     @classmethod
@@ -66,21 +72,35 @@ class Settings(BaseSettings):
             return value
         return [origin.strip() for origin in value.split(",") if origin.strip()]
 
-    @model_validator(mode="after")
-    def check_demo_tour(self) -> Self:
-        """Refuse to start the tour on a non-local origin or without a sample password."""
-        # The tour is off: DEMO_PASSWORD alone (used by seeding) is harmless.
-        if not self.demo_tour:
-            return self
+    @field_validator("mfa_encryption_keys")
+    @classmethod
+    def check_mfa_encryption_keys(cls, value: SecretStr) -> SecretStr:
+        """Refuse an empty or malformed key list (the cipher's error never names a key)."""
+        SecretCipher(value.get_secret_value())
+        return value
+
+    def require_local_origins(self, switch: str) -> None:
+        """Raise unless ALLOWED_ORIGINS is non-empty and every entry is local."""
         # An empty list would pass the "every origin is local" check trivially.
         if not self.allowed_origins:
-            raise ValueError("DEMO_TOUR requires at least one ALLOWED_ORIGINS entry")
+            raise ValueError(f"{switch} requires at least one ALLOWED_ORIGINS entry")
         remote = [origin for origin in self.allowed_origins if not is_local_origin(origin)]
         if remote:
             raise ValueError(
-                f"DEMO_TOUR requires every ALLOWED_ORIGINS entry to be localhost, 127.0.0.1 "
+                f"{switch} requires every ALLOWED_ORIGINS entry to be localhost, 127.0.0.1 "
                 f"or ::1; not local: {remote}"
             )
+
+    @model_validator(mode="after")
+    def check_local_only_switches(self) -> Self:
+        """Limit the tour and an optional MFA to local origins; the tour needs a password."""
+        # Turning the requirement off is only safe where no real user can reach the app.
+        if not self.mfa_required:
+            self.require_local_origins("MFA_REQUIRED=false")
+        # The tour is off: DEMO_PASSWORD alone (used by seeding) is harmless.
+        if not self.demo_tour:
+            return self
+        self.require_local_origins("DEMO_TOUR")
         # An empty password counts as missing.
         if self.demo_password is None or not self.demo_password.get_secret_value():
             raise ValueError("DEMO_TOUR requires DEMO_PASSWORD to be set")

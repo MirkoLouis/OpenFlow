@@ -93,9 +93,9 @@ no extra permission, no demo table.
   button name the steps rely on and runs the eleven actions through the
   API, so a change to the sample data fails there and not in front of a
   visitor. A later phase adds its feature by adding one step.
-- The sample accounts have no second factor. When MFA arrives in the
-  security phase, those accounts need an answer in that phase's design
-  (open question for that phase).
+- The sample accounts have no second factor: the demo runs with
+  `MFA_REQUIRED=false`. The tour cannot switch to a sample account that has
+  an authenticator and says so ([ADR 0015](0015-multi-factor-sign-in.md)).
 - A server started with `DEMO_TOUR` on, with local origins, publishes the
   sample password to anyone who can reach it. Every sample account is
   throwaway local data.

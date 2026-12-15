@@ -37,15 +37,24 @@ export class SessionLostError extends Error {
     }
 }
 
+// The account asks for a second factor, which a switch cannot give.
+export class SecondFactorNeededError extends Error {
+    constructor() {
+        super("This account needs an authenticator code to sign in.");
+        this.name = "SecondFactorNeededError";
+    }
+}
+
 // Logs in and runs prepare; any failure here leaves nobody signed in and becomes a SessionLostError.
 async function signInAndPrepare(
     credentials: { email: string; password: string },
     prepare?: () => Promise<void>,
 ): Promise<Me> {
     try {
-        const me = await login(credentials.email, credentials.password);
+        const result = await login(credentials.email, credentials.password);
+        if (result.status !== "signed_in") throw new SecondFactorNeededError();
         await runPrepare(prepare);
-        return me;
+        return result.me;
     } catch (error) {
         throw new SessionLostError(error);
     }

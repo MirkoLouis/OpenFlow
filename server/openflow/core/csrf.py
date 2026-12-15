@@ -1,4 +1,4 @@
-"""Origin check: blocks cross-site state-changing requests that carry the session cookie."""
+"""Origin check: blocks cross-site state-changing requests that carry a session or login cookie."""
 
 from collections.abc import Iterable
 
@@ -8,7 +8,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from openflow.core import error_catalog
 from openflow.core.errors import AppError, respond
-from openflow.core.security import SESSION_COOKIE
+from openflow.core.security import LOGIN_CHALLENGE_COOKIE, SESSION_COOKIE
 
 # Methods that never change state and therefore need no origin check.
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -23,12 +23,14 @@ class OriginCheckMiddleware:
         self.allowed_origins = frozenset(allowed_origins)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Pass through unless this is an unsafe HTTP request carrying the session cookie."""
+        """Pass through unless this is an unsafe HTTP request that carries one of our cookies."""
         if scope["type"] != "http" or scope["method"] in SAFE_METHODS:
             await self.app(scope, receive, send)
             return
-        # Without the cookie there is no ambient credential for a forged request to abuse.
-        if SESSION_COOKIE not in HTTPConnection(scope).cookies:
+        # Without a cookie there is no ambient credential for a forged request to abuse; the
+        # login challenge cookie is one, since it finishes a sign-in.
+        cookies = HTTPConnection(scope).cookies
+        if SESSION_COOKIE not in cookies and LOGIN_CHALLENGE_COOKIE not in cookies:
             await self.app(scope, receive, send)
             return
         if Headers(scope=scope).get("origin") in self.allowed_origins:

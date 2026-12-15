@@ -15,6 +15,7 @@ from openflow.api.routers import (
     health,
     jobs,
     jobs_queue,
+    mfa,
     notifications,
     pipelines,
     roles,
@@ -24,6 +25,8 @@ from openflow.core.csrf import OriginCheckMiddleware
 from openflow.core.db import engine_for, session_factory_for
 from openflow.core.errors import install_error_handlers
 from openflow.core.logging import RequestIdMiddleware, configure_logging
+from openflow.core.mfa_secrets import SecretCipher
+from openflow.core.no_store import NoStoreMiddleware
 from openflow.core.rate_limit import LoginRateLimiter
 from openflow.core.spa import mount_spa
 
@@ -47,12 +50,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine_for(settings.database_url)
     app.state.session_factory = session_factory_for(app.state.engine)
     app.state.login_rate_limiter = LoginRateLimiter()
+    app.state.secret_cipher = SecretCipher(settings.mfa_encryption_keys.get_secret_value())
     # Added first = inner, so origin rejections still pass through RequestIdMiddleware.
     app.add_middleware(OriginCheckMiddleware, allowed_origins=settings.allowed_origins)
     app.add_middleware(RequestIdMiddleware)
+    # Outermost, so even origin rejections and validation errors carry the header.
+    app.add_middleware(NoStoreMiddleware)
     install_error_handlers(app)
     app.include_router(health.router, prefix="/api")
     app.include_router(auth.router, prefix="/api")
+    app.include_router(mfa.router, prefix="/api")
     app.include_router(roles.router, prefix="/api")
     app.include_router(jobs.router, prefix="/api")
     app.include_router(jobs_queue.router, prefix="/api")

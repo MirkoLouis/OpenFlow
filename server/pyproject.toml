@@ -6,6 +6,7 @@ requires-python = ">=3.14"
 dependencies = [
     "alembic>=1.20.1",
     "argon2-cffi>=25.1.0",
+    "cryptography>=51.0.1",
     "docxtpl>=0.20.2",
     "fastapi>=0.165.0",
     "greenlet>=3.5.6",
@@ -14,7 +15,9 @@ dependencies = [
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
+    "pyotp>=2.12.5",
     "referencing>=0.37.0",
+    "segno>=1.6.6",
     "sqlalchemy[asyncio]>=2.1.9",
     "structlog>=26.1.0",
     "typer>=0.29.3",

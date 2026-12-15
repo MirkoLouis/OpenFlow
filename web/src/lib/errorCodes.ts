@@ -4,6 +4,10 @@
 export const ERROR_CODES = {
     authInvalidCredentials: "auth.invalid_credentials",
     authNotAuthenticated: "auth.not_authenticated",
+    authTooManyAttempts: "auth.too_many_attempts",
+    authMfaInvalidCode: "auth.mfa_invalid_code",
+    authMfaLocked: "auth.mfa_locked",
+    authLoginChallengeInvalid: "auth.login_challenge_invalid",
     authzMissingPermission: "authz.missing_permission",
     backgroundJobNotDead: "background_job.not_dead",
     moveGateFailed: "move.gate_failed",

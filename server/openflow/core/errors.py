@@ -5,7 +5,6 @@ from typing import Any, NamedTuple
 
 import structlog
 from fastapi import FastAPI, Request
-from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
@@ -254,7 +253,11 @@ async def handle_http_exception(request: Request, exc: Exception) -> JSONRespons
 async def handle_validation_error(request: Request, exc: Exception) -> JSONResponse:
     """Map request validation failures to request.validation_error with field details."""
     assert isinstance(exc, RequestValidationError)
-    details = {"errors": jsonable_encoder(exc.errors(), custom_encoder={Exception: str})}
+    # Only where (loc) and what kind (type) failed: input, ctx and msg can quote the submitted
+    # value (a password, a code), which must not be echoed back or logged.
+    details = {
+        "errors": [{"loc": list(item["loc"]), "type": item["type"]} for item in exc.errors()]
+    }
     err = AppError(
         error_catalog.REQUEST_VALIDATION_ERROR,
         details=details,

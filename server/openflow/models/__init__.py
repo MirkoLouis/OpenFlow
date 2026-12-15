@@ -8,6 +8,7 @@ from openflow.models.candidate import Candidate
 from openflow.models.document import Document
 from openflow.models.job import Job, JobTeamMember
 from openflow.models.message_template import EmailMockDelivery, MessageTemplate
+from openflow.models.mfa import LoginChallenge, MfaCredential, MfaRecoveryCode
 from openflow.models.notification import Notification
 from openflow.models.org import Org
 from openflow.models.pipeline import FormDefinition, PipelineTemplate, PipelineVersion
@@ -29,7 +30,10 @@ __all__ = [
     "FormSubmission",
     "Job",
     "JobTeamMember",
+    "LoginChallenge",
     "MessageTemplate",
+    "MfaCredential",
+    "MfaRecoveryCode",
     "Notification",
     "Org",
     "PipelineTemplate",

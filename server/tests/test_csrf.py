@@ -2,8 +2,8 @@
 
 import httpx
 
-from openflow.core.security import SESSION_COOKIE
-from tests.conftest import SeededUser
+from openflow.core.security import LOGIN_CHALLENGE_COOKIE, SESSION_COOKIE
+from tests.conftest import TEST_ORIGIN, SeededUser
 
 
 async def logged_in_without_origin(client_no_origin: httpx.AsyncClient, user: SeededUser) -> None:
@@ -38,7 +38,7 @@ async def test_post_with_foreign_origin_rejected(
 ) -> None:
     """An Origin outside ALLOWED_ORIGINS is rejected, including the literal "null"."""
     await logged_in_without_origin(client_no_origin, org_a)
-    for origin in ("http://evil.test", "null", "http://testserver.evil.test"):
+    for origin in ("http://evil.test", "null", f"{TEST_ORIGIN}.evil.test"):
         response = await client_no_origin.post("/api/auth/logout", headers={"Origin": origin})
         assert response.status_code == 403
         assert response.json()["error"]["code"] == "request.bad_origin"
@@ -49,9 +49,7 @@ async def test_post_with_allowed_origin_passes(
 ) -> None:
     """An allowed Origin lets the request through."""
     await logged_in_without_origin(client_no_origin, org_a)
-    response = await client_no_origin.post(
-        "/api/auth/logout", headers={"Origin": "http://testserver"}
-    )
+    response = await client_no_origin.post("/api/auth/logout", headers={"Origin": TEST_ORIGIN})
     assert response.status_code == 204
 
 
@@ -77,3 +75,22 @@ async def test_similarly_named_cookie_does_not_trigger_check(
     client_no_origin.cookies.set(f"x{SESSION_COOKIE}", "value")
     response = await client_no_origin.post("/api/auth/logout")
     assert response.status_code == 204
+
+
+async def test_challenge_cookie_alone_triggers_the_origin_check(
+    client_no_origin: httpx.AsyncClient,
+) -> None:
+    """A login challenge cookie finishes a sign-in, so it needs an allowed Origin too."""
+    client_no_origin.cookies.set(LOGIN_CHALLENGE_COOKIE, "token", path="/api/auth")
+    for route in ("/api/auth/mfa/verify", "/api/auth/mfa/setup", "/api/auth/login"):
+        # No Origin header, then a foreign one.
+        for headers in ({}, {"Origin": "http://evil.test"}):
+            response = await client_no_origin.post(route, json={"code": "123456"}, headers=headers)
+            assert response.status_code == 403, route
+            assert response.json()["error"]["code"] == "request.bad_origin"
+    # An allowed Origin gets past the check (the challenge itself is unknown).
+    allowed = await client_no_origin.post(
+        "/api/auth/mfa/verify", json={"code": "123456"}, headers={"Origin": TEST_ORIGIN}
+    )
+    assert allowed.status_code == 401
+    assert allowed.json()["error"]["code"] == "auth.login_challenge_invalid"

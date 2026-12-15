@@ -391,6 +391,27 @@ describe("TourPanel failed switch", () => {
         },
     );
 
+    it.each([
+        ["a code step", { status: "mfa_code" }],
+        ["a setup step", { status: "mfa_setup", secret: "S", qr_data_uri: "data:image/svg+xml;x" }],
+    ])("%s sends the visitor to the login card with the tour message", async (_name, body) => {
+        const world = worldAs("recruiter", "demo-a", { loginReply: { status: 200, body } });
+        startedAt(4, { done: ["board"] });
+        const { router } = renderShell();
+        await screen.findByRole("button", { name: "Continue as Evaluator" });
+        await userEvent
+            .setup()
+            .click(screen.getByRole("button", { name: "Continue as Evaluator" }));
+        const alert = await screen.findByRole("alert");
+        expect(alert).toHaveTextContent(
+            "This account asks for a code from an authenticator app, so the tour cannot sign in to it. Resetting the sample data removes that.",
+        );
+        expect(alert).toHaveTextContent("rm -rf .demo-data");
+        expect(router.state.location.pathname).toBe("/login");
+        expect(world.user).toBeNull();
+        expect(savedProgress()).toMatchObject({ current: 4, done: ["board"] });
+    });
+
     it("a failing prepare sends the visitor to the login card and keeps the progress", async () => {
         const world = worldAs("recruiter", "demo-a", {
             boardOverride: { status: 200, body: {} },

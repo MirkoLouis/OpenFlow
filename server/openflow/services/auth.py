@@ -2,6 +2,7 @@
 
 import secrets
 from dataclasses import dataclass
+from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -10,15 +11,20 @@ from openflow.core import audit, error_catalog
 from openflow.core.authz import Principal, load_principal
 from openflow.core.db import set_org_context
 from openflow.core.errors import AppError
+from openflow.core.mfa_policy import grants_require_mfa
+from openflow.core.mfa_secrets import SecretCipher
 from openflow.core.rate_limit import LoginRateLimiter
 from openflow.core.security import hash_password, hash_token, verify_password
+from openflow.repositories import mfa as mfa_repository
 from openflow.repositories import orgs as orgs_repository
 from openflow.repositories import sessions as sessions_repository
 from openflow.repositories import users as users_repository
 from openflow.schemas.auth import MeResponse, OrgOut, UserOut
+from openflow.services import login_challenge
+from openflow.services.login_challenge import TOKEN_BYTES, ChallengeIssued
 
-# 32 random bytes, URL-safe encoded (43 characters).
-TOKEN_BYTES = 32
+# Which second factor opened a session; recorded in the audit trail.
+SecondFactor = Literal["none", "totp", "recovery_code"]
 
 
 @dataclass(frozen=True)
@@ -59,6 +65,57 @@ async def build_me(session: AsyncSession, principal: Principal) -> MeResponse:
     )
 
 
+async def open_session(
+    session: AsyncSession, principal: Principal, *, ttl_hours: int, second_factor: SecondFactor
+) -> LoginResult:
+    """Create the session (verified unless no second factor was used) and audit the login."""
+    token = secrets.token_urlsafe(TOKEN_BYTES)
+    await sessions_repository.insert_session(
+        session,
+        org_id=principal.org_id,
+        user_id=principal.user_id,
+        token_hash=hash_token(token),
+        ttl_hours=ttl_hours,
+        mfa_verified=second_factor != "none",
+    )
+    await audit.record(
+        session,
+        org_id=principal.org_id,
+        actor_id=principal.user_id,
+        action="auth.login",
+        entity_type="user",
+        entity_id=principal.user_id,
+        data={"second_factor": second_factor},
+    )
+    return LoginResult(token=token, me=await build_me(session, principal))
+
+
+async def start_second_step(
+    session: AsyncSession,
+    principal: Principal,
+    *,
+    mfa_required: bool,
+    cipher: SecretCipher,
+    ttl_hours: int,
+) -> LoginResult | ChallengeIssued:
+    """After a correct password: a session, or the challenge that leads to one."""
+    # An account with an authenticator is always asked for a code, whatever the setting.
+    if await mfa_repository.has_credential(session, principal.user_id):
+        return await login_challenge.issue_code_challenge(
+            session, org_id=principal.org_id, user_id=principal.user_id
+        )
+    if mfa_required and grants_require_mfa(principal.grants):
+        profile = await users_repository.get_profile(session, principal.user_id)
+        return await login_challenge.issue_setup_challenge(
+            session,
+            org_id=principal.org_id,
+            user_id=principal.user_id,
+            email=profile.email,
+            cipher=cipher,
+        )
+    return await open_session(session, principal, ttl_hours=ttl_hours, second_factor="none")
+
+
 async def login(
     session: AsyncSession,
     limiter: LoginRateLimiter,
@@ -67,8 +124,10 @@ async def login(
     password: str,
     client_ip: str,
     ttl_hours: int,
-) -> LoginResult:
-    """Check credentials (rate limited, uniform failure), open a session and audit it."""
+    mfa_required: bool,
+    cipher: SecretCipher,
+) -> LoginResult | ChallengeIssued:
+    """Check credentials (rate limited, uniform failure), then open a session or a challenge."""
     keys = failure_keys(email, client_ip)
     # Check and reserve in one synchronous step before any await, so concurrent attempts
     # cannot all pass the check; a blocked caller learns nothing about the password.
@@ -85,24 +144,10 @@ async def login(
         # The reservation made by try_acquire stands as the recorded failure.
         raise AppError(error_catalog.AUTH_INVALID_CREDENTIALS)
     limiter.reset(keys)
-    token = secrets.token_urlsafe(TOKEN_BYTES)
     principal = await load_principal(session, candidate.id, candidate.org_id)
-    await sessions_repository.insert_session(
-        session,
-        org_id=candidate.org_id,
-        user_id=candidate.id,
-        token_hash=hash_token(token),
-        ttl_hours=ttl_hours,
+    return await start_second_step(
+        session, principal, mfa_required=mfa_required, cipher=cipher, ttl_hours=ttl_hours
     )
-    await audit.record(
-        session,
-        org_id=candidate.org_id,
-        actor_id=candidate.id,
-        action="auth.login",
-        entity_type="user",
-        entity_id=candidate.id,
-    )
-    return LoginResult(token=token, me=await build_me(session, principal))
 
 
 async def logout(session: AsyncSession, token: str | None) -> None:
@@ -113,14 +158,14 @@ async def logout(session: AsyncSession, token: str | None) -> None:
     resolved = await sessions_repository.resolve_session(session, token_hash)
     if resolved is None:
         return
-    user_id, org_id = resolved
-    await set_org_context(session, org_id)
+    # A password-only session resolves too, so it can always be ended.
+    await set_org_context(session, resolved.org_id)
     await sessions_repository.delete_session(session, token_hash)
     await audit.record(
         session,
-        org_id=org_id,
-        actor_id=user_id,
+        org_id=resolved.org_id,
+        actor_id=resolved.user_id,
         action="auth.logout",
         entity_type="user",
-        entity_id=user_id,
+        entity_id=resolved.user_id,
     )

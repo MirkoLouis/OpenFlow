@@ -23,6 +23,7 @@ from openflow.services.demo_data import DEPED_QUALIFIED
 from openflow.worker.handlers import build_handlers
 from tests.actions.test_generate_document import real_converter
 from tests.actions.test_notify_role import make_worker
+from tests.conftest import TEST_ORIGIN
 
 DEMO_PASSWORD = "openflow-demo"
 DEPED_JOB_TITLE = "DepEd Teacher I"
@@ -90,8 +91,8 @@ async def tour(
         """A same-origin client with its own cookies, logged in as `<login>@<org>.test`."""
         client = httpx.AsyncClient(
             transport=transport,
-            base_url="http://testserver",
-            headers={"Origin": "http://testserver"},
+            base_url=TEST_ORIGIN,
+            headers={"Origin": TEST_ORIGIN},
         )
         opened.append(client)
         response = await client.post(

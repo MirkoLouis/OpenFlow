@@ -37,11 +37,14 @@ RAISE_SCOPES = (
 CATALOG_MODULE = PACKAGE_ROOT / "core" / "error_catalog.py"
 # Raises outside the taxonomy that are deliberate: (path, enclosing function, exception name).
 # test_noop.run raises RuntimeError on request to exercise the worker's unexpected-error path.
-# Settings.check_demo_tour raises ValueError because pydantic turns it into the start-up
-# ValidationError; start-up validation runs before any AppError handler exists.
+# The Settings validators raise ValueError because pydantic turns it into the start-up
+# ValidationError; start-up validation runs before any AppError handler exists. The cipher's
+# constructor raises ValueError for malformed keys, which that validator reports the same way.
 ALLOWED_RAISES = (
     ("worker/test_noop.py", "run", "RuntimeError"),
-    ("core/config.py", "check_demo_tour", "ValueError"),
+    ("core/config.py", "require_local_origins", "ValueError"),
+    ("core/config.py", "check_local_only_switches", "ValueError"),
+    ("core/mfa_secrets.py", "__init__", "ValueError"),
 )
 
 

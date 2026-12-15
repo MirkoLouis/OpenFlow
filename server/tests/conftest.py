@@ -23,6 +23,7 @@ from alembic import command
 from openflow.core.config import Settings
 from openflow.core.db import engine_for, session_factory_for, set_org_context
 from openflow.core.logging import configure_logging
+from openflow.core.mfa_secrets import new_encryption_key
 from openflow.core.security import hash_password
 from openflow.main import create_app
 from openflow.repositories import roles as roles_repository
@@ -36,6 +37,8 @@ TEST_DATABASE_NAME = "openflow_test"
 # Tables whose rows are immutable (guarded by row and TRUNCATE triggers).
 IMMUTABLE_TABLES = ("pipeline_versions", "form_definitions", "message_templates")
 TEST_PASSWORD = "correct horse"
+# The origin every test client uses; a local one, so MFA_REQUIRED=false is allowed.
+TEST_ORIGIN = "http://localhost"
 SERVER_DIR = Path(__file__).resolve().parent.parent
 
 # Lists every table with row level security enabled (org-scoped tables and orgs).
@@ -75,7 +78,9 @@ def test_settings() -> Settings:
         _env_file=None,  # pyright: ignore[reportCallIssue]
         database_url=require_test_database(required_env("TEST_DATABASE_URL")),
         migration_database_url=require_test_database(required_env("TEST_MIGRATION_DATABASE_URL")),
-        allowed_origins=["http://testserver"],
+        allowed_origins=[TEST_ORIGIN],
+        mfa_required=False,
+        mfa_encryption_keys=new_encryption_key(),  # pyright: ignore[reportArgumentType]
         cookie_secure=False,
         expose_internal_origin=True,
         file_storage_dir=Path(required_env("FILE_STORAGE_DIR")),
@@ -143,8 +148,8 @@ async def client(test_settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
         transport=transport,
-        base_url="http://testserver",
-        headers={"Origin": "http://testserver"},
+        base_url=TEST_ORIGIN,
+        headers={"Origin": TEST_ORIGIN},
     ) as http_client:
         yield http_client
     await app.state.engine.dispose()
@@ -180,7 +185,7 @@ async def client_no_origin(test_settings: Settings) -> AsyncIterator[httpx.Async
     """HTTP client that sends no Origin header (like a non-browser caller)."""
     app = create_app(test_settings)
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as http_client:
+    async with httpx.AsyncClient(transport=transport, base_url=TEST_ORIGIN) as http_client:
         yield http_client
     await app.state.engine.dispose()
 
@@ -294,8 +299,8 @@ async def login_as(test_settings: Settings, org_users: OrgUsers) -> AsyncIterato
         user = org_users[(org, role_key)]
         http_client = httpx.AsyncClient(
             transport=transport,
-            base_url="http://testserver",
-            headers={"Origin": "http://testserver"},
+            base_url=TEST_ORIGIN,
+            headers={"Origin": TEST_ORIGIN},
         )
         opened.append(http_client)
         response = await http_client.post(
@@ -633,7 +638,34 @@ async def seed_engine_rows(
             params | ids,
         )
     ).scalar_one()
+    await seed_mfa_rows(connection, params)
     return ids
+
+
+async def seed_mfa_rows(connection: AsyncConnection, params: dict[str, object]) -> None:
+    """Insert one login challenge, MFA credential and recovery code for the seeded user."""
+    await connection.execute(
+        text(
+            "INSERT INTO login_challenges (org_id, user_id, token_hash, purpose, expires_at) "
+            "VALUES (:org, :user, :token || 'challenge'::bytea, 'code', "
+            "now() + interval '5 minutes')"
+        ),
+        params,
+    )
+    await connection.execute(
+        text(
+            "INSERT INTO mfa_credentials (org_id, user_id, secret, last_time_step) "
+            "VALUES (:org, :user, 'seed-secret'::bytea, 0)"
+        ),
+        params,
+    )
+    await connection.execute(
+        text(
+            "INSERT INTO mfa_recovery_codes (org_id, user_id, code_hash) "
+            "VALUES (:org, :user, 'seed-code'::bytea)"
+        ),
+        params,
+    )
 
 
 async def seed_one_org(

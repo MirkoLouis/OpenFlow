@@ -37,6 +37,9 @@ ORG_SCOPED_TABLES = [
     "email_mock_deliveries",
     "documents",
     "notifications",
+    "login_challenges",
+    "mfa_credentials",
+    "mfa_recovery_codes",
 ]
 
 
@@ -217,6 +220,18 @@ INSERT_FOR_OTHER_ORG = {
         "INSERT INTO notifications (org_id, user_id, kind, title, body, link, created_by_job_id) "
         "VALUES (:b, :user_b, 'stage_reminder', 'x', 'x', '/jobs', :background_job_b)"
     ),
+    "login_challenges": (
+        "INSERT INTO login_challenges (org_id, user_id, token_hash, purpose, expires_at) "
+        "VALUES (:b, :user_b, 'other-org-challenge', 'code', now() + interval '5 minutes')"
+    ),
+    "mfa_credentials": (
+        "INSERT INTO mfa_credentials (org_id, user_id, secret, last_time_step) "
+        "VALUES (:b, :user_b, 'other-org-secret', 0)"
+    ),
+    "mfa_recovery_codes": (
+        "INSERT INTO mfa_recovery_codes (org_id, user_id, code_hash) "
+        "VALUES (:b, :user_b, 'other-org-code')"
+    ),
 }
 
 
@@ -290,9 +305,9 @@ async def test_orgs_own_row_updatable_but_not_the_other(
     assert (own.rowcount, other.rowcount) == (1, 0)
 
 
-# Updatable but never deletable by the app role (see test_app_role_cannot_delete_jobs and
-# test_app_role_cannot_delete_notifications).
-NO_DELETE_TABLES = {"background_jobs", "notifications"}
+# Updatable but never deletable by the app role (see test_app_role_cannot_delete_jobs,
+# test_app_role_cannot_delete_notifications and test_app_role_cannot_delete_mfa_records).
+NO_DELETE_TABLES = {"background_jobs", "notifications", "mfa_credentials", "mfa_recovery_codes"}
 
 
 @pytest.mark.parametrize("table", [t for t in WRITABLE_TABLES if t not in NO_DELETE_TABLES])
@@ -402,6 +417,8 @@ async def test_auth_resolve_session_works_without_context(
         )
     ).one()
     assert row.org_id == two_orgs.b
+    # A session made by a password alone carries no second-factor time.
+    assert row.mfa_verified_at is None
 
 
 async def test_auth_resolve_session_expired_returns_nothing(
@@ -440,12 +457,13 @@ async def test_auth_functions_are_not_executable_by_public(owner_conn: AsyncConn
                 "SELECT p.proname, pg_get_userbyid(p.proowner) AS owner, p.prosecdef, "
                 "has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec, "
                 "has_function_privilege('openflow_app', p.oid, 'EXECUTE') AS app_exec, p.proconfig "
-                "FROM pg_proc p WHERE p.proname IN ('auth_find_user', 'auth_resolve_session')"
+                "FROM pg_proc p WHERE p.proname IN ('auth_find_user', 'auth_resolve_session', "
+                "'auth_resolve_login_challenge')"
             )
         )
     ).all()
-    assert len(rows) == 2
-    # Each of the two functions must be definer-owned by the auth role and locked down.
+    assert len(rows) == 3
+    # Each of the three functions must be definer-owned by the auth role and locked down.
     for row in rows:
         assert row.owner == "openflow_auth"
         assert row.prosecdef is True
@@ -476,6 +494,18 @@ CROSS_ORG_INSERTS = {
         "INSERT INTO audit_log (org_id, actor_id, action, entity_type) "
         "VALUES (:a, :user_b, 'x', 'org')"
     ),
+    "login_challenges": (
+        "INSERT INTO login_challenges (org_id, user_id, token_hash, purpose, expires_at) "
+        "VALUES (:a, :user_b, 'cross-org-challenge', 'code', now() + interval '5 minutes')"
+    ),
+    "mfa_credentials": (
+        "INSERT INTO mfa_credentials (org_id, user_id, secret, last_time_step) "
+        "VALUES (:a, :user_b, 'cross-org-secret', 0)"
+    ),
+    "mfa_recovery_codes": (
+        "INSERT INTO mfa_recovery_codes (org_id, user_id, code_hash) "
+        "VALUES (:a, :user_b, 'cross-org-code')"
+    ),
 }
 
 
@@ -489,3 +519,78 @@ async def test_cross_org_reference_rejected_by_foreign_key(
     # The statement text comes from the fixed CROSS_ORG_INSERTS map above.
     with pytest.raises(IntegrityError, match="foreign key"):
         await app_conn.execute(text(CROSS_ORG_INSERTS[case]), params)
+
+
+async def test_auth_resolve_login_challenge_works_without_context(
+    app_conn: AsyncConnection, two_orgs: TwoOrgs
+) -> None:
+    """A live challenge resolves to its user, org and purpose without any org context."""
+    row = (
+        await app_conn.execute(
+            text("SELECT * FROM auth_resolve_login_challenge(:token)"),
+            {"token": two_orgs.token_hash_b + b"challenge"},
+        )
+    ).one()
+    assert (row.user_id, row.org_id, row.purpose) == (two_orgs.user_b, two_orgs.b, "code")
+    assert row.pending_secret is None
+
+
+async def test_auth_resolve_login_challenge_expired_returns_nothing(
+    app_conn: AsyncConnection, owner_engine: AsyncEngine, two_orgs: TwoOrgs
+) -> None:
+    """An expired challenge does not resolve."""
+    async with owner_engine.begin() as connection:
+        await set_context(connection, two_orgs.a)
+        await connection.execute(
+            text("UPDATE login_challenges SET expires_at = now() - interval '1 second'")
+        )
+    result = await app_conn.execute(
+        text("SELECT * FROM auth_resolve_login_challenge(:token)"),
+        {"token": two_orgs.token_hash_a + b"challenge"},
+    )
+    assert result.all() == []
+
+
+async def test_auth_resolve_login_challenge_inactive_user_returns_nothing(
+    app_conn: AsyncConnection, owner_engine: AsyncEngine, two_orgs: TwoOrgs
+) -> None:
+    """A challenge of a deactivated user does not resolve."""
+    async with owner_engine.begin() as connection:
+        await set_context(connection, two_orgs.a)
+        await connection.execute(text("UPDATE users SET is_active = false"))
+    result = await app_conn.execute(
+        text("SELECT * FROM auth_resolve_login_challenge(:token)"),
+        {"token": two_orgs.token_hash_a + b"challenge"},
+    )
+    assert result.all() == []
+
+
+@pytest.mark.parametrize("table", ["mfa_credentials", "mfa_recovery_codes"])
+async def test_app_role_cannot_delete_mfa_records(
+    app_conn: AsyncConnection, two_orgs: TwoOrgs, table: str
+) -> None:
+    """The app role has no DELETE grant on the credential and recovery code tables."""
+    await set_context(app_conn, two_orgs.a)
+    # The table name comes from the parametrize list above.
+    with pytest.raises(DBAPIError, match="permission denied"):
+        await app_conn.execute(text(f"DELETE FROM {table}"))
+
+
+async def test_login_challenge_secret_matches_purpose(
+    app_conn: AsyncConnection, two_orgs: TwoOrgs
+) -> None:
+    """A setup challenge needs a pending secret and a code challenge must not carry one."""
+    await set_context(app_conn, two_orgs.a)
+    await app_conn.execute(text("DELETE FROM login_challenges"))
+    insert = text(
+        "INSERT INTO login_challenges "
+        "(org_id, user_id, token_hash, purpose, pending_secret, expires_at) "
+        "VALUES (:org, :user, 'purpose-check', :purpose, :secret, now() + interval '5 minutes')"
+    )
+    base = {"org": two_orgs.a, "user": two_orgs.user_a}
+    # Each mismatch is its own savepoint so one rejection does not abort the next.
+    for purpose, secret in [("setup", None), ("code", b"x")]:
+        with pytest.raises(IntegrityError, match="check constraint"):
+            async with app_conn.begin_nested():
+                await app_conn.execute(insert, base | {"purpose": purpose, "secret": secret})
+    await app_conn.execute(insert, base | {"purpose": "setup", "secret": b"x"})
