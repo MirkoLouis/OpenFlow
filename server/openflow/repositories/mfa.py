@@ -143,3 +143,19 @@ async def insert_recovery_codes(
             ),
             {"org_id": org_id, "user_id": user_id, "code_hash": code_hash},
         )
+
+
+async def delete_recovery_codes(session: AsyncSession, user_id: UUID) -> None:
+    """Delete all recovery codes of the user, spent or not."""
+    # The user_id check is not optional: row level security only separates organizations.
+    await session.execute(
+        text("DELETE FROM mfa_recovery_codes WHERE user_id = :user_id"), {"user_id": user_id}
+    )
+
+
+async def delete_credential(session: AsyncSession, user_id: UUID) -> None:
+    """Delete the user's authenticator credential."""
+    # The user_id check is not optional: row level security only separates organizations.
+    await session.execute(
+        text("DELETE FROM mfa_credentials WHERE user_id = :user_id"), {"user_id": user_id}
+    )

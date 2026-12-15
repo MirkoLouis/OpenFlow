@@ -92,3 +92,11 @@ async def consume(session: AsyncSession, token_hash: bytes) -> bool:
         {"token_hash": token_hash},
     )
     return result.first() is not None
+
+
+async def delete_for_user(session: AsyncSession, user_id: UUID) -> None:
+    """Delete the user's challenge (the tenant context must already be set)."""
+    # The user_id check is not optional: row level security only separates organizations.
+    await session.execute(
+        text("DELETE FROM login_challenges WHERE user_id = :user_id"), {"user_id": user_id}
+    )

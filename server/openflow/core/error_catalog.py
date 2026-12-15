@@ -115,6 +115,9 @@ AUTH_LOGIN_CHALLENGE_INVALID = ErrorSpec(
     "Your sign-in timed out, enter your password again",
     "auth",
 )
+AUTH_USER_NOT_FOUND = ErrorSpec(
+    "auth.user_not_found", "not_found", 404, "No user has this email address", "auth"
+)
 AUTHZ_MISSING_PERMISSION = ErrorSpec(
     "authz.missing_permission", "permission", 403, "You do not have permission to do this", "authz"
 )

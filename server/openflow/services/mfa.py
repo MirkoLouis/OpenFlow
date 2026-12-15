@@ -19,6 +19,8 @@ from openflow.core.mfa_secrets import (
 from openflow.core.security import hash_token
 from openflow.repositories import login_challenges as challenges_repository
 from openflow.repositories import mfa as mfa_repository
+from openflow.repositories import sessions as sessions_repository
+from openflow.repositories import users as users_repository
 from openflow.services.auth import LoginResult, open_session
 
 # Five wrong guesses in a row lock; each further five double the lock, up to an hour.
@@ -257,4 +259,38 @@ async def record_enabled(session: AsyncSession, org_id: UUID, user_id: UUID) -> 
         action="auth.mfa_enabled",
         entity_type="user",
         entity_id=user_id,
+    )
+
+
+async def reset(session: AsyncSession, email: str) -> None:
+    """Remove a user's authenticator, recovery codes, challenge and sessions, and audit it.
+
+    Runs as the owner role from the command line, so it never needs the encryption key. An
+    inactive user is reset too: a later reactivation must not bring the old authenticator
+    back. The caller commits, which makes the deletes and the audit row one transaction.
+    """
+    # Same match as at sign-in: the column is case-insensitive; stray spaces are dropped.
+    candidate = await users_repository.find_login_candidate(session, email.strip())
+    if candidate is None:
+        raise AppError(error_catalog.AUTH_USER_NOT_FOUND)
+    user_id = candidate.id
+    await set_org_context(session, candidate.org_id)
+    # The row lock comes first, as in verify_code: a /verify that holds it finishes and its
+    # session is deleted below; one that waits finds the credential gone. Taking the challenge
+    # first would deadlock with a /verify that holds the credential and then consumes it.
+    await mfa_repository.lock_credential(session, user_id)
+    # Deleting the challenge waits for a /setup that already holds it, so the credential
+    # and session that /setup creates exist before the deletes below look for them.
+    await challenges_repository.delete_for_user(session, user_id)
+    await mfa_repository.delete_recovery_codes(session, user_id)
+    await mfa_repository.delete_credential(session, user_id)
+    await sessions_repository.delete_sessions_of_user(session, user_id)
+    await audit.record(
+        session,
+        org_id=candidate.org_id,
+        actor_id=None,
+        action="auth.mfa_reset",
+        entity_type="user",
+        entity_id=user_id,
+        data={"via": "cli"},
     )

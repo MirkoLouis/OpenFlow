@@ -72,3 +72,11 @@ async def delete_session(session: AsyncSession, token_hash: bytes) -> None:
         text("DELETE FROM sessions WHERE token_hash = :token_hash"),
         {"token_hash": token_hash},
     )
+
+
+async def delete_sessions_of_user(session: AsyncSession, user_id: UUID) -> None:
+    """Delete every session of the user (the tenant context must already be set)."""
+    # The user_id check is not optional: row level security only separates organizations.
+    await session.execute(
+        text("DELETE FROM sessions WHERE user_id = :user_id"), {"user_id": user_id}
+    )
