@@ -53,6 +53,18 @@ def failure_keys(email: str, client_ip: str) -> list[str]:
     return [f"email:{email.strip().lower()}", f"ip:{client_ip}"]
 
 
+def reserve_attempt(limiter: LoginRateLimiter, keys: list[str]) -> None:
+    """Count one password attempt on every key, or raise auth.too_many_attempts when blocked.
+
+    Check and reservation are one synchronous step, so concurrent attempts cannot all pass.
+    """
+    if not limiter.try_acquire(keys):
+        raise AppError(
+            error_catalog.AUTH_TOO_MANY_ATTEMPTS,
+            headers={"Retry-After": str(limiter.retry_after(keys))},
+        )
+
+
 async def build_me(session: AsyncSession, principal: Principal) -> MeResponse:
     """Assemble the MeResponse for a principal (the tenant context must already be set)."""
     profile = await users_repository.get_profile(session, principal.user_id)
@@ -129,13 +141,8 @@ async def login(
 ) -> LoginResult | ChallengeIssued:
     """Check credentials (rate limited, uniform failure), then open a session or a challenge."""
     keys = failure_keys(email, client_ip)
-    # Check and reserve in one synchronous step before any await, so concurrent attempts
-    # cannot all pass the check; a blocked caller learns nothing about the password.
-    if not limiter.try_acquire(keys):
-        raise AppError(
-            error_catalog.AUTH_TOO_MANY_ATTEMPTS,
-            headers={"Retry-After": str(limiter.retry_after(keys))},
-        )
+    # Before any await: a blocked caller learns nothing about the password.
+    reserve_attempt(limiter, keys)
     candidate = await users_repository.find_login_candidate(session, email)
     password_ok = await run_in_threadpool(
         verify_or_dummy, None if candidate is None else candidate.password_hash, password
