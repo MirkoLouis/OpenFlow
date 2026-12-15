@@ -1,7 +1,7 @@
 # Guided demo tour: design
 
 Date: 2026-12-15
-Status: waiting for the owner's approval
+Status: approved by the owner on 2026-12-15
 
 ## Intent
 
@@ -139,8 +139,10 @@ starts at step 1 by itself.
 - **Web.** `features/tour/` holds the panel, the progress (in
   `localStorage`) and one list of steps: text, user, link and check.
   Checks use the existing queries and query keys, so a check also
-  refreshes the page. Refused moves are observed from the query client;
-  the existing pages do not know about the tour.
+  refreshes the page. What no query shows (a refused move, an opened
+  preview) is observed in the shared API client, which can tell a
+  listener about each answered request. The existing pages do not know
+  about the tour.
 - **Switching users.** Log out, clear every cached query, log in with the
   sample password through the normal endpoint. The login page uses the
   same function, which also fixes a known leftover: after a session
