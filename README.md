@@ -28,7 +28,8 @@ The first run needs network access, and the first demo run builds the app (a few
 
 Two organizations, `demo-a` and `demo-b`, each with one user per role: `<role>@demo-a.test` and `<role>@demo-b.test`
 (for example `recruiter@demo-a.test`). The password is `openflow-demo`.
-In `nix run .#dev`, the login page has "Dev quick login" buttons that fill in a `demo-a` role's
+Each organization also has a second evaluator, `evaluator2@<org>.test`, who is on no job team: they see no jobs and get no notifications.
+In `nix run .#dev`, the login page has "Dev quick login" buttons that fill in a `demo-a` user's
 credentials; click Sign in afterwards. Builds (demo, production) never include them.
 
 | Role (`<role>`) | Can do |
@@ -66,7 +67,7 @@ openflow worker [--concurrency 4] [--once] [--lease-seconds 120] [--poll-seconds
 - It reads `DATABASE_URL` from the environment, wakes on `LISTEN/NOTIFY` and polls as a fallback.
 - `--once` drains the queue and exits; `--health-file` is refreshed every 5 s while the worker runs and used for the readiness probe.
 - Jobs and their attempt history are on the Operations page (permission `jobs.view`; dead jobs can be retried with `jobs.retry`).
-- Job kinds without a handler stay `queued`. The action kinds (`send_email`, `generate_document`, `notify_role`, `remind_after_days`) start running as their slices land; until then only `test_noop` runs.
+- It handles all four stage actions: `send_email`, `generate_document`, `notify_role` and `remind_after_days`. A job kind without a handler stays `queued`.
 - Email:
   - `EMAIL_BACKEND` selects `smtp` (real delivery; dev uses Mailpit on 127.0.0.1:1025), `mock_api` (a provider stand-in that deduplicates by idempotency key) or `flaky` (mock_api plus injected timeouts, 503s and dropped acknowledgements at `EMAIL_FLAKY_RATE`, optionally seeded with `EMAIL_FLAKY_SEED`).
   - `nix run .#dev` uses `smtp`; `nix run .#demo` uses `flaky` at 0.3, so retries show on Operations.
@@ -83,6 +84,16 @@ The `generate_document` action renders a DOCX template (docxtpl), converts it to
 - The dev shell and both apps ship LibreOffice and DejaVu fonts. Optional worker settings: `SOFFICE_PATH` (default `soffice`), `LIBREOFFICE_TIMEOUT_SECONDS` (60), `LIBREOFFICE_MAX_CONCURRENT` (2).
 - Image size: the server image grows from 128.4 MiB to 977.5 MiB (compressed archive) because it now contains LibreOffice.
 - Design: [ADR 0012](docs/decisions/0012-document-generation.md).
+
+## Notifications
+
+The bell in the header shows the signed-in user's notifications and unread count. It refreshes every 30 seconds and when the window gets focus.
+
+- `notify_role` tells the holders of one role that an application entered a stage.
+- `remind_after_days` tells the users who can move the application that it is still in the stage. It does nothing if the application has moved since.
+- Both reach only active users whose scope covers the application, for example an evaluator on that job's team. If nobody qualifies, or a reminder is stale, the job's attempt on the Operations page says so.
+- Role and user changes can take up to 60 seconds to reach the worker.
+- Design: [ADR 0013](docs/decisions/0013-notifications.md).
 
 ## Resetting data
 
