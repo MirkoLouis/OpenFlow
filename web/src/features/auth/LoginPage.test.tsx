@@ -92,6 +92,19 @@ describe("LoginPage", () => {
         expect(queryClient.getQueryData(["me"])).toMatchObject({ roles: ["owner"] });
     });
 
+    it("LoginPage drops a query cached by the previous user", async () => {
+        mockFetch({ status: 200, body: meBody });
+        const user = userEvent.setup();
+        const { queryClient } = renderLogin();
+        queryClient.setQueryData(["jobs"], [{ id: "previous-user-job" }]);
+        await user.type(screen.getByLabelText("Email"), "a@b.test");
+        await user.type(screen.getByLabelText("Password"), "secret");
+        await user.click(screen.getByRole("button", { name: "Sign in" }));
+        expect(await screen.findByText("Home page")).toBeInTheDocument();
+        expect(queryClient.getQueryData(["jobs"])).toBeUndefined();
+        expect(queryClient.getQueryData(["me"])).toMatchObject({ roles: ["owner"] });
+    });
+
     it("LoginPage follows a safe next path", async () => {
         mockFetch({ status: 200, body: meBody });
         renderLogin("/login?next=%2Fjobs");

@@ -5,9 +5,10 @@ import { useNavigate, useSearchParams } from "react-router";
 import { z } from "zod";
 import { ApiError } from "../../lib/apiClient";
 import { ERROR_CODES } from "../../lib/apiErrors";
-import { ME_QUERY_KEY, login } from "./authApi";
+import { login } from "./authApi";
 import { DevQuickLogin } from "./DevQuickLogin";
 import { resolveNextPath } from "./nextPath";
+import { startSession } from "./useSwitchUser";
 
 const loginFormSchema = z.object({
     email: z.string().trim().pipe(z.email("Enter a valid email address.")),
@@ -49,7 +50,7 @@ export function LoginPage() {
     const loginMutation = useMutation({
         mutationFn: (values: LoginFormValues) => login(values.email, values.password),
         onSuccess: (me) => {
-            queryClient.setQueryData(ME_QUERY_KEY, me);
+            startSession(queryClient, me);
             void navigate(resolveNextPath(searchParams.get("next")), { replace: true });
         },
     });
