@@ -28,6 +28,17 @@ export function startSession(queryClient: QueryClient, me: Me): void {
     });
 }
 
+// Runs prepare after a login. If it fails, the server session already belongs to the new user
+// while the page shows the old one, so log out again (best effort) and rethrow the original error.
+async function runPrepare(prepare?: () => Promise<void>): Promise<void> {
+    try {
+        await prepare?.();
+    } catch (error) {
+        await logout().catch(() => undefined);
+        throw error;
+    }
+}
+
 // Returns a function that signs in as another user and lands on target.
 export function useSwitchUser() {
     const navigate = useNavigate();
@@ -40,7 +51,7 @@ export function useSwitchUser() {
     ): Promise<void> => {
         await logout();
         const me = await login(credentials.email, credentials.password);
-        await prepare?.();
+        await runPrepare(prepare);
         startSession(queryClient, me);
         await navigate(target, { replace: true });
     };

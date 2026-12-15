@@ -14,6 +14,10 @@ const COMMAND_ROWS: ReadonlyArray<{ label: string; cells: readonly [string, stri
         ],
     },
     {
+        label: "Address",
+        cells: ["http://localhost:8080", "http://localhost:5173", "Set by the operator"],
+    },
+    {
         label: "Data",
         cells: ["Sample data in .demo-data", "Sample data in .pgdata", "The organization's own"],
     },

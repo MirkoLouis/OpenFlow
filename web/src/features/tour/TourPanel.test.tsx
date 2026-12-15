@@ -430,6 +430,13 @@ describe("TourPanel closing page", () => {
             ).toBeInTheDocument();
         }
         expect(region).toHaveTextContent("rm -rf .demo-data");
+        for (const address of [
+            "http://localhost:8080",
+            "http://localhost:5173",
+            "Set by the operator",
+        ]) {
+            expect(within(table).getByText(address)).toBeInTheDocument();
+        }
         await userEvent
             .setup()
             .click(within(region).getByRole("button", { name: "Explore freely" }));

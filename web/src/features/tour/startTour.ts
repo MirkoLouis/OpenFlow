@@ -1,12 +1,20 @@
 import type { useSwitchUser } from "../auth/useSwitchUser";
 import { sampleEmail } from "../auth/sampleAccounts";
-import { newProgress, type TourProgress } from "./progress";
+import { loadProgress, newProgress, type TourProgress } from "./progress";
 import { SampleDataMissingError, findSampleData } from "./sampleData";
+import { TOUR_STEPS } from "./steps";
 
 type SwitchUser = ReturnType<typeof useSwitchUser>;
 
-// Signs in as the recruiter and opens /jobs. The ids are found, and the fresh progress handed to
-// onReady, before the new session starts, so whatever mounts next already finds it saved.
+// Whether saved progress is unfinished, so a visitor can pick it up again.
+export function hasUnfinishedProgress(): boolean {
+    const saved = loadProgress();
+    return saved !== null && saved.current < TOUR_STEPS.length;
+}
+
+// Signs in as the recruiter and opens /jobs. Saved progress is kept when it is unfinished and
+// belongs to the sample data just found; otherwise the tour starts fresh. The progress goes to
+// onReady before the new session starts, so whatever mounts next already finds it saved.
 export async function beginTour(
     switchUser: SwitchUser,
     password: string,
@@ -15,6 +23,13 @@ export async function beginTour(
     await switchUser({ email: sampleEmail("recruiter"), password }, "/jobs", async () => {
         const ids = await findSampleData();
         if (!ids) throw new SampleDataMissingError();
-        onReady(newProgress(ids));
+        const saved = loadProgress();
+        const keep =
+            saved !== null &&
+            saved.current < TOUR_STEPS.length &&
+            saved.ids.jobId === ids.jobId &&
+            saved.ids.mariaId === ids.mariaId &&
+            saved.ids.luisId === ids.luisId;
+        onReady(keep ? saved : newProgress(ids));
     });
 }

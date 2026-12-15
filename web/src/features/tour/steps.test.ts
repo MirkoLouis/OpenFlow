@@ -105,6 +105,13 @@ describe("TOUR_STEPS", () => {
         expect(step("form").instruction).toContain("go back to step 2");
     });
 
+    it("uses they and them for the sample people in every text", () => {
+        for (const candidate of TOUR_STEPS) {
+            const text = [candidate.instruction, candidate.why, candidate.doneText].join(" ");
+            expect(text, candidate.id).not.toMatch(/\b(she|her|hers|he|his|him)\b/i);
+        }
+    });
+
     it("says the form is open to team members and to HR admins for every job", () => {
         expect(step("form").why).toContain("whose team they are on");
         expect(step("form").why).toContain("HR admins can score for every job");

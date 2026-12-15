@@ -146,7 +146,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
         id: "form",
         title: "Fill in an evaluation",
         account: EVALUATOR,
-        instruction: `Open ${MARIA_NAME}. Set every criterion to QUALIFIED and click Save. The form shows only while she is in "${STAGE_INITIAL_EVALUATION}". If there is no form, she is still in Applied, so go back to step 2.`,
+        instruction: `Open ${MARIA_NAME}. Set every criterion to QUALIFIED and click Save. The form shows only while they are in "${STAGE_INITIAL_EVALUATION}". If there is no form, they are still in Applied, so go back to step 2.`,
         why: "Evaluators and hiring managers score applicants for the jobs whose team they are on. HR admins can score for every job. The saved form is what the gate checks.",
         doneText:
             "Saved evaluations are what the gate checks. The gate opens only when every criterion is marked QUALIFIED.",

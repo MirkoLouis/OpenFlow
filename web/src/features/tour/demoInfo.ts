@@ -35,7 +35,6 @@ export function useDemoInfo(): DemoInfo | null {
         staleTime: Infinity,
         // About the server, not the user: a login switch must not blank the panel.
         meta: { keepAcrossSessions: true },
-        // About the server, not the user: a login switch must not blank the panel.
     });
     return query.data ?? null;
 }

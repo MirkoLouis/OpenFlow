@@ -264,6 +264,71 @@ describe("useSwitchUser", () => {
     });
 });
 
+describe("useSwitchUser when prepare fails", () => {
+    // Renders a switcher whose prepare rejects; returns what the caller saw and the router.
+    function renderFailingPrepare(error: Error) {
+        const outcome: { error: unknown } = { error: "pending" };
+        const view = renderWithProviders(
+            [
+                {
+                    path: "/",
+                    element: (
+                        <Switcher
+                            prepare={() => Promise.reject(error)}
+                            onResult={(result) => (outcome.error = result)}
+                        />
+                    ),
+                },
+                { path: "/target", element: <p>Target page</p> },
+            ],
+            "/",
+        );
+        return { ...view, outcome };
+    }
+
+    it("logs out again after the login, in the order login, prepare, logout", async () => {
+        const log = scriptFetch(routes());
+        const order: string[] = [];
+        const failure = new Error("no seed");
+        const { outcome } = renderFailingPrepare(failure);
+        await userEvent.setup().click(screen.getByRole("button", { name: "Switch" }));
+        await waitFor(() => expect(outcome.error).toBe(failure));
+        order.push(...log);
+        expect(order).toEqual([
+            "POST /api/auth/logout",
+            "POST /api/auth/login",
+            "POST /api/auth/logout",
+        ]);
+    });
+
+    it("rethrows the original error even when the second logout fails", async () => {
+        scriptFetch(
+            routes({
+                "POST /api/auth/logout": [
+                    { status: 204 },
+                    { status: 500, body: { error: { code: "x", message: "x", details: null } } },
+                ],
+            }),
+        );
+        const failure = new Error("no seed");
+        const { outcome } = renderFailingPrepare(failure);
+        await userEvent.setup().click(screen.getByRole("button", { name: "Switch" }));
+        await waitFor(() => expect(outcome.error).toBe(failure));
+    });
+
+    it("leaves the cache and the route as they were", async () => {
+        scriptFetch(routes());
+        const failure = new Error("no seed");
+        const { outcome, router, queryClient } = renderFailingPrepare(failure);
+        queryClient.setQueryData(["jobs"], [{ id: "kept" }]);
+        await userEvent.setup().click(screen.getByRole("button", { name: "Switch" }));
+        await waitFor(() => expect(outcome.error).toBe(failure));
+        expect(router.state.location.pathname).toBe("/");
+        expect(queryClient.getQueryData(["jobs"])).toEqual([{ id: "kept" }]);
+        expect(queryClient.getQueryData(["me"])).toBeUndefined();
+    });
+});
+
 describe("forgetSession", () => {
     it("keeps a query marked keepAcrossSessions and forgets the others", async () => {
         const client = createQueryClient();

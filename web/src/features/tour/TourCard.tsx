@@ -3,7 +3,7 @@ import { DevQuickLogin } from "../auth/DevQuickLogin";
 import { useSwitchUser } from "../auth/useSwitchUser";
 import type { DemoInfo } from "./demoInfo";
 import { saveProgress } from "./progress";
-import { beginTour } from "./startTour";
+import { beginTour, hasUnfinishedProgress } from "./startTour";
 import { TourAlert } from "./TourAlert";
 import { describeSwitchFailure, type SwitchFailure } from "./switchFailure";
 import { TOUR_STEPS } from "./steps";
@@ -17,6 +17,8 @@ interface TourCardProps {
 // Login-page invitation to the tour, with the sample accounts below it for exploring freely.
 export function TourCard({ demo, onPick }: TourCardProps) {
     const switchUser = useSwitchUser();
+    // Read once per render; progress only changes when this card is left.
+    const label = hasUnfinishedProgress() ? "Continue the tour" : "Start the tour";
     const [isStarting, setIsStarting] = useState(false);
     const [failure, setFailure] = useState<SwitchFailure | null>(null);
 
@@ -52,7 +54,7 @@ export function TourCard({ demo, onPick }: TourCardProps) {
                     disabled={isStarting}
                     className={`${PRIMARY_BUTTON} w-full py-2`}
                 >
-                    Start the tour
+                    {label}
                 </button>
             </section>
             <DevQuickLogin title="Sample accounts" password={demo.password} onPick={onPick} />
