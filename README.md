@@ -78,7 +78,7 @@ With the preset roles these are `owner`, `hr_admin` and `recruiter`; a custom ro
 
 - **Encryption key:** `MFA_ENCRYPTION_KEYS` encrypts the authenticator secrets, and the server does not start without it. Back it up apart from the database: if it is lost, every user with MFA has to be reset, and recovery codes do not help.
   To replace it, put the new key first and keep the old one after a comma. Keep the old one as long as anyone still uses an authenticator set up with it.
-- **Upgrading an existing deploy:** add `MFA_ENCRYPTION_KEYS` to your `deploy/.env` (copy the lines from `deploy/.env.example`, which show how to make a key). Users who must use MFA are signed out once and set it up at the next sign-in.
+- **Upgrading an existing deploy:** copy the `MFA_ENCRYPTION_KEYS` lines from `deploy/.env.example` to your `deploy/.env`, load the new image, run the command shown there and put the key it prints in place of `change-me-mfa-key`. The server does not start with the placeholder. Users who must use MFA are signed out once and set it up at the next sign-in.
 - **Dev and demo** do not ask for it (`MFA_REQUIRED=false`, which the server accepts only with local addresses). To try it in dev: `env MFA_REQUIRED=true nix run .#dev`.
 - Design: [ADR 0015](docs/decisions/0015-multi-factor-sign-in.md).
 

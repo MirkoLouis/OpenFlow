@@ -104,6 +104,12 @@ def test_code_normalization() -> None:
     assert normalize_code("１２３ ４５６") == "123456"
 
 
+@pytest.mark.parametrize("dash", ["\u2010", "\u2011", "\u2013", "\u2014", "\u2212", "\uff0d"])
+def test_typographic_dashes_are_ignored(dash: str) -> None:
+    """A code pasted from a document whose dashes were prettified still matches."""
+    assert normalize_code(f"ABCD{dash}EFGH") == "ABCDEFGH"
+
+
 def test_recovery_code_hash_ignores_formatting() -> None:
     """The hash of a code is the same however it is typed."""
     code = new_recovery_codes()[0]

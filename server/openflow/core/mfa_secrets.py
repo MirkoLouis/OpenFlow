@@ -64,10 +64,15 @@ def new_totp_secret() -> str:
     return pyotp.random_base32()
 
 
+def is_dash(char: str) -> bool:
+    """Any Unicode dash, or the minus sign, which documents also put in place of a dash."""
+    return unicodedata.category(char) == "Pd" or char == "\N{MINUS SIGN}"
+
+
 def normalize_code(text: str) -> str:
     """NFKC, upper case, and no whitespace or dashes: codes as people type them."""
     folded = unicodedata.normalize("NFKC", text).upper()
-    return "".join(char for char in folded if not char.isspace() and char != "-")
+    return "".join(char for char in folded if not char.isspace() and not is_dash(char))
 
 
 def matched_time_step(secret: str, code: str, *, at: datetime | None = None) -> int | None:
