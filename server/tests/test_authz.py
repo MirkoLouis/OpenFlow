@@ -2,6 +2,7 @@
 
 import secrets
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID, uuid4
@@ -23,6 +24,7 @@ async def seed_session(
     owner_engine: AsyncEngine,
     grants: dict[str, str],
     expires_in: timedelta = timedelta(hours=1),
+    mfa_verified: bool = False,
 ) -> tuple[str, UUID, UUID]:
     """Insert org, user, role, grants and a session; return the raw token, user id and org id."""
     org_id, user_id, role_id = uuid4(), uuid4(), uuid4()
@@ -61,23 +63,24 @@ async def seed_session(
             )
         await connection.execute(
             text(
-                "INSERT INTO sessions (org_id, user_id, token_hash, expires_at) "
-                "VALUES (:o, :u, :h, :e)"
+                "INSERT INTO sessions (org_id, user_id, token_hash, expires_at, mfa_verified_at) "
+                "VALUES (:o, :u, :h, :e, CASE WHEN :v THEN now() END)"
             ),
             {
                 "o": org_id,
                 "u": user_id,
                 "h": hash_token(token),
                 "e": datetime.now(UTC) + expires_in,
+                "v": mfa_verified,
             },
         )
     return token, user_id, org_id
 
 
-@pytest_asyncio.fixture
-async def principal_client(test_settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
+@asynccontextmanager
+async def client_for(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
     """Client for an app with a test-only route guarded by require("job.view")."""
-    app = create_app(test_settings)
+    app = create_app(settings)
 
     @app.get("/api/_test/principal")
     async def show_principal(
@@ -98,6 +101,20 @@ async def principal_client(test_settings: Settings) -> AsyncIterator[httpx.Async
     ) as http_client:
         yield http_client
     await app.state.engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def principal_client(test_settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
+    """Client whose app does not require a second factor (the shared test setting)."""
+    async with client_for(test_settings) as http_client:
+        yield http_client
+
+
+@pytest_asyncio.fixture
+async def strict_client(test_settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
+    """Client whose app requires a second factor from users holding a listed permission."""
+    async with client_for(test_settings.model_copy(update={"mfa_required": True})) as http_client:
+        yield http_client
 
 
 async def test_no_cookie_is_401(principal_client: httpx.AsyncClient) -> None:
@@ -176,3 +193,101 @@ async def test_expired_session_is_401(
     response = await principal_client.get("/api/_test/principal")
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "auth.not_authenticated"
+
+
+PRIVILEGED_GRANTS = {"job.view": "all", "role.manage": "all"}
+
+
+async def last_seen_age_seconds(owner_engine: AsyncEngine, org_id: UUID) -> float:
+    """Seconds since the org's only session was last seen."""
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text("SELECT set_config('app.org_id', :org_id, true)"), {"org_id": str(org_id)}
+        )
+        return (
+            await connection.execute(
+                text("SELECT extract(epoch FROM now() - last_seen_at) FROM sessions")
+            )
+        ).scalar_one()
+
+
+async def test_password_only_session_of_a_privileged_user_is_refused(
+    strict_client: httpx.AsyncClient, owner_engine: AsyncEngine
+) -> None:
+    """Without a second factor the session looks like no session, and is not touched."""
+    token, _, org_id = await seed_session(owner_engine, PRIVILEGED_GRANTS)
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text("SELECT set_config('app.org_id', :org_id, true)"), {"org_id": str(org_id)}
+        )
+        await connection.execute(
+            text("UPDATE sessions SET last_seen_at = now() - interval '1 day'")
+        )
+    strict_client.cookies.set(SESSION_COOKIE, token)
+    response = await strict_client.get("/api/_test/principal")
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "auth.not_authenticated"
+    assert await last_seen_age_seconds(owner_engine, org_id) > 3600
+
+
+async def test_verified_session_is_accepted(
+    strict_client: httpx.AsyncClient, owner_engine: AsyncEngine
+) -> None:
+    """The same user with a verified second factor gets in."""
+    token, _, _ = await seed_session(owner_engine, PRIVILEGED_GRANTS, mfa_verified=True)
+    strict_client.cookies.set(SESSION_COOKIE, token)
+    assert (await strict_client.get("/api/_test/principal")).status_code == 200
+
+
+async def test_optional_user_needs_no_second_factor(
+    strict_client: httpx.AsyncClient, owner_engine: AsyncEngine
+) -> None:
+    """A user without a listed permission signs in with the password alone."""
+    token, _, _ = await seed_session(owner_engine, {"job.view": "all"})
+    strict_client.cookies.set(SESSION_COOKIE, token)
+    assert (await strict_client.get("/api/_test/principal")).status_code == 200
+
+
+async def test_gaining_a_listed_permission_ends_password_only_access(
+    strict_client: httpx.AsyncClient, owner_engine: AsyncEngine
+) -> None:
+    """Grants are read on every request, so a new role takes effect on the next one."""
+    token, user_id, org_id = await seed_session(owner_engine, {"job.view": "all"})
+    strict_client.cookies.set(SESSION_COOKIE, token)
+    assert (await strict_client.get("/api/_test/principal")).status_code == 200
+    async with owner_engine.begin() as connection:
+        await connection.execute(
+            text("SELECT set_config('app.org_id', :org_id, true)"), {"org_id": str(org_id)}
+        )
+        role_id = (
+            await connection.execute(
+                text(
+                    "INSERT INTO roles (org_id, key, name) VALUES (:o, 'recruiter', 'R') "
+                    "RETURNING id"
+                ),
+                {"o": org_id},
+            )
+        ).scalar_one()
+        await connection.execute(
+            text(
+                "INSERT INTO role_grants (role_id, org_id, permission_key, scope) "
+                "VALUES (:r, :o, 'candidate.export', 'all')"
+            ),
+            {"r": role_id, "o": org_id},
+        )
+        await connection.execute(
+            text("INSERT INTO user_roles (user_id, role_id, org_id) VALUES (:u, :r, :o)"),
+            {"u": user_id, "r": role_id, "o": org_id},
+        )
+    response = await strict_client.get("/api/_test/principal")
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "auth.not_authenticated"
+
+
+async def test_requirement_can_be_off(
+    principal_client: httpx.AsyncClient, owner_engine: AsyncEngine
+) -> None:
+    """With mfa_required false a password-only owner is accepted."""
+    token, _, _ = await seed_session(owner_engine, PRIVILEGED_GRANTS)
+    principal_client.cookies.set(SESSION_COOKIE, token)
+    assert (await principal_client.get("/api/_test/principal")).status_code == 200

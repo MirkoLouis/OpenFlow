@@ -93,6 +93,7 @@ async def login(
         user_id=candidate.id,
         token_hash=hash_token(token),
         ttl_hours=ttl_hours,
+        mfa_verified=False,
     )
     await audit.record(
         session,
@@ -113,14 +114,14 @@ async def logout(session: AsyncSession, token: str | None) -> None:
     resolved = await sessions_repository.resolve_session(session, token_hash)
     if resolved is None:
         return
-    user_id, org_id = resolved
-    await set_org_context(session, org_id)
+    # A password-only session resolves too, so it can always be ended.
+    await set_org_context(session, resolved.org_id)
     await sessions_repository.delete_session(session, token_hash)
     await audit.record(
         session,
-        org_id=org_id,
-        actor_id=user_id,
+        org_id=resolved.org_id,
+        actor_id=resolved.user_id,
         action="auth.logout",
         entity_type="user",
-        entity_id=user_id,
+        entity_id=resolved.user_id,
     )

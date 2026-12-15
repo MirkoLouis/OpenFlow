@@ -638,7 +638,34 @@ async def seed_engine_rows(
             params | ids,
         )
     ).scalar_one()
+    await seed_mfa_rows(connection, params)
     return ids
+
+
+async def seed_mfa_rows(connection: AsyncConnection, params: dict[str, object]) -> None:
+    """Insert one login challenge, MFA credential and recovery code for the seeded user."""
+    await connection.execute(
+        text(
+            "INSERT INTO login_challenges (org_id, user_id, token_hash, purpose, expires_at) "
+            "VALUES (:org, :user, :token || 'challenge'::bytea, 'code', "
+            "now() + interval '5 minutes')"
+        ),
+        params,
+    )
+    await connection.execute(
+        text(
+            "INSERT INTO mfa_credentials (org_id, user_id, secret, last_time_step) "
+            "VALUES (:org, :user, 'seed-secret'::bytea, 0)"
+        ),
+        params,
+    )
+    await connection.execute(
+        text(
+            "INSERT INTO mfa_recovery_codes (org_id, user_id, code_hash) "
+            "VALUES (:org, :user, 'seed-code'::bytea)"
+        ),
+        params,
+    )
 
 
 async def seed_one_org(

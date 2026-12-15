@@ -12,6 +12,7 @@ from openflow.core import error_catalog
 from openflow.core.db import DbSession, set_org_context
 from openflow.core.errors import AppError
 from openflow.core.logging import bind_org_id
+from openflow.core.mfa_policy import grants_require_mfa
 from openflow.core.permissions import REGISTRY, Scope
 from openflow.core.security import SESSION_COOKIE, hash_token
 from openflow.repositories import roles, sessions
@@ -78,10 +79,16 @@ async def get_principal(request: Request, session: DbSession) -> Principal:
     resolved = await sessions.resolve_session(session, token_hash)
     if resolved is None:
         raise not_authenticated()
-    user_id, org_id = resolved
     # Error logs of this request carry the caller's org.
-    bind_org_id(request.scope, org_id)
-    principal = await load_principal(session, user_id, org_id)
+    bind_org_id(request.scope, resolved.org_id)
+    principal = await load_principal(session, resolved.user_id, resolved.org_id)
+    # Grants are read per request, so a role change applies at once. A refused session
+    # looks like none and is not touched.
+    needs_second_factor = request.app.state.settings.mfa_required and grants_require_mfa(
+        principal.grants
+    )
+    if needs_second_factor and resolved.mfa_verified_at is None:
+        raise not_authenticated()
     await sessions.touch_last_seen(session, token_hash)
     return principal
 

@@ -28,3 +28,5 @@ class UserSession(Base):
     last_seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )
+    # When the second factor was verified; NULL for a session made by the password alone.
+    mfa_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
