@@ -1,6 +1,6 @@
 # User management with MFA per user: design
 
-Status: draft, waiting for the owner's approval.
+Status: approved by the owner on 2026-12-15.
 
 ## Why
 
