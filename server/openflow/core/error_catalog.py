@@ -101,6 +101,13 @@ AUTH_MFA_SECRET_UNREADABLE = ErrorSpec(
 AUTH_MFA_INVALID_CODE = ErrorSpec(
     "auth.mfa_invalid_code", "permission", 401, "That code did not work", "auth"
 )
+AUTH_MFA_LOCKED = ErrorSpec(
+    "auth.mfa_locked",
+    "rate_limited",
+    429,
+    "Too many wrong codes, try again later",
+    "auth",
+)
 AUTH_LOGIN_CHALLENGE_INVALID = ErrorSpec(
     "auth.login_challenge_invalid",
     "permission",

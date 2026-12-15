@@ -14,11 +14,18 @@ from openflow.core.mfa_secrets import (
     hash_recovery_code,
     matched_time_step,
     new_recovery_codes,
+    normalize_code,
 )
 from openflow.core.security import hash_token
 from openflow.repositories import login_challenges as challenges_repository
 from openflow.repositories import mfa as mfa_repository
 from openflow.services.auth import LoginResult, open_session
+
+# Five wrong guesses in a row lock; each further five double the lock, up to an hour.
+LOCK_EVERY = 5
+FIRST_LOCK_MINUTES = 5
+MAX_LOCK_MINUTES = 60
+TOTP_DIGITS = 6
 
 
 @dataclass(frozen=True)
@@ -57,11 +64,11 @@ async def verify_code(
     cipher: SecretCipher,
     ttl_hours: int,
 ) -> LoginResult | AppError:
-    """Open a session for a correct code.
+    """Open a session for a correct TOTP or recovery code.
 
     A wrong code is RETURNED, not raised: the caller answers with it and the transaction
-    commits, so whatever a later task records about the guess survives. Errors where
-    nothing has to be kept are raised.
+    commits, so the count, the lock and their audit rows survive. Errors where nothing
+    has to be kept (gone challenge, lock, unreadable secret) are raised.
     """
     challenge, token_hash = await resolve_challenge(session, token, "code")
     user_id = challenge.user_id
@@ -73,15 +80,124 @@ async def verify_code(
     # which is not a wrong guess.
     if await challenges_repository.lock_live(session, token_hash) is None:
         raise challenge_invalid()
+    # While locked nothing is compared, counted, consumed or audited. Raised, so nothing at all
+    # is written; the challenge stays for after the lock.
+    if credential.locked_seconds_left is not None:
+        raise AppError(
+            error_catalog.AUTH_MFA_LOCKED,
+            headers={"Retry-After": str(credential.locked_seconds_left)},
+        )
+    # An unreadable secret (wrong key) raises before any guess is counted: it is not one.
     secret = cipher.decrypt(user_id, credential.secret)
+    cleaned = normalize_code(code)
+    if is_totp_shaped(cleaned):
+        return await verify_totp(
+            session, challenge, token_hash, credential, secret, code, ttl_hours=ttl_hours
+        )
+    return await verify_recovery_code(
+        session, challenge, token_hash, credential, cleaned, ttl_hours=ttl_hours
+    )
+
+
+def is_totp_shaped(cleaned: str) -> bool:
+    """Six ASCII digits are a TOTP code; anything else is tried as a recovery code."""
+    return len(cleaned) == TOTP_DIGITS and cleaned.isascii() and cleaned.isdigit()
+
+
+def lock_minutes_after(failed_attempts: int) -> int | None:
+    """Minutes of lock the given wrong-guess count starts, None between multiples of five."""
+    if failed_attempts % LOCK_EVERY != 0:
+        return None
+    return min(FIRST_LOCK_MINUTES * 2 ** (failed_attempts // LOCK_EVERY - 1), MAX_LOCK_MINUTES)
+
+
+async def verify_totp(
+    session: AsyncSession,
+    challenge: challenges_repository.Challenge,
+    token_hash: bytes,
+    credential: mfa_repository.Credential,
+    secret: str,
+    code: str,
+    *,
+    ttl_hours: int,
+) -> LoginResult | AppError:
+    """Check an authenticator code; a replayed time step is a wrong code."""
     time_step = matched_time_step(secret, code)
     # A time step is accepted once: one that is not newer than the last is a replay.
     if time_step is None or time_step <= credential.last_time_step:
-        return AppError(error_catalog.AUTH_MFA_INVALID_CODE)
+        return await count_wrong_code(session, challenge, credential)
     await challenges_repository.consume(session, token_hash)
-    await mfa_repository.store_time_step(session, user_id, time_step)
-    principal = await load_principal(session, user_id, challenge.org_id)
+    # Also clears the wrong guesses and the lock.
+    await mfa_repository.store_time_step(session, challenge.user_id, time_step)
+    principal = await load_principal(session, challenge.user_id, challenge.org_id)
     return await open_session(session, principal, ttl_hours=ttl_hours, second_factor="totp")
+
+
+async def verify_recovery_code(
+    session: AsyncSession,
+    challenge: challenges_repository.Challenge,
+    token_hash: bytes,
+    credential: mfa_repository.Credential,
+    cleaned: str,
+    *,
+    ttl_hours: int,
+) -> LoginResult | AppError:
+    """Spend a recovery code of this user; the time step is left alone."""
+    user_id = challenge.user_id
+    spent = await mfa_repository.spend_recovery_code(session, user_id, hash_recovery_code(cleaned))
+    if not spent:
+        return await count_wrong_code(session, challenge, credential)
+    await challenges_repository.consume(session, token_hash)
+    await mfa_repository.clear_failures(session, user_id)
+    codes_left = await mfa_repository.count_unused_recovery_codes(session, user_id)
+    await audit.record(
+        session,
+        org_id=challenge.org_id,
+        actor_id=user_id,
+        action="auth.recovery_code_used",
+        entity_type="user",
+        entity_id=user_id,
+        data={"codes_left": codes_left},
+    )
+    principal = await load_principal(session, user_id, challenge.org_id)
+    return await open_session(
+        session, principal, ttl_hours=ttl_hours, second_factor="recovery_code"
+    )
+
+
+async def count_wrong_code(
+    session: AsyncSession,
+    challenge: challenges_repository.Challenge,
+    credential: mfa_repository.Credential,
+) -> AppError:
+    """Count a wrong guess, start a lock when it is due, audit it and return the 401."""
+    user_id = challenge.user_id
+    failed_attempts = credential.failed_attempts + 1
+    lock_minutes = lock_minutes_after(failed_attempts)
+    await mfa_repository.record_failure(
+        session, user_id, failed_attempts=failed_attempts, lock_minutes=lock_minutes
+    )
+    await audit.record(
+        session,
+        org_id=challenge.org_id,
+        actor_id=user_id,
+        action="auth.mfa_failed",
+        entity_type="user",
+        entity_id=user_id,
+        data={"failed_attempts": failed_attempts},
+    )
+    if lock_minutes is not None:
+        await audit.record(
+            session,
+            org_id=challenge.org_id,
+            actor_id=user_id,
+            action="auth.mfa_locked",
+            entity_type="user",
+            entity_id=user_id,
+            data={"lock_minutes": lock_minutes},
+        )
+    # Returned, not raised: the request must commit what was just stored.
+    return AppError(error_catalog.AUTH_MFA_INVALID_CODE)
 
 
 async def confirm_setup(
