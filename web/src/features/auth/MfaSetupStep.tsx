@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { confirmMfaSetup, type Me } from "./authApi";
 import { CodeForm } from "./CodeForm";
+import { useSingleFlight } from "./useSingleFlight";
 
 interface MfaSetupStepProps {
     secret: string;
@@ -18,6 +19,8 @@ function groupSecret(secret: string): string {
 // Sign-in step for an account that must use an authenticator but has none yet.
 export function MfaSetupStep(props: MfaSetupStepProps) {
     const headingRef = useRef<HTMLHeadingElement>(null);
+    // Owned here so Back stays off until the answer is there.
+    const { pending, run } = useSingleFlight();
 
     // Tells screen reader users the step changed; idempotent under Strict Mode.
     useEffect(() => {
@@ -60,13 +63,16 @@ export function MfaSetupStep(props: MfaSetupStepProps) {
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 focusOnMount={false}
+                pending={pending}
+                run={run}
                 onSubmit={submit}
                 onRestart={props.onRestart}
             />
             <button
                 type="button"
+                disabled={pending}
                 onClick={props.onBack}
-                className="text-sm text-slate-700 underline"
+                className="text-sm text-slate-700 underline disabled:opacity-60"
             >
                 Back to sign in
             </button>

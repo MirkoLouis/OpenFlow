@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { describeCodeError } from "./signInErrors";
-import { useSingleFlight } from "./useSingleFlight";
 
 interface CodeFormProps {
     id: string;
@@ -11,6 +10,9 @@ interface CodeFormProps {
     // Whether the field takes focus when the form appears; steps with a heading focus that instead.
     focusOnMount: boolean;
     describedBy?: string;
+    // The step's single-flight lock, owned by the step so its other buttons can follow it.
+    pending: boolean;
+    run: (task: () => Promise<boolean | void>) => Promise<void>;
     // Sends the code; resolves true when the step is done (the page is about to move on).
     onSubmit: (code: string) => Promise<boolean>;
     // The sign-in challenge is gone: the page returns to the password step with this reason.
@@ -25,7 +27,9 @@ export function CodeForm(props: CodeFormProps) {
     const [code, setCode] = useState("");
     const [error, setError] = useState<string | null>(null);
     const inputRef = useRef<HTMLInputElement>(null);
-    const { pending, run } = useSingleFlight();
+    const { pending, run } = props;
+    const errorId = `${id}-error`;
+    const fieldDescription = [describedBy, error ? errorId : undefined].filter(Boolean).join(" ");
 
     // Focusing is idempotent, so Strict Mode's second effect run does no harm.
     useEffect(() => {
@@ -52,7 +56,7 @@ export function CodeForm(props: CodeFormProps) {
                 }
                 setError(outcome.message);
                 setCode("");
-                // The input is still disabled while the request is pending; focus after it re-enables.
+                // Focus on the next tick, after the lock is released and React has rendered.
                 setTimeout(() => inputRef.current?.focus(), 0);
                 return false;
             }
@@ -62,7 +66,7 @@ export function CodeForm(props: CodeFormProps) {
     return (
         <form onSubmit={submit} noValidate className="space-y-3">
             {error && (
-                <p role="alert" className="rounded bg-red-50 p-2 text-sm text-red-700">
+                <p id={errorId} role="alert" className="rounded bg-red-50 p-2 text-sm text-red-700">
                     {error}
                 </p>
             )}
@@ -78,7 +82,10 @@ export function CodeForm(props: CodeFormProps) {
                     autoComplete={autoComplete}
                     autoCapitalize="off"
                     spellCheck={false}
-                    aria-describedby={describedBy}
+                    aria-invalid={error ? true : undefined}
+                    aria-describedby={fieldDescription || undefined}
+                    // readOnly, not disabled: typed text stays and focus is not lost while sending.
+                    readOnly={pending}
                     value={code}
                     onChange={(event) => setCode(event.target.value)}
                     className="mt-1 w-full rounded border border-slate-300 px-3 py-2"

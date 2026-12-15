@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { verifyMfaCode, type Me } from "./authApi";
 import { CodeForm } from "./CodeForm";
+import { useSingleFlight } from "./useSingleFlight";
 
 interface MfaCodeStepProps {
     onSignedIn: (me: Me) => void;
@@ -8,11 +9,13 @@ interface MfaCodeStepProps {
     onBack: () => void;
 }
 
-const LINK_BUTTON = "text-sm text-slate-700 underline";
+const LINK_BUTTON = "text-sm text-slate-700 underline disabled:opacity-60";
 
 // Second step of sign-in: a code from the authenticator app, or a recovery code.
 export function MfaCodeStep({ onSignedIn, onRestart, onBack }: MfaCodeStepProps) {
     const [useRecovery, setUseRecovery] = useState(false);
+    // Owned here so Back and the toggle stay off until the answer is there.
+    const { pending, run } = useSingleFlight();
 
     // Sends the code; success hands the session to the page.
     const submit = async (code: string): Promise<boolean> => {
@@ -38,18 +41,21 @@ export function MfaCodeStep({ onSignedIn, onRestart, onBack }: MfaCodeStepProps)
                 autoComplete={useRecovery ? "off" : "one-time-code"}
                 focusOnMount
                 describedBy="mfa-code-hint"
+                pending={pending}
+                run={run}
                 onSubmit={submit}
                 onRestart={onRestart}
             />
             <div className="flex flex-col items-start gap-2">
                 <button
                     type="button"
+                    disabled={pending}
                     onClick={() => setUseRecovery((current) => !current)}
                     className={LINK_BUTTON}
                 >
                     {useRecovery ? "Use an authenticator code" : "Use a recovery code"}
                 </button>
-                <button type="button" onClick={onBack} className={LINK_BUTTON}>
+                <button type="button" disabled={pending} onClick={onBack} className={LINK_BUTTON}>
                     Back to sign in
                 </button>
             </div>

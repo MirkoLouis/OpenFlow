@@ -13,10 +13,12 @@ import { PRIMARY_BUTTON } from "./tourStyles";
 interface TourCardProps {
     demo: DemoInfo;
     onPick: (email: string, password: string) => void;
+    // True while a password sign-in runs: no second attempt may start.
+    disabled?: boolean;
 }
 
 // Login-page invitation to the tour, with the sample accounts below it for exploring freely.
-export function TourCard({ demo, onPick }: TourCardProps) {
+export function TourCard({ demo, onPick, disabled = false }: TourCardProps) {
     const switchUser = useSwitchUser();
     // Read once per render; progress only changes when this card is left.
     const label = hasUnfinishedProgress() ? "Continue the tour" : "Start the tour";
@@ -29,7 +31,7 @@ export function TourCard({ demo, onPick }: TourCardProps) {
 
     // Signs in as the recruiter and opens the jobs page; a failure stays on the card as a message.
     const start = async () => {
-        if (isStarting) return;
+        if (isStarting || disabled) return;
         setIsStarting(true);
         setFailure(null);
         try {
@@ -56,13 +58,18 @@ export function TourCard({ demo, onPick }: TourCardProps) {
                 <button
                     type="button"
                     onClick={() => void start()}
-                    disabled={isStarting}
+                    disabled={isStarting || disabled}
                     className={`${PRIMARY_BUTTON} w-full py-2`}
                 >
                     {label}
                 </button>
             </section>
-            <DevQuickLogin title="Sample accounts" password={demo.password} onPick={onPick} />
+            <DevQuickLogin
+                title="Sample accounts"
+                password={demo.password}
+                onPick={onPick}
+                disabled={disabled}
+            />
         </>
     );
 }

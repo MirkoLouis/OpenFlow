@@ -45,6 +45,8 @@ export function PasswordStep({ notice, returned, onResult }: PasswordStepProps) 
 
     // Fills the form through react-hook-form so validation sees the values; never submits.
     const fillCredentials = (email: string, password: string) => {
+        // A running attempt keeps the values it was sent with.
+        if (pending) return;
         setValue("email", email, { shouldValidate: true });
         setValue("password", password, { shouldValidate: true });
     };
@@ -132,12 +134,13 @@ export function PasswordStep({ notice, returned, onResult }: PasswordStepProps) 
                 </button>
             </form>
             {/* The tour card brings its own sample accounts, so there is never a double set. */}
-            {demo && <TourCard demo={demo} onPick={fillCredentials} />}
+            {demo && <TourCard demo={demo} onPick={fillCredentials} disabled={pending} />}
             {/* Vite replaces DEV with false in builds, so this is dropped from demo and production. */}
             {!demo && import.meta.env.DEV && (
                 <DevQuickLogin
                     password={import.meta.env.VITE_DEMO_PASSWORD}
                     onPick={fillCredentials}
+                    disabled={pending}
                 />
             )}
         </>

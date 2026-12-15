@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import type { Me, SignInResult } from "./authApi";
 import { MfaCodeStep } from "./MfaCodeStep";
@@ -25,10 +25,20 @@ export function LoginPage() {
     const queryClient = useQueryClient();
     const [searchParams] = useSearchParams();
     const [step, setStep] = useState<Step>(FIRST_STEP);
+    // Set in an effect so Strict Mode's mount, unmount, mount ends with true.
+    const mounted = useRef(false);
+    useEffect(() => {
+        mounted.current = true;
+        return () => {
+            mounted.current = false;
+        };
+    }, []);
 
     // Starts the session in the cache and leaves for the app. After setup this waits for Continue:
     // the cookie already exists, but the recovery codes must stay on screen until then.
     const leave = (me: Me) => {
+        // A late answer after the page is gone must not start a session or navigate.
+        if (!mounted.current) return;
         startSession(queryClient, me);
         void navigate(resolveNextPath(searchParams.get("next")), { replace: true });
     };

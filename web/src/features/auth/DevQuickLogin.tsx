@@ -4,10 +4,16 @@ interface DevQuickLoginProps {
     password: string | undefined;
     onPick: (email: string, password: string) => void;
     title?: string;
+    disabled?: boolean;
 }
 
 // Dev-server-only buttons that fill a demo user's credentials; the user still signs in.
-export function DevQuickLogin({ password, onPick, title = "Dev quick login" }: DevQuickLoginProps) {
+export function DevQuickLogin({
+    password,
+    onPick,
+    title = "Dev quick login",
+    disabled = false,
+}: DevQuickLoginProps) {
     // Without the demo password (e.g. `npm run dev` outside nix) there is nothing to fill.
     if (!password) return null;
 
@@ -23,6 +29,7 @@ export function DevQuickLogin({ password, onPick, title = "Dev quick login" }: D
                     <button
                         key={user.key}
                         type="button"
+                        disabled={disabled}
                         onClick={() => onPick(sampleEmail(user.key), password)}
                         className="rounded border border-slate-300 bg-white px-2 py-1 text-sm text-slate-700"
                     >

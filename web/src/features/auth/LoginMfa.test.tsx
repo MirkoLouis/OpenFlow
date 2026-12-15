@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -447,5 +447,232 @@ describe("LoginPage setup and recovery code steps", () => {
             expect(held).not.toContain(secret);
         }
         expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
+    });
+});
+
+// A reply the test settles by hand, so a request can be held open.
+function held() {
+    let release!: (reply: Reply) => void;
+    let fail!: () => void;
+    const promise = new Promise<Reply>((resolve, reject) => {
+        release = resolve;
+        fail = () => reject(new TypeError("Failed to fetch"));
+    });
+    // The fetch stub observes the rejection; keep an early one from being "unhandled".
+    promise.catch(() => undefined);
+    return { promise, release, fail };
+}
+
+// Like renderLogin, inside StrictMode.
+function renderLoginStrict() {
+    const queryClient = createQueryClient();
+    const router = createMemoryRouter(
+        [
+            { path: "/login", element: <LoginPage /> },
+            { path: "/", element: <p>Home page</p> },
+        ],
+        { initialEntries: ["/login"] },
+    );
+    render(
+        <StrictMode>
+            <QueryClientProvider client={queryClient}>
+                <RouterProvider router={router} />
+            </QueryClientProvider>
+        </StrictMode>,
+    );
+    return { router, queryClient };
+}
+
+const WRONG_CODE = errorReply(401, "auth.mfa_invalid_code");
+
+describe("LoginPage requests in flight", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it("Back and the toggle stay off while /verify runs and return after a wrong code", async () => {
+        const verify = held();
+        stubApi({
+            "POST /api/auth/login": [CODE_STEP],
+            "POST /api/auth/mfa/verify": [verify.promise],
+        });
+        renderLogin();
+        const user = await passPasswordStep();
+        await user.type(await screen.findByLabelText("6-digit code"), "123456{Enter}");
+        expect(screen.getByRole("button", { name: "Back to sign in" })).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Use a recovery code" })).toBeDisabled();
+        verify.release(WRONG_CODE);
+        await screen.findByRole("alert");
+        await waitFor(() =>
+            expect(screen.getByRole("button", { name: "Back to sign in" })).toBeEnabled(),
+        );
+        expect(screen.getByRole("button", { name: "Use a recovery code" })).toBeEnabled();
+    });
+
+    it("Back and the toggle return after a network failure of /verify", async () => {
+        const verify = held();
+        stubApi({
+            "POST /api/auth/login": [CODE_STEP],
+            "POST /api/auth/mfa/verify": [verify.promise],
+        });
+        renderLogin();
+        const user = await passPasswordStep();
+        await user.type(await screen.findByLabelText("6-digit code"), "123456{Enter}");
+        expect(screen.getByRole("button", { name: "Back to sign in" })).toBeDisabled();
+        verify.fail();
+        await screen.findByRole("alert");
+        await waitFor(() =>
+            expect(screen.getByRole("button", { name: "Back to sign in" })).toBeEnabled(),
+        );
+        expect(screen.getByRole("button", { name: "Use a recovery code" })).toBeEnabled();
+    });
+
+    it("keeps typed text in a read-only field while /verify runs", async () => {
+        const verify = held();
+        stubApi({
+            "POST /api/auth/login": [CODE_STEP],
+            "POST /api/auth/mfa/verify": [verify.promise],
+        });
+        renderLogin();
+        const user = await passPasswordStep();
+        await user.type(await screen.findByLabelText("6-digit code"), "123 456{Enter}");
+        const field = screen.getByLabelText("6-digit code");
+        expect(field).toHaveAttribute("readonly");
+        expect(field).toHaveValue("123 456");
+        verify.release(WRONG_CODE);
+        await screen.findByRole("alert");
+    });
+
+    it("links the error to the code field", async () => {
+        stubApi({
+            "POST /api/auth/login": [CODE_STEP],
+            "POST /api/auth/mfa/verify": [WRONG_CODE],
+        });
+        renderLogin();
+        const user = await passPasswordStep();
+        await user.type(await screen.findByLabelText("6-digit code"), "000000{Enter}");
+        await screen.findByRole("alert");
+        const field = screen.getByLabelText("6-digit code");
+        expect(field).toHaveAttribute("aria-invalid", "true");
+        expect(field).toHaveAccessibleDescription(/That code did not work/);
+        expect(field).toHaveAccessibleDescription(/authenticator app/);
+    });
+
+    it("Back stays off while /setup runs; a held success still ends on the ten codes", async () => {
+        const setup = held();
+        stubApi({
+            "POST /api/auth/login": [{ status: 200, body: SETUP_ANSWER }],
+            "POST /api/auth/mfa/setup": [setup.promise],
+        });
+        const { router } = renderLogin();
+        const user = await passPasswordStep();
+        await user.type(await screen.findByLabelText("Code from your app"), "123456{Enter}");
+        expect(screen.getByRole("button", { name: "Back to sign in" })).toBeDisabled();
+        setup.release({ status: 200, body: { me: ME, recovery_codes: CODES } });
+        await screen.findByRole("heading", { name: "Save your recovery codes" });
+        for (const code of CODES) expect(screen.getByText(code)).toBeInTheDocument();
+        expect(router.state.location.pathname).toBe("/login");
+    });
+
+    it("Back returns after a network failure of /setup", async () => {
+        const setup = held();
+        stubApi({
+            "POST /api/auth/login": [{ status: 200, body: SETUP_ANSWER }],
+            "POST /api/auth/mfa/setup": [setup.promise],
+        });
+        renderLogin();
+        const user = await passPasswordStep();
+        await user.type(await screen.findByLabelText("Code from your app"), "123456{Enter}");
+        expect(screen.getByRole("button", { name: "Back to sign in" })).toBeDisabled();
+        setup.fail();
+        await screen.findByRole("alert");
+        await waitFor(() =>
+            expect(screen.getByRole("button", { name: "Back to sign in" })).toBeEnabled(),
+        );
+    });
+
+    it("a /verify answered after LoginPage is gone does not navigate or start a session", async () => {
+        const verify = held();
+        stubApi({
+            "POST /api/auth/login": [CODE_STEP],
+            "POST /api/auth/mfa/verify": [verify.promise],
+        });
+        const { router, queryClient } = renderLogin();
+        const user = await passPasswordStep();
+        await user.type(await screen.findByLabelText("6-digit code"), "123456{Enter}");
+        cleanup();
+        verify.release({ status: 200, body: ME });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(router.state.location.pathname).toBe("/login");
+        expect(queryClient.getQueryData(["me"])).toBeUndefined();
+    });
+
+    it("sample accounts cannot start or change a password sign-in that is running", async () => {
+        const login = held();
+        stubApi({
+            "GET /api/demo": [
+                { status: 200, body: { password: "demo-pw", inbox_url: "http://x.test" } },
+            ],
+            "POST /api/auth/login": [login.promise],
+        });
+        renderLogin();
+        await screen.findByRole("region", { name: "Sample accounts" });
+        const user = await passPasswordStep();
+        expect(screen.getByRole("button", { name: "Evaluator 2" })).toBeDisabled();
+        expect(screen.getByRole("button", { name: "Start the tour" })).toBeDisabled();
+        await user.click(screen.getByRole("button", { name: "Evaluator 2" }));
+        expect(screen.getByLabelText("Email")).toHaveValue("a@b.test");
+        login.release(CODE_STEP);
+        await screen.findByRole("heading", { name: "Enter your code" });
+    });
+});
+
+describe("LoginPage double submit under Strict Mode", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it("Enter twice on the code sends one request and ends signed in", async () => {
+        const verify = held();
+        const log = stubApi({
+            "POST /api/auth/login": [CODE_STEP],
+            "POST /api/auth/mfa/verify": [verify.promise],
+        });
+        renderLoginStrict();
+        const user = await passPasswordStep();
+        await user.type(await screen.findByLabelText("6-digit code"), "123456{Enter}{Enter}");
+        verify.release({ status: 200, body: ME });
+        expect(await screen.findByText("Home page")).toBeInTheDocument();
+        expect(count(log, "POST /api/auth/mfa/verify")).toBe(1);
+    });
+
+    it("Enter then a click on the code step sends one request", async () => {
+        const verify = held();
+        const log = stubApi({
+            "POST /api/auth/login": [CODE_STEP],
+            "POST /api/auth/mfa/verify": [verify.promise],
+        });
+        renderLoginStrict();
+        const user = await passPasswordStep();
+        await user.type(await screen.findByLabelText("6-digit code"), "123456{Enter}");
+        await user.click(screen.getByRole("button", { name: /Sign in|Checking/ }));
+        verify.release({ status: 200, body: ME });
+        await screen.findByText("Home page");
+        expect(count(log, "POST /api/auth/mfa/verify")).toBe(1);
+    });
+
+    it("Enter twice and Enter then a click on the setup step send one request", async () => {
+        const setup = held();
+        const log = stubApi({
+            "POST /api/auth/login": [{ status: 200, body: SETUP_ANSWER }],
+            "POST /api/auth/mfa/setup": [setup.promise],
+        });
+        renderLoginStrict();
+        const user = await passPasswordStep();
+        await user.type(await screen.findByLabelText("Code from your app"), "123456{Enter}{Enter}");
+        await user.click(screen.getByRole("button", { name: /Turn on|Checking/ }));
+        setup.release({ status: 200, body: { me: ME, recovery_codes: CODES } });
+        await screen.findByRole("heading", { name: "Save your recovery codes" });
+        expect(count(log, "POST /api/auth/mfa/setup")).toBe(1);
     });
 });
