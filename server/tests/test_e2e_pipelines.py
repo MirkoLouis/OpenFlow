@@ -14,7 +14,9 @@ from openflow.cli import app
 from openflow.core.errors import AppError
 from openflow.services.demo import seed_demo
 from openflow.services.orgs import create_org
+from tests.actions.test_notify_role import make_worker
 from tests.conftest import LoginAs, OrgUsers, SeededJobs
+from tests.worker.test_runner import owner_sql
 
 QUALIFIED_CRITERIA = {
     key: {"status": "QUALIFIED", "reason": ""}
@@ -297,10 +299,11 @@ async def test_seed_demo_runs_once(
         assert hired >= 1
         # Real transitions: more than the single initial row per application.
         assert await count_rows(owner_engine, slug, "stage_transitions") > 12
-        # Team split: evaluator and hiring manager on the DepEd job, nobody on the Tech job.
+        # Team split: evaluator and hiring manager on the DepEd job, the evaluator on the Tech
+        # job; the second evaluator is on no team.
         team_of = "job_id IN (SELECT id FROM jobs WHERE title LIKE :prefix)"
-        assert await count_rows(owner_engine, slug, "job_team") == 2
-        assert await count_rows(owner_engine, slug, "job_team", team_of, prefix="Tech%") == 0
+        assert await count_rows(owner_engine, slug, "job_team") == 3
+        assert await count_rows(owner_engine, slug, "job_team", team_of, prefix="Tech%") == 1
         deped_members = await count_rows(
             owner_engine,
             slug,
@@ -321,6 +324,31 @@ async def test_seed_demo_runs_once(
     assert second.exit_code == 5
     assert "demo-a" in second.stderr
     assert "Traceback" not in second.output
+
+
+async def test_demo_tech_team_evaluator_is_notified(
+    cli_database_env: None, owner_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """The worker tells the Tech team's evaluator about Yuki; the one off the team hears nothing."""
+    result = await asyncio.to_thread(CliRunner().invoke, app, ["seed-demo"])
+    assert result.exit_code == 0, result.output
+    assert "evaluator2@demo-a.test" in result.stdout
+    await make_worker(app_engine).drain()
+    async with owner_engine.begin() as connection:
+        org_id = (
+            await connection.execute(
+                text("SELECT org_id FROM auth_find_user(:e)"), {"e": "evaluator@demo-a.test"}
+            )
+        ).scalar_one()
+    rows = await owner_sql(
+        owner_engine,
+        org_id,
+        "SELECT users.email, notifications.title FROM notifications "
+        "JOIN users ON users.id = notifications.user_id",
+    )
+    assert [(row.email, row.title) for row in rows] == [
+        ("evaluator@demo-a.test", "Yuki Tanaka entered Interview loop")
+    ]
 
 
 async def test_seed_demo_uses_given_password(

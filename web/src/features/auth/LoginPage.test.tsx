@@ -114,7 +114,7 @@ describe("LoginPage dev quick login", () => {
         vi.unstubAllEnvs();
     });
 
-    it("renders one button per demo role", () => {
+    it("renders one button per demo user", () => {
         vi.stubEnv("VITE_DEMO_PASSWORD", "pw-test");
         renderLogin();
         const region = screen.getByRole("region", { name: "Dev quick login" });
@@ -126,6 +126,7 @@ describe("LoginPage dev quick login", () => {
             "Hiring manager",
             "Evaluator",
             "Viewer",
+            "Evaluator 2",
         ]);
     });
 

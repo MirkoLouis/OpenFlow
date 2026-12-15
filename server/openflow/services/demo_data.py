@@ -4,11 +4,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 DEMO_ORG_SLUGS = ("demo-a", "demo-b")
-DEMO_ROLE_KEYS = ("owner", "hr_admin", "recruiter", "hiring_manager", "evaluator", "viewer")
-# Roles that sit on the DepEd job's hiring team (the tech job has no team).
-DEPED_TEAM_ROLES = ("evaluator", "hiring_manager")
 DEPED_SLUG = "deped_teacher_1"
 TECH_SLUG = "tech_software_engineer"
+# Who sits on each seed's job team. The Tech evaluator is the recipient of its notify_role action.
+TEAM_ROLES_BY_SEED = {DEPED_SLUG: ("evaluator", "hiring_manager"), TECH_SLUG: ("evaluator",)}
 # Role that creates jobs and candidates and applies candidates.
 RECRUITER_ROLE = "recruiter"
 JOB_ADMIN_ROLE = "hr_admin"
@@ -31,6 +30,29 @@ DEPED_ASSESSMENT = {
         "potential",
     )
 }
+
+
+@dataclass(frozen=True)
+class DemoUser:
+    """A demo login (the part before the @) and the single preset role it holds."""
+
+    login: str
+    role_key: str
+    # None shows the role's own name.
+    display_name: str | None = None
+
+
+# The first user of a role is named after it. The second evaluator is on no team, so it shows that
+# notifications skip role holders who are out of scope.
+DEMO_USERS = (
+    DemoUser("owner", "owner"),
+    DemoUser("hr_admin", "hr_admin"),
+    DemoUser("recruiter", "recruiter"),
+    DemoUser("hiring_manager", "hiring_manager"),
+    DemoUser("evaluator", "evaluator"),
+    DemoUser("viewer", "viewer"),
+    DemoUser("evaluator2", "evaluator", "Evaluator 2"),
+)
 
 
 @dataclass(frozen=True)
@@ -93,8 +115,8 @@ DEPED_PIPELINE = DemoPipeline(
     ),
 )
 
-# The tech job has no team, so the all-scope hr_admin files its forms. Hiring needs two
-# interviewers from the job's team, so the demo stops at the interview loop.
+# The all-scope hr_admin files the screening forms. Leaving the interview loop needs two
+# scorecards and the team has one evaluator, so the demo stops there.
 TECH_PIPELINE = DemoPipeline(
     steps={
         "applied": StageStep("app_review", "recruiter"),
