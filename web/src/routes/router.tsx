@@ -1,4 +1,5 @@
 import { createBrowserRouter, type RouteObject } from "react-router";
+import { AccountSecurityPage } from "../features/account/AccountSecurityPage";
 import { ApplicationPanel } from "../features/application/ApplicationPanel";
 import { BoardPage } from "../features/board/BoardPage";
 import { JobsPage } from "../features/jobs/JobsPage";
@@ -19,6 +20,7 @@ export const appRoutes: RouteObject[] = [
         ),
         children: [
             { index: true, element: <EmptyState /> },
+            { path: "account", element: <AccountSecurityPage /> },
             { path: "jobs", element: <JobsPage /> },
             { path: "operations", element: <OperationsPage /> },
             {

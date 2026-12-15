@@ -29,15 +29,17 @@ export async function fetchMe(): Promise<Me | null> {
     }
 }
 
-// Mirrors server SignedInResponse, MfaCodeResponse and MfaSetupResponse. The QR source must be an
-// image data URI, so server text can never become anything else in an <img>.
+// The QR source must be an image data URI, so server text can never become anything else in an <img>.
+export const qrDataUriSchema = z.string().regex(/^data:image\/(svg\+xml|png)[;,]/);
+
+// Mirrors server SignedInResponse, MfaCodeResponse and MfaSetupResponse.
 const signInResultSchema = z.discriminatedUnion("status", [
     z.object({ status: z.literal("signed_in"), me: meSchema }),
     z.object({ status: z.literal("mfa_code") }),
     z.object({
         status: z.literal("mfa_setup"),
         secret: z.string(),
-        qr_data_uri: z.string().regex(/^data:image\/(svg\+xml|png)[;,]/),
+        qr_data_uri: qrDataUriSchema,
     }),
 ]);
 
@@ -49,7 +51,7 @@ export type SignInResult =
 const setupResultSchema = z.object({ me: meSchema, recovery_codes: z.array(z.string()) });
 
 // Turns a response that does not match its schema into an ApiError.
-function parseWith<T>(schema: z.ZodType<T>, payload: unknown): T {
+export function parseWith<T>(schema: z.ZodType<T>, payload: unknown): T {
     const parsed = schema.safeParse(payload);
     if (parsed.success) return parsed.data;
     throw new ApiError(200, ERROR_CODES.unknown, "Unexpected response from the server.");

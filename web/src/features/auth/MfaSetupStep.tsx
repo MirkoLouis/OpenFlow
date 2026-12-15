@@ -1,12 +1,14 @@
 import { useEffect, useRef } from "react";
-import { confirmMfaSetup, type Me } from "./authApi";
 import { CodeForm } from "./CodeForm";
 import { useSingleFlight } from "./useSingleFlight";
 
 interface MfaSetupStepProps {
     secret: string;
     qrDataUri: string;
-    onConfirmed: (me: Me, recoveryCodes: string[]) => void;
+    submitLabel: string;
+    backLabel: string;
+    // Sends the first code; resolves when the page has moved on to the recovery codes.
+    confirm: (code: string) => Promise<void>;
     onRestart: (message: string) => void;
     onBack: () => void;
 }
@@ -16,7 +18,7 @@ function groupSecret(secret: string): string {
     return secret.match(/.{1,4}/g)?.join(" ") ?? secret;
 }
 
-// Sign-in step for an account that must use an authenticator but has none yet.
+// Shows a new authenticator key and asks for its first code, at sign-in and on the account page.
 export function MfaSetupStep(props: MfaSetupStepProps) {
     const headingRef = useRef<HTMLHeadingElement>(null);
     // Owned here so Back stays off until the answer is there.
@@ -27,10 +29,9 @@ export function MfaSetupStep(props: MfaSetupStepProps) {
         headingRef.current?.focus();
     }, []);
 
-    // Confirms the authenticator; the session exists afterwards but the page stays on the codes.
+    // Confirms the authenticator; a right code ends this step.
     const submit = async (code: string): Promise<boolean> => {
-        const result = await confirmMfaSetup(code);
-        props.onConfirmed(result.me, result.recovery_codes);
+        await props.confirm(code);
         return true;
     };
 
@@ -59,7 +60,7 @@ export function MfaSetupStep(props: MfaSetupStepProps) {
             <CodeForm
                 id="mfa-setup-code"
                 label="Code from your app"
-                submitLabel="Turn on"
+                submitLabel={props.submitLabel}
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 focusOnMount={false}
@@ -74,7 +75,7 @@ export function MfaSetupStep(props: MfaSetupStepProps) {
                 onClick={props.onBack}
                 className="text-sm text-slate-700 underline disabled:opacity-60"
             >
-                Back to sign in
+                {props.backLabel}
             </button>
         </section>
     );

@@ -27,6 +27,15 @@ describe("formatRetryDelay", () => {
     });
 });
 
+describe("describeCodeError for a setup", () => {
+    it("starts over when the setup has timed out", () => {
+        expect(describeCodeError(apiError(409, "auth.mfa_enrollment_expired"))).toEqual({
+            message: "The setup timed out. Start again.",
+            restart: true,
+        });
+    });
+});
+
 describe("describePasswordError", () => {
     it("names wrong credentials by code", () => {
         expect(describePasswordError(apiError(401, "auth.invalid_credentials"))).toBe(
