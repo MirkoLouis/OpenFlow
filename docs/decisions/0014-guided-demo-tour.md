@@ -25,7 +25,8 @@ no extra permission, no demo table.
   path and the web app shows no tour. Deployment files never set it.
 - **A public password route is only for local data.** With `DEMO_TOUR`
   on, the server refuses to start unless every `ALLOWED_ORIGINS` entry is
-  `localhost`, `127.0.0.1` or `::1`, and `DEMO_PASSWORD` is set. The guard
+  `localhost`, `127.0.0.1` or `::1`, at least one origin is configured (an
+  empty list would pass the check trivially), and `DEMO_PASSWORD` is set. The guard
   checks the configured origins, not the address the server binds to: it
   catches a deployment configured for a real host, but not a local server
   exposed some other way. It is a safeguard against a mistaken
@@ -33,10 +34,15 @@ no extra permission, no demo table.
 - **A response observer in the shared API client.** `subscribeToResponses`
   tells listeners about each answered request (method, path, status, error
   code). Steps use it for what no query shows: a move refused by a gate
-  (`move.gate_failed`) and an opened PDF preview. Reading the query cache
+  (`move.gate_failed`), an opened PDF preview, job attempts and the other
+  organization's 404. Reading the query cache
   was not enough because the pdf.js preview fetches the file itself and
   never goes through the cache. A listener that throws affects neither the
   request nor other listeners.
+- **Progress survives blocked storage.** `saveProgress` keeps a module-level
+  copy of the last progress. It is used only when the last save failed or
+  reading storage throws; working storage stays the truth. Without it, a
+  user switch (which remounts the panel) would restart the tour.
 - **Switching users is a real login.** Log out, log in with the sample
   password through the normal endpoint, then `startSession`. Every request
   stays authorized as always; the tour has no rights of its own. The login
