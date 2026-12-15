@@ -622,6 +622,17 @@ async def seed_engine_rows(
             params | ids,
         )
     ).scalar_one()
+    ids["notification"] = (
+        await connection.execute(
+            text(
+                "INSERT INTO notifications (org_id, user_id, kind, title, body, link, "
+                "created_by_job_id) "
+                "VALUES (:org, :user, 'stage_entered', 'seed', 'seed', '/jobs', :background_job) "
+                "RETURNING id"
+            ),
+            params | ids,
+        )
+    ).scalar_one()
     return ids
 
 

@@ -36,6 +36,7 @@ ORG_SCOPED_TABLES = [
     "message_templates",
     "email_mock_deliveries",
     "documents",
+    "notifications",
 ]
 
 
@@ -212,6 +213,10 @@ INSERT_FOR_OTHER_ORG = {
         "VALUES (:b, :application_b, 'x', 'other-org.pdf', 'application/pdf', 1, "
         "repeat('0', 64), :background_job_b)"
     ),
+    "notifications": (
+        "INSERT INTO notifications (org_id, user_id, kind, title, body, link, created_by_job_id) "
+        "VALUES (:b, :user_b, 'stage_reminder', 'x', 'x', '/jobs', :background_job_b)"
+    ),
 }
 
 
@@ -285,8 +290,9 @@ async def test_orgs_own_row_updatable_but_not_the_other(
     assert (own.rowcount, other.rowcount) == (1, 0)
 
 
-# Updatable but never deletable by the app role (see test_app_role_cannot_delete_jobs).
-NO_DELETE_TABLES = {"background_jobs"}
+# Updatable but never deletable by the app role (see test_app_role_cannot_delete_jobs and
+# test_app_role_cannot_delete_notifications).
+NO_DELETE_TABLES = {"background_jobs", "notifications"}
 
 
 @pytest.mark.parametrize("table", [t for t in WRITABLE_TABLES if t not in NO_DELETE_TABLES])
