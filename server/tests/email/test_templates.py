@@ -7,10 +7,11 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from openflow.actions.context import TemplateContext
 from openflow.core.db import session_factory_for, set_org_context
 from openflow.core.errors import AppError
 from openflow.email import templates
-from openflow.email.templates import EmailContext, load_compiled, render_email
+from openflow.email.templates import load_compiled, render_email
 from openflow.repositories import message_templates as templates_repository
 from tests.conftest import SeededUser
 
@@ -21,18 +22,20 @@ TEMPLATE = {
 }
 
 
-def make_context(**overrides: object) -> EmailContext:
+def make_context(**overrides: object) -> TemplateContext:
     """A sample context; keyword overrides replace single fields."""
     fields: dict[str, object] = {
         "candidate_full_name": "Ada Lovelace",
+        "candidate_email": "ada@c.test",
         "job_title": "Teacher I",
         "job_department": "Math",
         "org_name": "Acme School",
         "stage_name": "Screening",
         "application_id": UUID("00000000-0000-7000-8000-000000000001"),
+        "pipeline_version_id": UUID("00000000-0000-7000-8000-000000000002"),
     }
     fields.update(overrides)
-    return EmailContext(**fields)  # type: ignore[arg-type]
+    return TemplateContext(**fields)  # type: ignore[arg-type]
 
 
 def test_render_fills_all_variables() -> None:

@@ -10,6 +10,7 @@ from openflow.api.routers import (
     applications,
     auth,
     candidates,
+    documents,
     health,
     jobs,
     jobs_queue,
@@ -55,6 +56,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(jobs_queue.router, prefix="/api")
     app.include_router(candidates.router, prefix="/api")
     app.include_router(applications.router, prefix="/api")
+    app.include_router(documents.router, prefix="/api")
     app.include_router(pipelines.router, prefix="/api")
     # Registered last so the catch-all never shadows an API route.
     if settings.web_dist_dir:

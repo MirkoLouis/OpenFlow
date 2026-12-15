@@ -24,6 +24,22 @@ describe("apiClient", () => {
         });
     });
 
+    it("getBytes returns the body and throws ApiError on 401", async () => {
+        mockFetch({ status: 200, rawText: "abc" });
+        const bytes = await apiClient.getBytes("/api/documents/d-1/download");
+        expect(Array.from(bytes)).toEqual([97, 98, 99]);
+        mockFetch({
+            status: 401,
+            body: { error: { code: "auth.not_authenticated", message: "Sign in", details: null } },
+        });
+        await expect(apiClient.getBytes("/api/documents/d-1/download")).rejects.toMatchObject({
+            status: 401,
+            code: "auth.not_authenticated",
+        });
+        mockFetchNetworkFailure();
+        await expect(apiClient.getBytes("/x")).rejects.toMatchObject({ code: "network_error" });
+    });
+
     it("parses kind, retryable, origin and request id from the envelope", async () => {
         mockFetch({
             status: 503,

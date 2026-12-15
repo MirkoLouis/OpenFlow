@@ -23,7 +23,17 @@ from openflow.core.errors import as_app_error, spec_for_status
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent / "openflow"
 # Directories (and the CLI module) whose raises must stay inside the taxonomy.
-RAISE_SCOPES = ("services", "api", "repositories", "core", "worker", "email", "actions", "cli.py")
+RAISE_SCOPES = (
+    "services",
+    "api",
+    "repositories",
+    "core",
+    "worker",
+    "email",
+    "actions",
+    "documents",
+    "cli.py",
+)
 CATALOG_MODULE = PACKAGE_ROOT / "core" / "error_catalog.py"
 # Raises outside the taxonomy that are deliberate: (path, enclosing function, exception name).
 # test_noop.run raises RuntimeError on request to exercise the worker's unexpected-error path.
@@ -237,10 +247,6 @@ def referenced_spec_constants() -> set[str]:
     return names
 
 
-# Specs registered ahead of the code that raises them (slice 3c, Tasks 3-5). Remove each
-# name here as it gets referenced; the test below fails once an entry is no longer needed.
-PENDING_SPECS: frozenset[str] = frozenset()
-
 # Specs emitted by SQL, never referenced from Python: the claim function in migration 0003
 # writes the background_job.lease_expired error itself.
 DB_ONLY_SPECS = frozenset({"BACKGROUND_JOB_LEASE_EXPIRED"})
@@ -252,12 +258,11 @@ def test_every_catalog_spec_is_used() -> None:
         name: value for name, value in vars(error_catalog).items() if isinstance(value, ErrorSpec)
     }
     referenced = referenced_spec_constants()
-    unused = sorted(set(constants) - referenced - PENDING_SPECS - DB_ONLY_SPECS)
+    unused = sorted(set(constants) - referenced - DB_ONLY_SPECS)
     assert not unused, f"unused catalog specs: {unused}"
-    # A pending entry that is now referenced (or no longer exists) must be dropped from the list.
-    allowlisted = PENDING_SPECS | DB_ONLY_SPECS
-    stale = sorted(allowlisted & referenced | allowlisted - constants.keys())
-    assert not stale, f"stale PENDING_SPECS/DB_ONLY_SPECS entries: {stale}"
+    # An allowlisted entry that is now referenced (or no longer exists) must be dropped.
+    stale = sorted(DB_ONLY_SPECS & referenced | DB_ONLY_SPECS - constants.keys())
+    assert not stale, f"stale DB_ONLY_SPECS entries: {stale}"
 
 
 def test_catalog_modules_are_known_areas() -> None:

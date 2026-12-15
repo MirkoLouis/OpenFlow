@@ -9,7 +9,13 @@ from jinja2 import TemplateSyntaxError
 from jinja2.sandbox import SandboxedEnvironment
 from pydantic import ValidationError
 
-from openflow.engine.definition import PipelineDefinition, SendEmailAction, StrictModel
+from openflow.documents.docx import INVALID_DOCX_ERRORS, undeclared_variables
+from openflow.engine.definition import (
+    GenerateDocumentAction,
+    PipelineDefinition,
+    SendEmailAction,
+    StrictModel,
+)
 from openflow.engine.forms import FormDefinitionDoc, check_form_definition
 from openflow.engine.validate import validate_definition
 
@@ -44,6 +50,14 @@ class SeedEmail:
 
 
 @dataclass(frozen=True)
+class SeedDocument:
+    """A seed document template: the raw DOCX bytes of a docxtpl template."""
+
+    key: str
+    docx: bytes
+
+
+@dataclass(frozen=True)
 class SeedPipeline:
     """A validated seed: the pipeline definition plus its forms keyed by form key."""
 
@@ -52,6 +66,7 @@ class SeedPipeline:
     definition: PipelineDefinition
     forms: dict[str, FormDefinitionDoc]
     emails: dict[str, SeedEmail]
+    documents: dict[str, SeedDocument]
 
 
 def _default_role_keys() -> set[str]:
@@ -149,6 +164,66 @@ def _load_emails(
     return emails
 
 
+# Variables the document renderer supplies to every DOCX template
+DOCUMENT_VARIABLES = frozenset({"candidate", "job", "org", "stage", "application", "issued_on"})
+
+
+def _document_template_keys(definition: PipelineDefinition) -> list[str]:
+    """Template keys referenced by generate_document on_enter actions, in first-use order."""
+    keys: dict[str, None] = {}
+    # Collect each referenced template once
+    for stage in definition.stages:
+        for action in stage.on_enter:
+            if isinstance(action, GenerateDocumentAction):
+                keys[action.template] = None
+    return list(keys)
+
+
+def _read_document_file(documents_dir: Path, base: Path, key: str) -> bytes | None:
+    """Read one DOCX when it exists inside `base`; None when missing or escaping."""
+    resolved = (documents_dir / f"{key}.docx").resolve()
+    if not resolved.is_relative_to(base) or not resolved.is_file():
+        return None
+    return resolved.read_bytes()
+
+
+def _document_problem(key: str, docx: bytes) -> str | None:
+    """Describe why a DOCX template is unusable, or None when it parses with known variables."""
+    # A syntax error or a corrupt package would otherwise only surface when the job runs
+    try:
+        variables = undeclared_variables(docx, SandboxedEnvironment())
+    except INVALID_DOCX_ERRORS as error:
+        return f"document template '{key}': {_first_line(error)}"
+    unknown = sorted(variables - DOCUMENT_VARIABLES)
+    if unknown:
+        return f"document template '{key}' uses unknown variable(s): {', '.join(unknown)}"
+    return None
+
+
+def _load_documents(
+    seed_dir: Path, base: Path, definition: PipelineDefinition, problems: list[str]
+) -> dict[str, SeedDocument]:
+    """Load every DOCX a generate_document action names; check it exists and parses."""
+    documents: dict[str, SeedDocument] = {}
+    slug = seed_dir.name
+    for key in _document_template_keys(definition):
+        try:
+            docx = _read_document_file(seed_dir / "documents", base, key)
+        except OSError as error:
+            problems.append(f"{slug}: document template '{key}': {_first_line(error)}")
+            continue
+        if docx is None:
+            problems.append(f"{slug}: generate_document template '{key}' is missing")
+            continue
+        problem = _document_problem(key, docx)
+        # Only fully valid templates are kept
+        if problem is not None:
+            problems.append(f"{slug}: {problem}")
+            continue
+        documents[key] = SeedDocument(key=key, docx=docx)
+    return documents
+
+
 def _load_seed(
     seed_dir: Path, base: Path, role_keys: set[str], problems: list[str]
 ) -> SeedPipeline | None:
@@ -165,11 +240,17 @@ def _load_seed(
         )
     forms = _load_forms(seed_dir, base, slug, problems)
     emails = _load_emails(seed_dir, base, seed_file.definition, problems)
+    documents = _load_documents(seed_dir, base, seed_file.definition, problems)
     problems.extend(
         f"{slug}: {p}" for p in validate_definition(seed_file.definition, set(forms), role_keys)
     )
     return SeedPipeline(
-        slug=slug, name=seed_file.name, definition=seed_file.definition, forms=forms, emails=emails
+        slug=slug,
+        name=seed_file.name,
+        definition=seed_file.definition,
+        forms=forms,
+        emails=emails,
+        documents=documents,
     )
 
 

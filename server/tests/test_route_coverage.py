@@ -87,6 +87,8 @@ def test_routes_are_actually_discovered(app_variant: FastAPI) -> None:
         "/api/candidates",
         "/api/candidates/{candidate_id}",
         "/api/applications",
+        "/api/applications/{application_id}/documents",
+        "/api/documents/{document_id}/download",
         "/api/pipeline-versions/{version_id}",
     } <= paths
 

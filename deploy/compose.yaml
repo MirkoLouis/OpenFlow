@@ -37,6 +37,10 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:?set COOKIE_SECURE in .env}
       LOG_LEVEL: ${LOG_LEVEL:?set LOG_LEVEL in .env}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set ALLOWED_ORIGINS in .env}
+      # Literal: a container path, not a secret (generated PDFs live on the files volume)
+      FILE_STORAGE_DIR: /var/lib/openflow/files
+    volumes:
+      - files:/var/lib/openflow/files
     depends_on:
       db:
         condition: service_healthy
@@ -71,6 +75,10 @@ services:
       # May be empty (no authentication)
       SMTP_USER: ${SMTP_USER?set SMTP_USER in .env (empty for none)}
       SMTP_PASSWORD: ${SMTP_PASSWORD?set SMTP_PASSWORD in .env (empty for none)}
+      # Literal: a container path, not a secret; the worker writes PDFs, the server serves them
+      FILE_STORAGE_DIR: /var/lib/openflow/files
+    volumes:
+      - files:/var/lib/openflow/files
     depends_on:
       # The server container applies migrations before it turns healthy
       server:
@@ -89,3 +97,5 @@ services:
 
 volumes:
   openflow-db:
+  # Generated documents (PDFs), shared by server and worker
+  files:

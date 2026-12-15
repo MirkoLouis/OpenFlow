@@ -15,6 +15,7 @@ import jinja2
 from jinja2.sandbox import SandboxedEnvironment
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from openflow.actions.context import TemplateContext
 from openflow.core import error_catalog
 from openflow.core.cache import OrgCache
 from openflow.core.errors import AppError
@@ -37,28 +38,6 @@ class RenderedEmail:
     subject: str
     html: str
     text: str
-
-
-@dataclass(frozen=True)
-class EmailContext:
-    """The values available to templates as candidate, job, org, stage and application."""
-
-    candidate_full_name: str
-    job_title: str
-    job_department: str | None
-    org_name: str
-    stage_name: str
-    application_id: UUID
-
-    def as_template_variables(self) -> dict[str, dict[str, object]]:
-        """The nested mappings the templates read (candidate.full_name, job.title, ...)."""
-        return {
-            "candidate": {"full_name": self.candidate_full_name},
-            "job": {"title": self.job_title, "department": self.job_department},
-            "org": {"name": self.org_name},
-            "stage": {"name": self.stage_name},
-            "application": {"id": str(self.application_id)},
-        }
 
 
 @dataclass(frozen=True)
@@ -122,7 +101,7 @@ def render_part(part: str, template: jinja2.Template, variables: Mapping[str, ob
         raise template_error(part, template_line(error.__traceback__)) from None
 
 
-def render_compiled(compiled: CompiledEmail, context: EmailContext) -> RenderedEmail:
+def render_compiled(compiled: CompiledEmail, context: TemplateContext) -> RenderedEmail:
     """Render a compiled email with the context."""
     variables = context.as_template_variables()
     subject = render_part("subject", compiled.subject, variables)
@@ -133,7 +112,7 @@ def render_compiled(compiled: CompiledEmail, context: EmailContext) -> RenderedE
     )
 
 
-def render_email(template: Mapping[str, str], context: EmailContext) -> RenderedEmail:
+def render_email(template: Mapping[str, str], context: TemplateContext) -> RenderedEmail:
     """Compile and render a stored template (content jsonb) with the context."""
     return render_compiled(compile_email(template), context)
 

@@ -4,6 +4,7 @@ import asyncio
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
@@ -28,8 +29,16 @@ DUMMY_EMAIL_ENV = {
 }
 
 
+# The worker also requires a storage directory; one per test process is enough (kill-tests
+# never generate documents) and SOFFICE_PATH keeps the default binary name explicit.
+DUMMY_DOCUMENT_ENV = {
+    "FILE_STORAGE_DIR": tempfile.mkdtemp(prefix="openflow-test-files-"),
+    "SOFFICE_PATH": "soffice",
+}
+
+
 def worker_environment(**extra: str) -> dict[str, str]:
-    """A minimal env: PATH, the guarded test DATABASE_URL, a dummy email config and extras."""
+    """A minimal env: PATH, the guarded test DATABASE_URL, dummy email/document configs, extras."""
     env = {"PATH": os.environ.get("PATH", ""), "PYTHONUNBUFFERED": "1"}
     # Pass through only the harmless variables the interpreter may need.
     for name in PASSTHROUGH_ENV:
@@ -37,6 +46,7 @@ def worker_environment(**extra: str) -> dict[str, str]:
             env[name] = os.environ[name]
     env["DATABASE_URL"] = require_test_database(required_env("TEST_DATABASE_URL"))
     env.update(DUMMY_EMAIL_ENV)
+    env.update(DUMMY_DOCUMENT_ENV)
     env.update(extra)
     return env
 

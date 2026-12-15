@@ -1,5 +1,6 @@
 """Pipeline versions: per-org seed install and cached loading of immutable versions."""
 
+import base64
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -97,7 +98,7 @@ def load_valid_seeds(role_keys: set[str]) -> list[SeedPipeline]:
 async def install_seed_pipelines(
     session: AsyncSession, org_id: UUID, actor_id: UUID | None
 ) -> dict[str, UUID]:
-    """Install every shipped seed as a built-in template: version 1, its forms and email templates.
+    """Install every shipped seed as a built-in template: version 1, forms and templates.
 
     The tenant context must already be set to org_id. Definitions are re-validated against
     the org's actual role keys (pipeline.seed_invalid on problems). One audit row is written
@@ -144,6 +145,16 @@ async def install_seed_pipelines(
                 key=email.key,
                 kind="email",
                 content={"subject": email.subject, "html": email.html, "text": email.text},
+            )
+        # Document templates are stored the same way: base64 DOCX bytes pinned to the version.
+        for document in seed.documents.values():
+            await templates_repository.insert_template(
+                session,
+                org_id=org_id,
+                pipeline_version_id=version_id,
+                key=document.key,
+                kind="document",
+                content={"docx_base64": base64.b64encode(document.docx).decode("ascii")},
             )
         await audit.record(
             session,
