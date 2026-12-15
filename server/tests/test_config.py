@@ -108,6 +108,22 @@ def test_demo_tour_rejects_non_local_origins(
     assert "s3cret-sample" not in str(raised.value)
 
 
+def test_demo_tour_requires_at_least_one_origin(demo_environment: pytest.MonkeyPatch) -> None:
+    """An empty ALLOWED_ORIGINS must not pass the "every origin is local" check."""
+    demo_environment.setenv("ALLOWED_ORIGINS", "")
+    demo_environment.setenv("DEMO_TOUR", "true")
+    demo_environment.setenv("DEMO_PASSWORD", "s3cret-sample")
+    with pytest.raises(ValidationError, match="ALLOWED_ORIGINS"):
+        Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
+
+
+def test_empty_origins_still_start_with_the_tour_off(demo_environment: pytest.MonkeyPatch) -> None:
+    """The origin requirement applies only when the tour is on."""
+    demo_environment.setenv("ALLOWED_ORIGINS", "")
+    settings = Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
+    assert settings.allowed_origins == []
+
+
 @pytest.mark.parametrize("password", [None, ""])
 def test_demo_tour_requires_the_password(
     demo_environment: pytest.MonkeyPatch, password: str | None

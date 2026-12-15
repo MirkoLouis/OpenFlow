@@ -30,6 +30,13 @@ export function describeSwitchFailure(caught: unknown, accountLabel: string): Sw
     if (error instanceof SampleDataMissingError) {
         return { message: "The sample data is missing or out of date.", showReset: true };
     }
+    // An API error that is not wrapped came from the first logout: nothing changed.
+    if (error instanceof ApiError && !(caught instanceof SessionLostError)) {
+        return {
+            message: `Switching to ${accountLabel} did not work. You are still signed in as before: try again.`,
+            showReset: false,
+        };
+    }
     const couldNot = `Could not sign in as ${accountLabel}.`;
     if (error instanceof ApiError && error.status === 429) {
         return { message: `${couldNot} Too many attempts: try again later.`, showReset: false };

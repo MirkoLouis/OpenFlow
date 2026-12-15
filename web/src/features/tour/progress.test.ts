@@ -7,6 +7,8 @@ const KEY = "openflow.tour";
 afterEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
+    // Clears the module copy so it cannot leak into the next test.
+    saveProgress(null);
 });
 
 // Stores raw text under the tour key, as a corrupt or old write would.
@@ -84,5 +86,44 @@ describe("progress storage", () => {
             throw new Error("blocked");
         });
         expect(() => saveProgress(null)).not.toThrow();
+    });
+
+    it("keeps the progress in memory when reading and writing storage both throw", () => {
+        vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+            throw new Error("blocked");
+        });
+        vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+            throw new Error("blocked");
+        });
+        const progress = { ...newProgress(IDS), current: 2 };
+        saveProgress(progress);
+        expect(loadProgress()).toEqual(progress);
+    });
+
+    it("keeps the progress in memory when only writing throws (full storage)", () => {
+        vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+            throw new Error("full");
+        });
+        const progress = { ...newProgress(IDS), current: 4 };
+        saveProgress(progress);
+        expect(loadProgress()).toEqual(progress);
+    });
+
+    it("trusts working storage over the memory copy when the entry was removed", () => {
+        saveProgress(newProgress(IDS));
+        localStorage.removeItem(KEY);
+        expect(loadProgress()).toBeNull();
+    });
+
+    it("saving null clears the memory copy as well", () => {
+        vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+            throw new Error("blocked");
+        });
+        vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+            throw new Error("blocked");
+        });
+        saveProgress(newProgress(IDS));
+        saveProgress(null);
+        expect(loadProgress()).toBeNull();
     });
 });

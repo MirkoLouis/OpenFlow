@@ -60,6 +60,8 @@ const loginCalls = (world: World) => world.calls.filter((call) => call === "POST
 
 beforeEach(() => {
     localStorage.clear();
+    // Clears the in-memory copy of the progress so it cannot leak between tests.
+    saveProgress(null);
 });
 
 afterEach(() => {
@@ -335,6 +337,31 @@ const RATE_LIMITED = {
     body: { error: { code: "auth.too_many_attempts", message: "x", details: null } },
 };
 
+describe("TourPanel with blocked storage", () => {
+    it("keeps the step across a user switch, which remounts the panel", async () => {
+        worldAs("recruiter");
+        vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+            throw new Error("blocked");
+        });
+        vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+            throw new Error("blocked");
+        });
+        try {
+            startedAt(4);
+            renderShell();
+            await userEvent
+                .setup()
+                .click(await screen.findByRole("button", { name: "Continue as Evaluator" }));
+            expect(
+                await screen.findByRole("heading", { name: "Fill in an evaluation" }),
+            ).toBeInTheDocument();
+            expect(screen.queryByRole("button", { name: "Start the tour" })).not.toBeInTheDocument();
+        } finally {
+            vi.restoreAllMocks();
+        }
+    });
+});
+
 describe("TourPanel failed switch", () => {
     it.each([
         ["a 401", { loginReply: EVALUATOR_REFUSED }, "Could not sign in as Evaluator"],
@@ -401,9 +428,10 @@ describe("TourPanel failed switch", () => {
         await userEvent
             .setup()
             .click(await screen.findByRole("button", { name: "Continue as Evaluator" }));
-        expect(await screen.findByRole("alert")).toHaveTextContent(
-            "Could not sign in as Evaluator",
-        );
+        const alert = await screen.findByRole("alert");
+        expect(alert).toHaveTextContent("Switching to Evaluator did not work");
+        expect(alert).toHaveTextContent("still signed in as before");
+        expect(alert).not.toHaveTextContent("reset");
         expect(router.state.location.pathname).toBe("/jobs");
         expect(queryClient.getQueryData(["me"])).toMatchObject({ roles: ["recruiter"] });
         expect(world.user).toEqual({ login: "recruiter", org: "demo-a" });

@@ -33,21 +33,36 @@ export function newProgress(ids: SampleIds): TourProgress {
     return { version: 1, ids, current: 0, done: [], collapsed: false };
 }
 
-// Reads the saved progress; null when absent, corrupt or when storage is blocked.
+// Last progress passed to saveProgress, for when storage cannot be trusted (a remount of the
+// panel would otherwise lose it). Working storage stays the source of truth.
+let lastSaved: TourProgress | null = null;
+let lastSaveFailed = false;
+
+// Reads the saved progress; null when absent or corrupt. Blocked storage falls back to the copy.
 export function loadProgress(): TourProgress | null {
+    // The last write did not reach storage: the copy is newer than whatever is stored.
+    if (lastSaveFailed) return lastSaved;
+    let stored: string | null;
     try {
-        const stored = localStorage.getItem(STORAGE_KEY);
-        if (stored === null) return null;
+        stored = localStorage.getItem(STORAGE_KEY);
+    } catch {
+        // Reading is blocked: the copy is all there is.
+        return lastSaved;
+    }
+    if (stored === null) return null;
+    try {
         const parsed = progressSchema.safeParse(JSON.parse(stored));
         return parsed.success ? parsed.data : null;
     } catch {
-        // Blocked storage or text that is not JSON: the tour starts fresh.
+        // Text that is not JSON: the tour starts fresh.
         return null;
     }
 }
 
 // Saves the progress, or removes it for null; never throws, because the tour must not break the app.
 export function saveProgress(progress: TourProgress | null): void {
+    lastSaved = progress;
+    lastSaveFailed = false;
     try {
         if (progress === null) {
             localStorage.removeItem(STORAGE_KEY);
@@ -55,6 +70,7 @@ export function saveProgress(progress: TourProgress | null): void {
         }
         localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
     } catch {
-        // Full or blocked storage: progress lasts only until the page closes.
+        // Full or blocked storage: the copy keeps the progress until the page closes.
+        lastSaveFailed = progress !== null;
     }
 }

@@ -72,6 +72,9 @@ class Settings(BaseSettings):
         # The tour is off: DEMO_PASSWORD alone (used by seeding) is harmless.
         if not self.demo_tour:
             return self
+        # An empty list would pass the "every origin is local" check trivially.
+        if not self.allowed_origins:
+            raise ValueError("DEMO_TOUR requires at least one ALLOWED_ORIGINS entry")
         remote = [origin for origin in self.allowed_origins if not is_local_origin(origin)]
         if remote:
             raise ValueError(
