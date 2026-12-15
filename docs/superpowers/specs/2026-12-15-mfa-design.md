@@ -1,7 +1,8 @@
 # Multi-factor sign-in: design
 
 Date: 2026-12-15
-Status: approved by the owner on 2026-12-15
+Status: approved by the owner on 2026-12-15; "Organization's choice" added
+after PR 1 merged and not approved yet
 
 First of three pieces of the security phase. Separation of duties and
 just-in-time access follow, each with its own design.
@@ -109,6 +110,46 @@ Email + password ─┬─ has MFA ───────────► code pag
 everyone: whether MFA is on, how many recovery codes are left, and the
 actions turn on, replace the authenticator, create new recovery codes and
 turn off. The last is missing, with the reason, for users who must use MFA.
+
+## Organization's choice
+
+OpenFlow is a template: its admins build their own hiring process, so they
+also decide whether MFA is required. The owner asked for this after trying
+PR 1. It replaces the fixed requirement for real installations.
+
+```
+ Should privileged users need a second factor?
+ ┌──────────────────────────────────────────────────────────┐
+ │ Owners, HR admins and recruiters can change access or    │
+ │ export personal data.                                    │
+ │ ( ) Require a code from an authenticator app             │
+ │     A stolen password alone does not open these accounts │
+ │ ( ) Do not require it                                    │
+ │     Anyone can still turn it on for their own account    │
+ │ [ Save ]        You can change this later.               │
+ └──────────────────────────────────────────────────────────┘
+```
+
+- **A new organization has no answer yet.** Whoever holds `org.settings` (of
+  the presets, only the Owner) is asked at the first sign-in, before anything
+  else in the app. Neither answer is preselected. Until then nobody is
+  required to use MFA.
+- **Existing organizations stay on "required"** until someone changes it.
+- The answer can be changed later on an organization security page with the
+  same permission. The check on every request reads it, so a change applies
+  from the next request.
+- **Turning it off later** asks for the password, and for a code if the
+  person has an authenticator. Authenticators stay as they are: whoever has
+  one is still asked for a code until they turn it off themselves.
+- **Choosing "require"** needs an authenticator on one's own account first,
+  so that nobody signs themselves out by saving.
+- Every change is audited, and everyone who holds a listed permission is
+  notified.
+- `MFA_REQUIRED=false` still turns the requirement off for a whole local
+  installation. With true, the organization's answer counts.
+- **Trade-off:** "privileged roles require MFA" becomes a choice with a
+  recommendation. Where the answer is no, a stolen password is enough again.
+- Choosing it per role is left to the role editor in phase 4.
 
 ## Rules
 
@@ -230,7 +271,11 @@ entries in `tests/test_rls.py`:
 | `mfa_credentials` | One per user: encrypted secret, last accepted time step, wrong guesses, locked until |
 | `mfa_recovery_codes` | Code hash, user, when used |
 
-`sessions` gains the time of the second factor (empty without one). A
+`sessions` gains the time of the second factor (empty without one). For the
+account page it also gains the not yet confirmed secret (encrypted), its
+expiry and whether it replaces an authenticator: a change belongs to the
+session that proved the password, and ends with it. `orgs` gains the answer
+about the requirement, empty until someone gives it. A
 challenge is found before the organization is known, so that lookup is a
 SECURITY DEFINER function owned by `openflow_auth`, like the one for
 sessions.
@@ -261,12 +306,15 @@ sessions.
 
 ## Delivery
 
-Two PRs, each usable alone:
+Three PRs, each usable alone:
 
 1. **Sign-in:** tables, setup and code steps at login, recovery codes, the
    requirement, the two commands, settings for deploy, dev and demo, tour
    message, ADR 0015.
 2. **Account security page:** turn on, replace, new recovery codes, turn off.
+3. **Organization's choice:** the question at the first sign-in, the setting,
+   the notification. It comes after the page, because turning the requirement
+   off leaves people with an authenticator that only the page can remove.
 
 Between the two, optional users cannot turn MFA on yet, and a lost phone is
 handled with a recovery code or the reset command.
