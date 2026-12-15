@@ -47,6 +47,7 @@ def test_context_variables_exclude_email() -> None:
         stage_name="Screening",
         application_id=UUID("00000000-0000-7000-8000-000000000001"),
         pipeline_version_id=UUID("00000000-0000-7000-8000-000000000002"),
+        job_id=UUID("00000000-0000-7000-8000-000000000003"),
     )
     variables = context.as_template_variables()
     assert variables["candidate"] == {"full_name": "Ada Lovelace"}

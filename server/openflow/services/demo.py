@@ -18,7 +18,7 @@ from openflow.schemas.applications import ApplicationCreate
 from openflow.schemas.candidates import CandidateCreate
 from openflow.schemas.jobs import JobCreate, JobUpdate
 from openflow.schemas.submissions import SubmissionCreate
-from openflow.services import applications, candidates, jobs, moves, submissions
+from openflow.services import applications, candidates, jobs, moves, recipients, submissions
 from openflow.services.demo_data import (
     DEMO_ORG_SLUGS,
     DEMO_PIPELINES,
@@ -86,6 +86,7 @@ async def create_demo_users(
             session, org_id=org_id, user_id=user_id, role_id=role_ids[role_key]
         )
         users[role_key] = user_id
+    recipients.invalidate(org_id)
     return users
 
 

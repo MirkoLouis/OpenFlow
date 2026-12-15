@@ -33,6 +33,7 @@ def make_context(**overrides: object) -> TemplateContext:
         "stage_name": "Screening",
         "application_id": UUID("00000000-0000-7000-8000-000000000001"),
         "pipeline_version_id": UUID("00000000-0000-7000-8000-000000000002"),
+        "job_id": UUID("00000000-0000-7000-8000-000000000003"),
     }
     fields.update(overrides)
     return TemplateContext(**fields)  # type: ignore[arg-type]

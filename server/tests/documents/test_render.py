@@ -33,6 +33,7 @@ CONTEXT = TemplateContext(
     stage_name="Appointment",
     application_id=UUID("00000000-0000-7000-8000-000000000001"),
     pipeline_version_id=VERSION_ID,
+    job_id=UUID("00000000-0000-7000-8000-000000000003"),
 )
 ISSUED_ON = date(2026, 12, 11)
 

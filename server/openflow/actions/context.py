@@ -28,6 +28,8 @@ class TemplateContext:
     stage_name: str
     application_id: UUID
     pipeline_version_id: UUID
+    # The posting, for links into the app; not a template variable.
+    job_id: UUID
 
     def as_template_variables(self) -> dict[str, dict[str, object]]:
         """The nested mappings the templates read; the email address is deliberately absent."""
@@ -76,4 +78,5 @@ async def load_template_context(session: AsyncSession, ctx: JobContext) -> Templ
         stage_name=stage_name,
         application_id=ctx.application_id,
         pipeline_version_id=subject.pipeline_version_id,
+        job_id=subject.job_id,
     )
