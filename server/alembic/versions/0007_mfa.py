@@ -66,8 +66,6 @@ CREATE_TABLES = [
 ]
 
 # The UNIQUE (org_id, user_id ...) constraints lead with the FK columns, so every FK is indexed.
-# Serves the cleanup of expired challenges.
-CREATE_INDEXES = ["CREATE INDEX ix_login_challenges_expires_at ON login_challenges (expires_at)"]
 
 NEW_SESSION_FUNCTION = """
     CREATE FUNCTION auth_resolve_session(p_token_hash bytea)
@@ -147,7 +145,6 @@ def upgrade() -> None:
     """Add the MFA tables and the verified-session column, then swap the auth functions."""
     op.execute("ALTER TABLE sessions ADD COLUMN mfa_verified_at timestamptz")
     run_all(CREATE_TABLES)
-    run_all(CREATE_INDEXES)
     # Every new table gets the standard org_isolation policy.
     for table in NEW_TABLES:
         run_all(rls_statements(table))

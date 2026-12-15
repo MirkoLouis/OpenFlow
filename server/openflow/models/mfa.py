@@ -7,7 +7,6 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKeyConstraint,
-    Index,
     UniqueConstraint,
     text,
 )
@@ -28,7 +27,6 @@ class LoginChallenge(Base):
         ),
         UniqueConstraint("org_id", "user_id"),
         ForeignKeyConstraint(["org_id", "user_id"], ["users.org_id", "users.id"]),
-        Index("ix_login_challenges_expires_at", "expires_at"),
     )
 
     id: Mapped[UUID] = uuid_primary_key()
