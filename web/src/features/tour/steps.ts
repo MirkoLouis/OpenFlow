@@ -40,10 +40,17 @@ export interface TourFacts {
     notifications?: NotificationItem[];
 }
 
+// The signed-in sample user a step is done as.
+export interface StepAccount {
+    login: SampleLogin;
+    org: "demo-a" | "demo-b";
+    label: string;
+}
+
 export interface TourStep {
     id: string;
     title: string;
-    account: { login: SampleLogin; org: "demo-a" | "demo-b"; label: string };
+    account: StepAccount;
     instruction: string;
     why: string;
     doneText: string;
@@ -78,11 +85,15 @@ function matchesSegment(path: string, prefix: string, suffix: string): boolean {
 // A notification about Yuki Tanaka's application.
 const isYukiNotification = (item: NotificationItem) => item.title.startsWith(YUKI_NAME);
 
+const RECRUITER: StepAccount = { login: "recruiter", org: "demo-a", label: "Recruiter" };
+const HR_ADMIN: StepAccount = { login: "hr_admin", org: "demo-a", label: "HR admin" };
+const EVALUATOR: StepAccount = { login: "evaluator", org: "demo-a", label: "Evaluator" };
+
 export const TOUR_STEPS: readonly TourStep[] = [
     {
         id: "board",
         title: "Open a job board",
-        account: { login: "recruiter", org: "demo-a", label: "Recruiter" },
+        account: RECRUITER,
         instruction: `Open the job "${DEPED_JOB_TITLE}". Its board shows every applicant in the stage they are in.`,
         why: "A job is a posting you hire for. The board is where you see who is in which stage.",
         doneText:
@@ -96,7 +107,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     {
         id: "move",
         title: "Move an applicant",
-        account: { login: "recruiter", org: "demo-a", label: "Recruiter" },
+        account: RECRUITER,
         instruction: `Open ${MARIA_NAME} and click "${STAGE_INITIAL_EVALUATION}" under Move.`,
         why: "Moving someone to the next stage is the main daily action. Every move is saved in their history.",
         doneText: `${MARIA_NAME} is no longer in Applied. The move is saved in their history.`,
@@ -108,7 +119,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     {
         id: "email",
         title: "See the email",
-        account: { login: "recruiter", org: "demo-a", label: "Recruiter" },
+        account: RECRUITER,
         instruction: `Click "Open the inbox" below to see the email that ${MARIA_NAME} received.`,
         why: "OpenFlow emails applicants for you. The demo keeps these emails in a local inbox, so none leave your computer. One in three sends fails at first and is retried, so the email may take a moment.",
         doneText: "You opened the inbox. That is where the demo collects every email it sends.",
@@ -118,7 +129,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     {
         id: "gate",
         title: "Meet a gate",
-        account: { login: "hr_admin", org: "demo-a", label: "HR admin" },
+        account: HR_ADMIN,
         instruction: `Open ${MARIA_NAME} and try to move them to "${STAGE_ASSESSMENT}". If they are still in Applied, move them to "${STAGE_INITIAL_EVALUATION}" first.`,
         why: "A gate is a rule a stage must meet before an applicant can leave it. Here, the evaluation must be done first.",
         doneText:
@@ -134,9 +145,9 @@ export const TOUR_STEPS: readonly TourStep[] = [
     {
         id: "form",
         title: "Fill in an evaluation",
-        account: { login: "evaluator", org: "demo-a", label: "Evaluator" },
-        instruction: `Open ${MARIA_NAME}. Set every criterion to QUALIFIED and click Save.`,
-        why: "People on the job's team score applicants with a form. Evaluators, hiring managers and HR admins can do this. The saved form is what the gate checks.",
+        account: EVALUATOR,
+        instruction: `Open ${MARIA_NAME}. Set every criterion to QUALIFIED and click Save. The form shows only while she is in "${STAGE_INITIAL_EVALUATION}". If there is no form, she is still in Applied, so go back to step 2.`,
+        why: "Evaluators and hiring managers score applicants for the jobs whose team they are on. HR admins can score for every job. The saved form is what the gate checks.",
         doneText:
             "Saved evaluations are what the gate checks. The gate opens only when every criterion is marked QUALIFIED.",
         path: (ids) => applicationPath(ids.jobId, ids.mariaId),
@@ -150,7 +161,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     {
         id: "history",
         title: "Pass the gate and read the history",
-        account: { login: "hr_admin", org: "demo-a", label: "HR admin" },
+        account: HR_ADMIN,
         instruction: `Move ${MARIA_NAME} to "${STAGE_ASSESSMENT}", then read the History section. If the gate still refuses because a criterion was not marked QUALIFIED, use "Override with reason". The history records the override.`,
         why: "The history shows who moved an applicant, when and why. Nothing is removed from it.",
         doneText:
@@ -182,7 +193,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     {
         id: "notification",
         title: "Read a notification",
-        account: { login: "evaluator", org: "demo-a", label: "Evaluator" },
+        account: EVALUATOR,
         instruction: `Click the bell at the top. Open the notification about ${YUKI_NAME}.`,
         why: "People are told when something needs them. The bell shows what is new, and opening one marks it as read.",
         doneText: "The notification is marked as read.",
@@ -197,7 +208,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     {
         id: "operations",
         title: "Check the background work",
-        account: { login: "hr_admin", org: "demo-a", label: "HR admin" },
+        account: HR_ADMIN,
         instruction:
             'On the Operations page, click the "+" next to a job to see its attempts. Look for a job with more than one attempt. There may be none in this run, so any job will do.',
         why: "Emails and documents are made by a background worker. A failed job is tried again, and each try is listed here.",

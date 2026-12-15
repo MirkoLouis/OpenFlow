@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../lib/apiClient";
+import type { QuerySwitches } from "../../lib/queryOptions";
 import { boardQueryKey } from "../board/queries";
 import { documentsQueryKey } from "../documents/queries";
 import type { Job } from "../jobs/queries";
@@ -73,19 +74,23 @@ export const submissionsQueryKey = (applicationId: string) =>
     ["submissions", applicationId] as const;
 
 // One application with history, allowed moves and the current stage form.
-export function useApplication(applicationId: string) {
+export function useApplication(applicationId: string, switches: QuerySwitches = {}) {
     return useQuery({
         queryKey: applicationQueryKey(applicationId),
         queryFn: () => apiClient.get<ApplicationDetail>(`/api/applications/${applicationId}`),
+        enabled: switches.enabled ?? true,
+        refetchInterval: switches.refetchInterval,
     });
 }
 
 // The submissions the current user may see for the application.
-export function useSubmissions(applicationId: string) {
+export function useSubmissions(applicationId: string, switches: QuerySwitches = {}) {
     return useQuery({
         queryKey: submissionsQueryKey(applicationId),
         queryFn: () =>
             apiClient.get<Submission[]>(`/api/applications/${applicationId}/submissions`),
+        enabled: switches.enabled ?? true,
+        refetchInterval: switches.refetchInterval,
     });
 }
 

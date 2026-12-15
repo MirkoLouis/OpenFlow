@@ -100,6 +100,22 @@ describe("TOUR_STEPS", () => {
         }
     });
 
+    it("tells a visitor without a form to go back to step 2", () => {
+        expect(step("form").instruction).toContain("If there is no form");
+        expect(step("form").instruction).toContain("go back to step 2");
+    });
+
+    it("says the form is open to team members and to HR admins for every job", () => {
+        expect(step("form").why).toContain("whose team they are on");
+        expect(step("form").why).toContain("HR admins can score for every job");
+    });
+
+    it("shares one account object between steps of the same user", () => {
+        expect(step("move").account).toBe(step("board").account);
+        expect(step("history").account).toBe(step("gate").account);
+        expect(step("notification").account).toBe(step("form").account);
+    });
+
     it.each([
         ["board", "recruiter", "demo-a", "/jobs"],
         ["move", "recruiter", "demo-a", `/jobs/job-1/applications/maria-1`],

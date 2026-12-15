@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "../../lib/apiClient";
+import type { QuerySwitches } from "../../lib/queryOptions";
 
 // Mirrors server JobOut (server/openflow/schemas/jobs.py).
 export interface Job {
@@ -19,9 +20,11 @@ export interface Job {
 export const JOBS_QUERY_KEY = ["jobs"] as const;
 
 // Jobs visible to the current user.
-export function useJobs() {
+export function useJobs(switches: QuerySwitches = {}) {
     return useQuery({
         queryKey: JOBS_QUERY_KEY,
         queryFn: () => apiClient.get<Job[]>("/api/jobs"),
+        enabled: switches.enabled ?? true,
+        refetchInterval: switches.refetchInterval,
     });
 }

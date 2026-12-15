@@ -6,7 +6,8 @@ import { describe, expect, it, vi } from "vitest";
 import { apiClient } from "../../lib/apiClient";
 import { renderWithProviders } from "../../test/renderWithProviders";
 import { useMe } from "./useMe";
-import { useSwitchUser } from "./useSwitchUser";
+import { createQueryClient } from "../../lib/queryClient";
+import { forgetSession, useSwitchUser } from "./useSwitchUser";
 
 // A scripted answer, or a promise of one that the test settles later (a slow request).
 type Reply = { status: number; body?: unknown };
@@ -260,5 +261,20 @@ describe("useSwitchUser", () => {
         await userEvent.setup().click(screen.getByRole("button", { name: "Switch" }));
         await waitFor(() => expect(outcome).toMatchObject({ message: "no seed" }));
         expect(router.state.location.pathname).toBe("/");
+    });
+});
+
+describe("forgetSession", () => {
+    it("keeps a query marked keepAcrossSessions and forgets the others", async () => {
+        const client = createQueryClient();
+        await client.prefetchQuery({
+            queryKey: ["about-the-app"],
+            queryFn: () => "kept",
+            meta: { keepAcrossSessions: true },
+        });
+        await client.prefetchQuery({ queryKey: ["about-the-user"], queryFn: () => "gone" });
+        forgetSession(client);
+        expect(client.getQueryData(["about-the-app"])).toBe("kept");
+        expect(client.getQueryData(["about-the-user"])).toBeUndefined();
     });
 });

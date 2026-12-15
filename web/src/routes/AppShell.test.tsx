@@ -82,6 +82,30 @@ describe("AppShell", () => {
         expect(screen.queryByRole("link", { name: "Operations" })).not.toBeInTheDocument();
     });
 
+    it("shows no tour panel when /api/demo answers 404", async () => {
+        const spy = mockShell();
+        renderShell();
+        await screen.findByText("Acme");
+        await waitFor(() => expect(spy).toHaveBeenCalledWith("/api/demo", expect.anything()));
+        expect(screen.queryByRole("region", { name: "Guided tour" })).not.toBeInTheDocument();
+    });
+
+    it("shows the tour panel before the page content when /api/demo answers", async () => {
+        mockFetchRoutes({
+            "GET /api/auth/me": { status: 200, body: meBody },
+            "GET /api/notifications": noNotifications,
+            "GET /api/demo": { status: 200, body: { password: "pw", inbox_url: "http://x.test" } },
+        });
+        renderShell();
+        const region = await screen.findByRole("region", { name: "Guided tour" });
+        const main = screen.getByRole("main");
+        // The panel comes first in document order, so it sits left of (or above) the content.
+        expect(
+            region.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        expect(region.contains(main)).toBe(false);
+    });
+
     it("logout posts, clears the session and goes to /login", async () => {
         const spy = mockShell();
         const { router, queryClient } = renderShell();

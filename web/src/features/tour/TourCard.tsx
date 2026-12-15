@@ -1,0 +1,61 @@
+import { useState } from "react";
+import { DevQuickLogin } from "../auth/DevQuickLogin";
+import { useSwitchUser } from "../auth/useSwitchUser";
+import type { DemoInfo } from "./demoInfo";
+import { saveProgress } from "./progress";
+import { beginTour } from "./startTour";
+import { TourAlert } from "./TourAlert";
+import { describeSwitchFailure, type SwitchFailure } from "./switchFailure";
+import { TOUR_STEPS } from "./steps";
+import { PRIMARY_BUTTON } from "./tourStyles";
+
+interface TourCardProps {
+    demo: DemoInfo;
+    onPick: (email: string, password: string) => void;
+}
+
+// Login-page invitation to the tour, with the sample accounts below it for exploring freely.
+export function TourCard({ demo, onPick }: TourCardProps) {
+    const switchUser = useSwitchUser();
+    const [isStarting, setIsStarting] = useState(false);
+    const [failure, setFailure] = useState<SwitchFailure | null>(null);
+
+    // Signs in as the recruiter and opens the jobs page; a failure stays on the card as a message.
+    const start = async () => {
+        if (isStarting) return;
+        setIsStarting(true);
+        setFailure(null);
+        try {
+            await beginTour(switchUser, demo.password, saveProgress);
+        } catch (error) {
+            setFailure(describeSwitchFailure(error, "Recruiter"));
+            setIsStarting(false);
+        }
+    };
+
+    return (
+        <>
+            <section
+                aria-label="Guided tour"
+                className="w-full max-w-sm space-y-3 rounded-lg bg-white p-6 shadow"
+            >
+                <h2 className="text-lg font-semibold text-slate-900">New here? Take the tour</h2>
+                <p className="text-sm text-slate-700">
+                    Do the work of a hiring team yourself: move applicants, meet a gate, fill in an
+                    evaluation and more. About {TOUR_STEPS.length} steps, each one checked as you do
+                    it.
+                </p>
+                {failure && <TourAlert failure={failure} />}
+                <button
+                    type="button"
+                    onClick={() => void start()}
+                    disabled={isStarting}
+                    className={`${PRIMARY_BUTTON} w-full py-2`}
+                >
+                    Start the tour
+                </button>
+            </section>
+            <DevQuickLogin title="Sample accounts" password={demo.password} onPick={onPick} />
+        </>
+    );
+}

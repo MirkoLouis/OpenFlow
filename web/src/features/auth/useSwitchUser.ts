@@ -1,4 +1,4 @@
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { ME_QUERY_KEY, login, logout, type Me } from "./authApi";
 
@@ -6,9 +6,16 @@ import { ME_QUERY_KEY, login, logout, type Me } from "./authApi";
 // go; the rest (me included) are silently cancelled and emptied, so mounted observers never
 // show or re-create the old user's data.
 export function forgetSession(queryClient: QueryClient): void {
-    queryClient.removeQueries({ type: "inactive" });
+    queryClient.removeQueries({ type: "inactive", predicate: (query) => !survivesSession(query) });
     // Per-query reset, not resetQueries, which would refetch the active ones.
-    for (const query of queryClient.getQueryCache().getAll()) query.reset();
+    for (const query of queryClient.getQueryCache().getAll()) {
+        if (!survivesSession(query)) query.reset();
+    }
+}
+
+// Queries about the app and not the user (meta.keepAcrossSessions) outlive a session change.
+function survivesSession(query: Query): boolean {
+    return query.meta?.keepAcrossSessions === true;
 }
 
 // Begins a session in the cache: forgets the old user, sets the new me and refetches what is mounted.

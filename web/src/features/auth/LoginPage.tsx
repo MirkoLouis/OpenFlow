@@ -9,6 +9,8 @@ import { login } from "./authApi";
 import { DevQuickLogin } from "./DevQuickLogin";
 import { resolveNextPath } from "./nextPath";
 import { startSession } from "./useSwitchUser";
+import { useDemoInfo } from "../tour/demoInfo";
+import { TourCard } from "../tour/TourCard";
 
 const loginFormSchema = z.object({
     email: z.string().trim().pipe(z.email("Enter a valid email address.")),
@@ -34,6 +36,8 @@ export function LoginPage() {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const [searchParams] = useSearchParams();
+    // Null unless the server runs the demo tour (the normal case is no tour).
+    const demo = useDemoInfo();
     const {
         register,
         handleSubmit,
@@ -118,8 +122,10 @@ export function LoginPage() {
                     {loginMutation.isPending ? "Signing in..." : "Sign in"}
                 </button>
             </form>
+            {/* The tour card brings its own sample accounts, so there is never a double set. */}
+            {demo && <TourCard demo={demo} onPick={fillCredentials} />}
             {/* Vite replaces DEV with false in builds, so this is dropped from demo and production. */}
-            {import.meta.env.DEV && (
+            {!demo && import.meta.env.DEV && (
                 <DevQuickLogin
                     password={import.meta.env.VITE_DEMO_PASSWORD}
                     onPick={fillCredentials}

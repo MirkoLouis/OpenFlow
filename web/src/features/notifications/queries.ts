@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../lib/apiClient";
+import type { QuerySwitches } from "../../lib/queryOptions";
 
 // Mirrors server NotificationOut; link is an app route.
 export interface NotificationItem {
@@ -22,11 +23,12 @@ const NOTIFICATIONS_KEY = ["notifications"] as const;
 const REFETCH_INTERVAL_MS = 30_000;
 
 // The caller's notifications, polled because the worker creates them in the background.
-export function useNotifications() {
+export function useNotifications(switches: QuerySwitches = {}) {
     return useQuery({
         queryKey: NOTIFICATIONS_KEY,
         queryFn: () => apiClient.get<NotificationList>("/api/notifications"),
-        refetchInterval: REFETCH_INTERVAL_MS,
+        enabled: switches.enabled ?? true,
+        refetchInterval: switches.refetchInterval ?? REFETCH_INTERVAL_MS,
         // "always": the default staleTime would skip a focus within 30 seconds of the last fetch.
         refetchOnWindowFocus: "always",
     });

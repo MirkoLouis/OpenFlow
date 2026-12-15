@@ -4,12 +4,16 @@ import { logout } from "../features/auth/authApi";
 import { forgetSession } from "../features/auth/useSwitchUser";
 import { useMe } from "../features/auth/useMe";
 import { NotificationBell } from "../features/notifications/NotificationBell";
+import { useDemoInfo } from "../features/tour/demoInfo";
+import { TourPanel } from "../features/tour/TourPanel";
 
 // Authenticated layout: header with org, user, roles and logout; child routes render in the Outlet.
 export function AppShell() {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const { data: me } = useMe();
+    // Null unless the server runs the demo tour (the normal case is no tour).
+    const demo = useDemoInfo();
 
     const logoutMutation = useMutation({
         mutationFn: logout,
@@ -54,9 +58,13 @@ export function AppShell() {
                     Logout failed. Please try again.
                 </p>
             )}
-            <main className="p-6">
-                <Outlet />
-            </main>
+            {/* The tour panel sits left of the content, or above it below Tailwind's lg. */}
+            <div className="flex flex-col lg:flex-row">
+                {demo && <TourPanel key={me.user.id} demo={demo} />}
+                <main className="min-w-0 flex-1 p-6">
+                    <Outlet />
+                </main>
+            </div>
         </div>
     );
 }
