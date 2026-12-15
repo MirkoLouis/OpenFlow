@@ -51,6 +51,7 @@ nix flake check                          # builds and runs the 5 checks (pytest,
 ```
 
 Flake check results are cached, so an unchanged rerun may print "running 0 flake checks".
+CI (`.github/workflows/ci.yml`) runs `nix flake check` on every pull request and on pushes to `main`.
 
 ## Background worker
 

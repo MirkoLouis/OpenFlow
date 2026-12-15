@@ -27,7 +27,7 @@ code is held to the same security and quality standards as hand-written code.
   the pull request opens.
 - Automated checks: `pytest` (including row-level-security isolation tests
   against a real PostgreSQL), `ruff`, `pyright`, `vitest`, `tsc`, `eslint`,
-  and `nix flake check`.
+  and `nix flake check`, which CI runs on every pull request.
 - Decisions made during implementation are recorded as ADRs in
   `docs/decisions/`. Mistakes caught in review are listed in each phase's
   retro note there.

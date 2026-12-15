@@ -1,0 +1,35 @@
+# Runs every flake check (ruff, pyright, pytest, web-lint, web-test) on pull requests and main.
+# The checks live in nix/packaging.nix: one added there runs here without touching this file.
+name: CI
+
+on:
+    pull_request:
+    push:
+        branches: [main]
+
+permissions:
+    contents: read
+
+# A new push to a pull request cancels its outdated run; runs on main are never cancelled midway
+concurrency:
+    group: ci-${{ github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+    # Branch protection refers to this job by name: keep it stable
+    checks:
+        name: checks
+        runs-on: ubuntu-24.04
+        timeout-minutes: 45
+        steps:
+            # Actions are pinned to commit SHAs because tags can be moved
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+            # --keep-going reports every failing check, not only the first; --max-jobs 1 keeps
+            # other checks from competing for CPU with the timing-sensitive worker tests
+            - name: Run flake checks
+              run: nix flake check --keep-going --print-build-logs --max-jobs 1
