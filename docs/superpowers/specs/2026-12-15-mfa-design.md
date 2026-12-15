@@ -1,7 +1,7 @@
 # Multi-factor sign-in: design
 
 Date: 2026-12-15
-Status: draft, waiting for the owner's approval
+Status: approved by the owner on 2026-12-15
 
 First of three pieces of the security phase. Separation of duties and
 just-in-time access follow, each with its own design.
