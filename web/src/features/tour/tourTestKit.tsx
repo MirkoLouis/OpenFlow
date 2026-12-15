@@ -108,7 +108,7 @@ async function answer(world: World, method: string, path: string, body: unknown)
         const sample = parseSample(String((body as { email: string }).email));
         if (!sample) return { status: 401, body: errorBody("auth.invalid_credentials") };
         world.user = sample;
-        return ok(meBodyFor(sample.login, sample.org));
+        return ok({ status: "signed_in", me: meBodyFor(sample.login, sample.org) });
     }
     if (!world.user) return { status: 401 };
     return answerData(world, method, path);

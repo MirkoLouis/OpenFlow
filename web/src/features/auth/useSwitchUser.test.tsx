@@ -7,7 +7,13 @@ import { apiClient } from "../../lib/apiClient";
 import { renderWithProviders } from "../../test/renderWithProviders";
 import { useMe } from "./useMe";
 import { createQueryClient } from "../../lib/queryClient";
-import { SessionLostError, forgetSession, startSession, useSwitchUser } from "./useSwitchUser";
+import {
+    SecondFactorNeededError,
+    SessionLostError,
+    forgetSession,
+    startSession,
+    useSwitchUser,
+} from "./useSwitchUser";
 
 // A scripted answer, or a promise of one that the test settles later (a slow request).
 type Reply = { status: number; body?: unknown };
@@ -60,7 +66,7 @@ function meBody(name: string) {
 function routes(overrides: Record<string, Scripted[]> = {}): Record<string, Scripted[]> {
     return {
         "POST /api/auth/logout": [{ status: 204 }],
-        "POST /api/auth/login": [{ status: 200, body: meBody("New") }],
+        "POST /api/auth/login": [{ status: 200, body: { status: "signed_in", me: meBody("New") } }],
         "GET /api/auth/me": [
             { status: 200, body: meBody("Old") },
             { status: 200, body: meBody("New") },
@@ -209,6 +215,31 @@ describe("useSwitchUser", () => {
         expect(queryClient.getQueryData(["me"])).toMatchObject({ user: { display_name: "New" } });
         expect(router.state.location.pathname).toBe("/target");
     });
+
+    it.each([
+        ["mfa_code", { status: "mfa_code" }],
+        ["mfa_setup", { status: "mfa_setup", secret: "S", qr_data_uri: "data:image/svg+xml;x" }],
+    ])(
+        "a %s answer rejects with a SessionLostError caused by SecondFactorNeededError",
+        async (_name, body) => {
+            scriptFetch(routes({ "POST /api/auth/login": [{ status: 200, body }] }));
+            const outcome: { error?: unknown } = {};
+            renderWithProviders(
+                [
+                    {
+                        path: "/",
+                        element: <Switcher onResult={(error) => (outcome.error = error)} />,
+                    },
+                ],
+                "/",
+            );
+            await userEvent.setup().click(screen.getByRole("button", { name: "Switch" }));
+            await waitFor(() => expect(outcome.error).toBeInstanceOf(SessionLostError));
+            expect((outcome.error as SessionLostError).cause).toBeInstanceOf(
+                SecondFactorNeededError,
+            );
+        },
+    );
 
     it("rejects and stays put when login answers 401", async () => {
         scriptFetch(

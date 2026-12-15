@@ -16,9 +16,7 @@ export const ME_QUERY_KEY = ["me"] as const;
 
 // Parses a /me style payload, turning a shape mismatch into an ApiError.
 function parseMe(payload: unknown): Me {
-    const parsed = meSchema.safeParse(payload);
-    if (parsed.success) return parsed.data;
-    throw new ApiError(200, ERROR_CODES.unknown, "Unexpected response from the server.");
+    return parseWith(meSchema, payload);
 }
 
 // Loads the current user; a 401 means nobody is logged in, reported as null.
@@ -31,9 +29,47 @@ export async function fetchMe(): Promise<Me | null> {
     }
 }
 
-// Logs in with email and password; the server sets the session cookie.
-export async function login(email: string, password: string): Promise<Me> {
-    return parseMe(await apiClient.post<unknown>("/api/auth/login", { email, password }));
+// Mirrors server SignedInResponse, MfaCodeResponse and MfaSetupResponse. The QR source must be an
+// image data URI, so server text can never become anything else in an <img>.
+const signInResultSchema = z.discriminatedUnion("status", [
+    z.object({ status: z.literal("signed_in"), me: meSchema }),
+    z.object({ status: z.literal("mfa_code") }),
+    z.object({
+        status: z.literal("mfa_setup"),
+        secret: z.string(),
+        qr_data_uri: z.string().regex(/^data:image\/(svg\+xml|png)[;,]/),
+    }),
+]);
+
+export type SignInResult =
+    | { status: "signed_in"; me: Me }
+    | { status: "mfa_code" }
+    | { status: "mfa_setup"; secret: string; qr_data_uri: string };
+
+const setupResultSchema = z.object({ me: meSchema, recovery_codes: z.array(z.string()) });
+
+// Turns a response that does not match its schema into an ApiError.
+function parseWith<T>(schema: z.ZodType<T>, payload: unknown): T {
+    const parsed = schema.safeParse(payload);
+    if (parsed.success) return parsed.data;
+    throw new ApiError(200, ERROR_CODES.unknown, "Unexpected response from the server.");
+}
+
+// Logs in with email and password: a session, or the second step the account needs.
+export async function login(email: string, password: string): Promise<SignInResult> {
+    const payload = await apiClient.post<unknown>("/api/auth/login", { email, password });
+    return parseWith(signInResultSchema, payload);
+}
+
+// Sends an authenticator or recovery code for the pending sign-in; the server sets the session cookie.
+export async function verifyMfaCode(code: string): Promise<Me> {
+    return parseMe(await apiClient.post<unknown>("/api/auth/mfa/verify", { code }));
+}
+
+// Confirms a new authenticator with its first code; the session starts and recovery codes come once.
+export async function confirmMfaSetup(code: string): Promise<{ me: Me; recovery_codes: string[] }> {
+    const payload = await apiClient.post<unknown>("/api/auth/mfa/setup", { code });
+    return parseWith(setupResultSchema, payload);
 }
 
 // Ends the session; the server clears the cookie. A 401 means the session is already gone,

@@ -54,7 +54,7 @@ describe("LoginPage", () => {
     });
 
     it("LoginPage validates email format before submit", async () => {
-        const spy = mockLogin({ status: 200, body: meBody });
+        const spy = mockLogin({ status: 200, body: { status: "signed_in", me: meBody } });
         renderLogin();
         await submitCredentials("not-an-email", "secret");
         expect(await screen.findByText("Enter a valid email address.")).toBeInTheDocument();
@@ -94,7 +94,7 @@ describe("LoginPage", () => {
     });
 
     it("LoginPage navigates to / after success", async () => {
-        mockLogin({ status: 200, body: meBody });
+        mockLogin({ status: 200, body: { status: "signed_in", me: meBody } });
         const { router, queryClient } = renderLogin();
         await submitCredentials("a@b.test", "secret");
         expect(await screen.findByText("Home page")).toBeInTheDocument();
@@ -103,7 +103,7 @@ describe("LoginPage", () => {
     });
 
     it("LoginPage drops a query cached by the previous user", async () => {
-        mockLogin({ status: 200, body: meBody });
+        mockLogin({ status: 200, body: { status: "signed_in", me: meBody } });
         const user = userEvent.setup();
         const { queryClient } = renderLogin();
         queryClient.setQueryData(["jobs"], [{ id: "previous-user-job" }]);
@@ -116,14 +116,14 @@ describe("LoginPage", () => {
     });
 
     it("LoginPage follows a safe next path", async () => {
-        mockLogin({ status: 200, body: meBody });
+        mockLogin({ status: 200, body: { status: "signed_in", me: meBody } });
         renderLogin("/login?next=%2Fjobs");
         await submitCredentials("a@b.test", "secret");
         expect(await screen.findByText("Jobs page")).toBeInTheDocument();
     });
 
     it("LoginPage ignores an open-redirect next path", async () => {
-        mockLogin({ status: 200, body: meBody });
+        mockLogin({ status: 200, body: { status: "signed_in", me: meBody } });
         const { router } = renderLogin("/login?next=%2F%2Fevil.com");
         await submitCredentials("a@b.test", "secret");
         await waitFor(() => expect(router.state.location.pathname).toBe("/"));
@@ -155,7 +155,7 @@ describe("LoginPage dev quick login", () => {
 
     it("quick login fills email and password without submitting", async () => {
         vi.stubEnv("VITE_DEMO_PASSWORD", "pw-test");
-        const spy = mockLogin({ status: 200, body: meBody });
+        const spy = mockLogin({ status: 200, body: { status: "signed_in", me: meBody } });
         renderLogin();
         await userEvent.setup().click(screen.getByRole("button", { name: "HR admin" }));
         expect(screen.getByLabelText("Email")).toHaveValue("hr_admin@demo-a.test");
@@ -165,7 +165,7 @@ describe("LoginPage dev quick login", () => {
 
     it("quick login then sign in submits the filled credentials", async () => {
         vi.stubEnv("VITE_DEMO_PASSWORD", "pw-test");
-        const spy = mockLogin({ status: 200, body: meBody });
+        const spy = mockLogin({ status: 200, body: { status: "signed_in", me: meBody } });
         renderLogin();
         const user = userEvent.setup();
         await user.click(screen.getByRole("button", { name: "Owner" }));

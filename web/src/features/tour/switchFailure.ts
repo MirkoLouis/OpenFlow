@@ -1,6 +1,6 @@
 import { ApiError } from "../../lib/apiClient";
 import { z } from "zod";
-import { SessionLostError } from "../auth/useSwitchUser";
+import { SecondFactorNeededError, SessionLostError } from "../auth/useSwitchUser";
 import { SampleDataMissingError } from "./sampleData";
 
 // What to tell the visitor when signing in for the tour failed.
@@ -29,6 +29,13 @@ export function describeSwitchFailure(caught: unknown, accountLabel: string): Sw
     const error = caught instanceof SessionLostError ? caught.cause : caught;
     if (error instanceof SampleDataMissingError) {
         return { message: "The sample data is missing or out of date.", showReset: true };
+    }
+    if (error instanceof SecondFactorNeededError) {
+        return {
+            message:
+                "This account asks for a code from an authenticator app, so the tour cannot sign in to it. Resetting the sample data removes that.",
+            showReset: true,
+        };
     }
     const couldNot = `Could not sign in as ${accountLabel}.`;
     if (error instanceof ApiError && error.status === 429) {

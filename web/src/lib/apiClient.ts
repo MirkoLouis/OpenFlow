@@ -27,6 +27,7 @@ export interface ApiErrorExtras {
     retryable?: boolean;
     origin?: ErrorOrigin;
     requestId?: string;
+    retryAfterSeconds?: number;
 }
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -40,6 +41,8 @@ export class ApiError extends Error {
     readonly retryable?: boolean;
     readonly origin?: ErrorOrigin;
     readonly requestId?: string;
+    // Seconds from a Retry-After header; absent when the header is missing or not whole seconds.
+    readonly retryAfterSeconds?: number;
 
     constructor(
         status: number,
@@ -57,6 +60,7 @@ export class ApiError extends Error {
         this.retryable = extras.retryable;
         this.origin = extras.origin;
         this.requestId = extras.requestId;
+        this.retryAfterSeconds = extras.retryAfterSeconds;
     }
 }
 
@@ -71,14 +75,25 @@ async function readJsonBody(response: Response): Promise<unknown> {
     }
 }
 
+// Reads Retry-After as a positive whole number of seconds; the HTTP-date form is not used here.
+function readRetryAfter(response: Response): number | undefined {
+    const value = response.headers.get("Retry-After")?.trim();
+    if (value === undefined || !/^\d+$/.test(value)) return undefined;
+    const seconds = Number(value);
+    return seconds > 0 ? seconds : undefined;
+}
+
 // Converts a non-2xx response into an ApiError, falling back to the client-side unknown code.
 async function toApiError(response: Response): Promise<ApiError> {
     const parsed = errorBodySchema.safeParse(await readJsonBody(response));
+    const retryAfterSeconds = readRetryAfter(response);
     if (!parsed.success) {
         return new ApiError(
             response.status,
             ERROR_CODES.unknown,
             `Request failed (${response.status})`,
+            null,
+            { retryAfterSeconds },
         );
     }
     const { code, message, details, kind, retryable, origin, request_id } = parsed.data.error;
@@ -87,6 +102,7 @@ async function toApiError(response: Response): Promise<ApiError> {
         retryable: retryable ?? undefined,
         origin: origin ?? undefined,
         requestId: request_id ?? undefined,
+        retryAfterSeconds,
     });
 }
 
