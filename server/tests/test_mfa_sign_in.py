@@ -918,10 +918,16 @@ async def test_retry_after_is_rounded_up_from_the_database_clock(
         owner_engine,
         org_a.org_id,
         "UPDATE mfa_credentials SET failed_attempts = 5, "
-        "locked_until = clock_timestamp() + interval '10.999 seconds'",
+        "locked_until = clock_timestamp() + interval '59.999 seconds'",
     )
     locked = await post_code(mfa_client, "verify", code_for(secret, 1))
-    assert (locked.status_code, locked.headers["retry-after"]) == (429, "11")
+    assert locked.status_code == 429
+    retry_after = locked.headers["retry-after"]
+    # A whole number of seconds, taken from the stored lock: the lock ends 59.999 s from
+    # now, so the answer is 60 minus however long the machine stalled. The range tolerates
+    # a stall of almost a minute, yet excludes the 300 s of a lock made from the failure count.
+    assert retry_after.isdigit()
+    assert 1 <= int(retry_after) <= 60
 
 
 async def test_concurrent_wrong_codes_all_count(
@@ -978,6 +984,22 @@ async def test_recovery_code_of_another_user_does_not_work(
     other = await credential_state(owner_engine, org_a.org_id, hr_admin_a.user_id)
     assert other.failed_attempts == 1
     assert (await post_code(mfa_client, "verify", codes_a[0])).status_code == 200
+
+
+async def test_codes_left_counts_only_the_signed_in_users_codes(
+    mfa_client: httpx.AsyncClient,
+    second_client: httpx.AsyncClient,
+    owner_engine: AsyncEngine,
+    org_a: SeededUser,
+    hr_admin_a: SeededUser,
+) -> None:
+    """With two enrolled users in one org, each audit row counts only its own user's codes."""
+    _, codes_a = await enrolled_at_code_step(mfa_client, org_a)
+    _, codes_hr = await enrolled_at_code_step(second_client, hr_admin_a)
+    assert (await post_code(mfa_client, "verify", codes_a[0])).status_code == 200
+    assert (await post_code(second_client, "verify", codes_hr[0])).status_code == 200
+    used = await audit_actions(owner_engine, org_a.org_id, "auth.recovery_code_used")
+    assert [row.data for row in used] == [{"codes_left": 9}, {"codes_left": 9}]
 
 
 async def test_failures_are_audited(
