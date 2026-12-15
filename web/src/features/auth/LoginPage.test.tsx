@@ -1,7 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mockFetch } from "../../test/mockFetch";
+import { mockFetchRoutes } from "../../test/mockFetch";
 import { renderWithProviders } from "../../test/renderWithProviders";
 import { LoginPage } from "./LoginPage";
 
@@ -11,6 +11,16 @@ const meBody = {
     roles: ["owner"],
     permissions: { "job.view": "all" },
 };
+
+// Scripts the login endpoint; any other address (such as /api/demo) answers 404, the normal case.
+function mockLogin(reply: { status: number; body?: unknown }) {
+    return mockFetchRoutes({ "POST /api/auth/login": reply });
+}
+
+// Counts the requests a fetch spy saw for the login endpoint.
+function loginRequests(spy: ReturnType<typeof mockLogin>) {
+    return spy.mock.calls.filter(([url]) => String(url) === "/api/auth/login");
+}
 
 // Renders the login route plus a landing route so navigation can be observed.
 function renderLogin(initialPath = "/login") {
@@ -34,7 +44,7 @@ async function submitCredentials(email: string, password: string) {
 
 describe("LoginPage", () => {
     it("LoginPage shows invalid credentials message", async () => {
-        mockFetch({
+        mockLogin({
             status: 401,
             body: { error: { code: "auth.invalid_credentials", message: "bad", details: null } },
         });
@@ -44,7 +54,7 @@ describe("LoginPage", () => {
     });
 
     it("LoginPage validates email format before submit", async () => {
-        const spy = mockFetch({ status: 200, body: meBody });
+        const spy = mockLogin({ status: 200, body: meBody });
         renderLogin();
         await submitCredentials("not-an-email", "secret");
         expect(await screen.findByText("Enter a valid email address.")).toBeInTheDocument();
@@ -52,11 +62,11 @@ describe("LoginPage", () => {
         expect(screen.getByLabelText("Email")).toHaveAccessibleDescription(
             "Enter a valid email address.",
         );
-        expect(spy).not.toHaveBeenCalled();
+        expect(loginRequests(spy)).toHaveLength(0);
     });
 
     it("LoginPage shows the rate limit message on 429", async () => {
-        mockFetch({
+        mockLogin({
             status: 429,
             body: {
                 error: { code: "auth.too_many_attempts", message: "slow down", details: null },
@@ -70,7 +80,7 @@ describe("LoginPage", () => {
     });
 
     it("LoginPage shows the rate limit message for any 429 code", async () => {
-        mockFetch({
+        mockLogin({
             status: 429,
             body: {
                 error: { code: "http.too_many_requests", message: "slow down", details: null },
@@ -84,7 +94,7 @@ describe("LoginPage", () => {
     });
 
     it("LoginPage navigates to / after success", async () => {
-        mockFetch({ status: 200, body: meBody });
+        mockLogin({ status: 200, body: meBody });
         const { router, queryClient } = renderLogin();
         await submitCredentials("a@b.test", "secret");
         expect(await screen.findByText("Home page")).toBeInTheDocument();
@@ -92,15 +102,28 @@ describe("LoginPage", () => {
         expect(queryClient.getQueryData(["me"])).toMatchObject({ roles: ["owner"] });
     });
 
+    it("LoginPage drops a query cached by the previous user", async () => {
+        mockLogin({ status: 200, body: meBody });
+        const user = userEvent.setup();
+        const { queryClient } = renderLogin();
+        queryClient.setQueryData(["jobs"], [{ id: "previous-user-job" }]);
+        await user.type(screen.getByLabelText("Email"), "a@b.test");
+        await user.type(screen.getByLabelText("Password"), "secret");
+        await user.click(screen.getByRole("button", { name: "Sign in" }));
+        expect(await screen.findByText("Home page")).toBeInTheDocument();
+        expect(queryClient.getQueryData(["jobs"])).toBeUndefined();
+        expect(queryClient.getQueryData(["me"])).toMatchObject({ roles: ["owner"] });
+    });
+
     it("LoginPage follows a safe next path", async () => {
-        mockFetch({ status: 200, body: meBody });
+        mockLogin({ status: 200, body: meBody });
         renderLogin("/login?next=%2Fjobs");
         await submitCredentials("a@b.test", "secret");
         expect(await screen.findByText("Jobs page")).toBeInTheDocument();
     });
 
     it("LoginPage ignores an open-redirect next path", async () => {
-        mockFetch({ status: 200, body: meBody });
+        mockLogin({ status: 200, body: meBody });
         const { router } = renderLogin("/login?next=%2F%2Fevil.com");
         await submitCredentials("a@b.test", "secret");
         await waitFor(() => expect(router.state.location.pathname).toBe("/"));
@@ -132,24 +155,24 @@ describe("LoginPage dev quick login", () => {
 
     it("quick login fills email and password without submitting", async () => {
         vi.stubEnv("VITE_DEMO_PASSWORD", "pw-test");
-        const spy = mockFetch({ status: 200, body: meBody });
+        const spy = mockLogin({ status: 200, body: meBody });
         renderLogin();
         await userEvent.setup().click(screen.getByRole("button", { name: "HR admin" }));
         expect(screen.getByLabelText("Email")).toHaveValue("hr_admin@demo-a.test");
         expect(screen.getByLabelText("Password")).toHaveValue("pw-test");
-        expect(spy).not.toHaveBeenCalled();
+        expect(loginRequests(spy)).toHaveLength(0);
     });
 
     it("quick login then sign in submits the filled credentials", async () => {
         vi.stubEnv("VITE_DEMO_PASSWORD", "pw-test");
-        const spy = mockFetch({ status: 200, body: meBody });
+        const spy = mockLogin({ status: 200, body: meBody });
         renderLogin();
         const user = userEvent.setup();
         await user.click(screen.getByRole("button", { name: "Owner" }));
         await user.click(screen.getByRole("button", { name: "Sign in" }));
         expect(await screen.findByText("Home page")).toBeInTheDocument();
         // mockFetch's spy is typed without parameters; the real call is fetch(url, init).
-        const [, init] = (spy.mock.calls[0] ?? []) as unknown as [RequestInfo, RequestInit?];
+        const [, init] = (loginRequests(spy)[0] ?? []) as unknown as [RequestInfo, RequestInit?];
         expect(JSON.parse(String(init?.body))).toEqual({
             email: "owner@demo-a.test",
             password: "pw-test",
@@ -160,5 +183,48 @@ describe("LoginPage dev quick login", () => {
         vi.stubEnv("VITE_DEMO_PASSWORD", "");
         renderLogin();
         expect(screen.queryByRole("region", { name: "Dev quick login" })).not.toBeInTheDocument();
+    });
+});
+
+describe("LoginPage tour card", () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+    });
+
+    it("shows the card and the sample accounts in place of the dev quick login", async () => {
+        vi.stubEnv("VITE_DEMO_PASSWORD", "pw-test");
+        mockFetchRoutes({
+            "GET /api/demo": {
+                status: 200,
+                body: { password: "demo-pw", inbox_url: "http://x.test" },
+            },
+        });
+        renderLogin();
+        expect(await screen.findByRole("button", { name: "Start the tour" })).toBeInTheDocument();
+        expect(screen.getByRole("region", { name: "Sample accounts" })).toBeInTheDocument();
+        expect(screen.queryByRole("region", { name: "Dev quick login" })).not.toBeInTheDocument();
+    });
+
+    it("sample account buttons fill the form with the password from /api/demo", async () => {
+        mockFetchRoutes({
+            "GET /api/demo": {
+                status: 200,
+                body: { password: "demo-pw", inbox_url: "http://x.test" },
+            },
+        });
+        renderLogin();
+        await userEvent.setup().click(await screen.findByRole("button", { name: "Evaluator 2" }));
+        expect(screen.getByLabelText("Email")).toHaveValue("evaluator2@demo-a.test");
+        expect(screen.getByLabelText("Password")).toHaveValue("demo-pw");
+    });
+
+    it("shows no card and keeps the dev quick login when /api/demo answers 404", async () => {
+        vi.stubEnv("VITE_DEMO_PASSWORD", "pw-test");
+        const spy = mockFetchRoutes({});
+        renderLogin();
+        await waitFor(() => expect(spy).toHaveBeenCalledWith("/api/demo", expect.anything()));
+        expect(screen.queryByRole("button", { name: "Start the tour" })).not.toBeInTheDocument();
+        expect(screen.getByRole("region", { name: "Dev quick login" })).toBeInTheDocument();
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
 });

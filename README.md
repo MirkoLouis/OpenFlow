@@ -10,11 +10,19 @@ Nothing else needs to be installed (no Docker, no manual `.env`).
 
 ## Quick start
 
+| | `nix run .#demo` | `nix run .#dev` | `nix run .#prod` (planned) |
+|---|---|---|---|
+| For | Learning what OpenFlow does | Changing the code | Real hiring |
+| Runs | The finished build, with the tour | Live source, hot reload | The finished build, no tour |
+| Address | http://localhost:8080 | http://localhost:5173 | Set by the operator |
+| Data | Sample data in `.demo-data` | Sample data in `.pgdata` | The organization's own |
+| Email | Local inbox, 30% of sends fail on purpose | Local inbox | Really sent |
+
 ```sh
 git clone https://github.com/MirkoLouis/OpenFlow.git
 cd OpenFlow
+nix run .#demo    # new here? built app on :8080, with a guided tour
 nix run .#dev     # development: hot reload, web on :5173, API on :8000
-nix run .#demo    # built app on :8080
 ```
 
 Both commands also start Mailpit; the inbox with every email the worker sent is at http://localhost:8025.
@@ -24,13 +32,27 @@ Press Ctrl-C to stop everything they started. Run them from the repository root.
 Dev and demo can run side by side (different ports and data directories).
 The first run needs network access, and the first demo run builds the app (a few minutes).
 
+## Guided tour
+
+`nix run .#demo` shows a tour on the login page. It has 11 steps that you do yourself in the real pages as the sample users:
+jobs and the board, moves, email, gates, evaluation forms, history, documents, notifications, background jobs, roles and teams, and organizations.
+A step is ticked only when it really happened, and every step can be skipped. The panel at the left can be collapsed.
+
+- The tour is on only when the server runs with `DEMO_TOUR=true`, which `nix run .#demo` sets. `nix run .#dev` does not set it, so the tour is off there.
+  To try it in dev: `env DEMO_TOUR=true nix run .#dev`.
+- With `DEMO_TOUR` on, the server publishes the sample password on `GET /api/demo` and refuses to start unless every `ALLOWED_ORIGINS` entry is `localhost`, `127.0.0.1` or `::1`.
+  Deployment files never set it, so a production build has no tour and no login buttons.
+- The steps change the data. To start over: stop the demo with Ctrl-C, run `rm -rf .demo-data`, then `nix run .#demo`.
+- Design: [ADR 0014](docs/decisions/0014-guided-demo-tour.md).
+
 ## Demo logins
 
 Two organizations, `demo-a` and `demo-b`, each with one user per role: `<role>@demo-a.test` and `<role>@demo-b.test`
 (for example `recruiter@demo-a.test`). The password is `openflow-demo`.
 Each organization also has a second evaluator, `evaluator2@<org>.test`, who is on no job team: they see no jobs and get no notifications.
 In `nix run .#dev`, the login page has "Dev quick login" buttons that fill in a `demo-a` user's
-credentials; click Sign in afterwards. Builds (demo, production) never include them.
+credentials; click Sign in afterwards. In the demo, the tour's login card has similar buttons (the server hands out the sample password only while `DEMO_TOUR` is on).
+Production never shows either, because `DEMO_TOUR` is off there and the Vite dev server is not part of the build.
 
 | Role (`<role>`) | Can do |
 |---|---|

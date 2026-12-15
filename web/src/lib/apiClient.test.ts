@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mockFetch, mockFetchNetworkFailure } from "../test/mockFetch";
-import { ApiError, apiClient } from "./apiClient";
+import { ApiError, apiClient, subscribeToResponses, type ObservedResponse } from "./apiClient";
 
 describe("apiClient", () => {
     it("throws ApiError with server error shape", async () => {
@@ -146,5 +146,62 @@ describe("apiClient", () => {
             status: 0,
             code: "network_error",
         });
+    });
+});
+
+describe("subscribeToResponses", () => {
+    it("reports a 200 GET with its path including the query string", async () => {
+        mockFetch({ status: 200, body: { ok: true } });
+        const seen: ObservedResponse[] = [];
+        const unsubscribe = subscribeToResponses((response) => seen.push(response));
+        await apiClient.get("/api/jobs?x=1");
+        unsubscribe();
+        expect(seen).toEqual([{ method: "GET", path: "/api/jobs?x=1", status: 200, code: null }]);
+    });
+
+    it("reports the error code of a refused request and still throws", async () => {
+        mockFetch({
+            status: 422,
+            body: { error: { code: "move.gate_failed", message: "Gate", details: null } },
+        });
+        const seen: ObservedResponse[] = [];
+        const unsubscribe = subscribeToResponses((response) => seen.push(response));
+        await expect(apiClient.post("/api/x", {})).rejects.toMatchObject({
+            code: "move.gate_failed",
+        });
+        unsubscribe();
+        expect(seen).toEqual([
+            { method: "POST", path: "/api/x", status: 422, code: "move.gate_failed" },
+        ]);
+    });
+
+    it("reports nothing after unsubscribing", async () => {
+        mockFetch({ status: 200, body: {} });
+        const listener = vi.fn();
+        subscribeToResponses(listener)();
+        await apiClient.get("/api/x");
+        expect(listener).not.toHaveBeenCalled();
+    });
+
+    it("reports nothing for a network failure", async () => {
+        mockFetchNetworkFailure();
+        const listener = vi.fn();
+        const unsubscribe = subscribeToResponses(listener);
+        await expect(apiClient.get("/api/x")).rejects.toMatchObject({ code: "network_error" });
+        unsubscribe();
+        expect(listener).not.toHaveBeenCalled();
+    });
+
+    it("does not break the request when a listener throws", async () => {
+        mockFetch({ status: 200, body: { value: 1 } });
+        const later = vi.fn();
+        const unsubscribeBroken = subscribeToResponses(() => {
+            throw new Error("broken listener");
+        });
+        const unsubscribeLater = subscribeToResponses(later);
+        await expect(apiClient.get("/api/x")).resolves.toEqual({ value: 1 });
+        unsubscribeBroken();
+        unsubscribeLater();
+        expect(later).toHaveBeenCalledOnce();
     });
 });

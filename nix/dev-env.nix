@@ -36,7 +36,7 @@ let
     # Password for the seeded demo users (seed-demo reads it)
     DEMO_PASSWORD = "openflow-demo";
     # Same password for the Vite dev server's quick-login buttons (only VITE_* reaches the browser;
-    # builds never render the buttons)
+    # the quick-login buttons exist only in the Vite dev server)
     VITE_DEMO_PASSWORD = DEMO_PASSWORD;
     # Dev delivers straight to Mailpit
     EMAIL_BACKEND = "smtp";
@@ -52,6 +52,9 @@ let
     EMAIL_FLAKY_RATE = "0.3";
     # Demo PDFs live next to the demo database so "rm -rf .demo-data" resets both
     FILE_STORAGE_DIR = "$PWD/.demo-data/files";
+    # The guided tour: the server then publishes the sample password on GET /api/demo and requires
+    # local ALLOWED_ORIGINS. Only the demo sets it; deployment files never do.
+    DEMO_TOUR = "true";
   };
 
   # An attribute set rendered as `export K="V"` lines

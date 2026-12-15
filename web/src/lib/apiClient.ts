@@ -100,6 +100,35 @@ function buildRequestInit(method: HttpMethod, body: unknown, accept: string): Re
     return init;
 }
 
+// An answered request as reported to listeners; code is the server error code or null.
+export interface ObservedResponse {
+    method: HttpMethod;
+    path: string;
+    status: number;
+    code: string | null;
+}
+
+const responseListeners = new Set<(response: ObservedResponse) => void>();
+
+// Tells a listener about every answered request (not network failures); returns the unsubscribe.
+export function subscribeToResponses(listener: (response: ObservedResponse) => void): () => void {
+    responseListeners.add(listener);
+    return () => {
+        responseListeners.delete(listener);
+    };
+}
+
+// Notifies listeners; one that throws must neither break the request nor the other listeners.
+function notifyListeners(response: ObservedResponse): void {
+    for (const listener of [...responseListeners]) {
+        try {
+            listener(response);
+        } catch {
+            // A broken observer is its own problem.
+        }
+    }
+}
+
 // The single fetch call site of the app; resolves to the 2xx response, throws ApiError otherwise.
 async function send(
     method: HttpMethod,
@@ -113,7 +142,12 @@ async function send(
     } catch {
         throw new ApiError(0, ERROR_CODES.network, "Could not reach the server.");
     }
-    if (!response.ok) throw await toApiError(response);
+    if (!response.ok) {
+        const error = await toApiError(response);
+        notifyListeners({ method, path, status: response.status, code: error.code });
+        throw error;
+    }
+    notifyListeners({ method, path, status: response.status, code: null });
     return response;
 }
 
