@@ -1,14 +1,47 @@
-import { screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { useQuery } from "@tanstack/react-query";
+import { act, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { Outlet } from "react-router";
-import { describe, expect, it } from "vitest";
-import { mockFetchRoutes, type MockReply } from "../../test/mockFetch";
-import { renderWithProviders } from "../../test/renderWithProviders";
+import { describe, expect, it, vi } from "vitest";
 import { apiClient } from "../../lib/apiClient";
+import { renderWithProviders } from "../../test/renderWithProviders";
 import { useMe } from "./useMe";
 import { useSwitchUser } from "./useSwitchUser";
 
+// A scripted answer, or a promise of one that the test settles later (a slow request).
+type Reply = { status: number; body?: unknown };
+type Scripted = Reply | Promise<Reply>;
+
+// A promise the test resolves by hand, so slow replies need no real delay.
+function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => {
+        resolve = done;
+    });
+    return { promise, resolve };
+}
+
+// Stubs fetch by "METHOD /path" with replies consumed in order (the last repeats); returns the call log.
+function scriptFetch(routes: Record<string, Scripted[]>): string[] {
+    const counters: Record<string, number> = {};
+    const log: string[] = [];
+    vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const key = `${init?.method ?? "GET"} ${String(input).split("?")[0]}`;
+            log.push(key);
+            const replies = routes[key] ?? [{ status: 404 }];
+            const index = Math.min(counters[key] ?? 0, replies.length - 1);
+            counters[key] = (counters[key] ?? 0) + 1;
+            const reply = await replies[index];
+            const text = reply?.body === undefined ? null : JSON.stringify(reply.body);
+            return new Response(reply?.status === 204 ? null : text, { status: reply?.status });
+        }),
+    );
+    return log;
+}
+
+// A /me payload for a user with the given display name.
 function meBody(name: string) {
     return {
         user: {
@@ -22,10 +55,27 @@ function meBody(name: string) {
     };
 }
 
+// Scripted routes for a switch from Old to New; each list is first-call, then later calls.
+function routes(overrides: Record<string, Scripted[]> = {}): Record<string, Scripted[]> {
+    return {
+        "POST /api/auth/logout": [{ status: 204 }],
+        "POST /api/auth/login": [{ status: 200, body: meBody("New") }],
+        "GET /api/auth/me": [
+            { status: 200, body: meBody("Old") },
+            { status: 200, body: meBody("New") },
+        ],
+        "GET /api/jobs": [
+            { status: 200, body: { owner: "old" } },
+            { status: 200, body: { owner: "new" } },
+        ],
+        ...overrides,
+    };
+}
+
 const CREDENTIALS = { email: "new@b.test", password: "pw" };
 
-// Shell-like layout: stays mounted with its own me and jobs observers, plus a switch button.
-function Shell({ prepare }: { prepare?: () => Promise<void> }) {
+// Shell-like layout: its own me and jobs observers, a switch button and an outlet.
+function Shell() {
     const switchUser = useSwitchUser();
     const me = useMe();
     const jobs = useQuery({
@@ -36,11 +86,7 @@ function Shell({ prepare }: { prepare?: () => Promise<void> }) {
         <div>
             <p>user: {me.data?.user.display_name ?? "none"}</p>
             <p>jobs: {jobs.data?.owner ?? "none"}</p>
-            <button
-                onClick={() =>
-                    void switchUser(CREDENTIALS, "/target", prepare).catch(() => undefined)
-                }
-            >
+            <button onClick={() => void switchUser(CREDENTIALS, "/target").catch(() => undefined)}>
                 Switch
             </button>
             <Outlet />
@@ -48,14 +94,14 @@ function Shell({ prepare }: { prepare?: () => Promise<void> }) {
     );
 }
 
-// Renders the shell route under "/" and a bare login and target page outside it.
-function renderShell(prepare?: () => Promise<void>) {
+// Renders the shell at "/" with a child target route and a separate page outside it.
+function renderShell() {
     return renderWithProviders(
         [
-            { path: "/login", element: <p>Login page</p> },
+            { path: "/other", element: <p>Other page</p> },
             {
                 path: "/",
-                element: <Shell prepare={prepare} />,
+                element: <Shell />,
                 children: [{ path: "target", element: <p>Target page</p> }],
             },
         ],
@@ -63,45 +109,94 @@ function renderShell(prepare?: () => Promise<void>) {
     );
 }
 
-function routes(login: MockReply): Record<string, MockReply | MockReply[]> {
-    return {
-        "POST /api/auth/logout": { status: 204 },
-        "POST /api/auth/login": login,
-        "GET /api/auth/me": [
-            { status: 200, body: meBody("Old") },
-            { status: 200, body: meBody("New") },
-        ],
-        "GET /api/jobs": [
-            { status: 200, body: { owner: "old" } },
-            { status: 200, body: { owner: "new" } },
-        ],
-    };
+// Exposes the switch result to the test; the page itself has no query observers.
+function Switcher({
+    prepare,
+    onResult,
+}: {
+    prepare?: () => Promise<void>;
+    onResult?: (error: unknown) => void;
+}) {
+    const switchUser = useSwitchUser();
+    return (
+        <button
+            onClick={() =>
+                void switchUser(CREDENTIALS, "/target", prepare).catch((error) => onResult?.(error))
+            }
+        >
+            Switch
+        </button>
+    );
+}
+
+// Waits for the shell to show the old user's data, then clicks Switch.
+async function switchFromLoadedShell() {
+    expect(await screen.findByText("user: Old")).toBeInTheDocument();
+    expect(await screen.findByText("jobs: old")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Switch" }));
 }
 
 describe("useSwitchUser", () => {
-    it("shows the new user and refetches data while the shell stays mounted", async () => {
-        const spy = mockFetchRoutes(routes({ status: 200, body: meBody("New") }));
+    it("keeps a shell mounted through the switch and shows the new user's data", async () => {
+        const log = scriptFetch(routes());
         const { router } = renderShell();
-        expect(await screen.findByText("user: Old")).toBeInTheDocument();
-        expect(await screen.findByText("jobs: old")).toBeInTheDocument();
-        await userEvent.setup().click(screen.getByRole("button", { name: "Switch" }));
+        await switchFromLoadedShell();
         expect(await screen.findByText("user: New")).toBeInTheDocument();
         expect(await screen.findByText("jobs: new")).toBeInTheDocument();
+        expect(screen.queryByText("user: Old")).not.toBeInTheDocument();
+        expect(screen.queryByText("jobs: old")).not.toBeInTheDocument();
         await waitFor(() => expect(router.state.location.pathname).toBe("/target"));
-        const calls = (spy.mock.calls as unknown as [string, RequestInit?][]).map(
-            ([url, init]) => `${init?.method ?? "GET"} ${url}`,
-        );
-        expect(calls.indexOf("POST /api/auth/logout")).toBeGreaterThan(-1);
-        expect(calls.indexOf("POST /api/auth/logout")).toBeLessThan(
-            calls.indexOf("POST /api/auth/login"),
+        expect(await screen.findByText("Target page")).toBeInTheDocument();
+        expect(log.indexOf("POST /api/auth/logout")).toBeLessThan(
+            log.indexOf("POST /api/auth/login"),
         );
     });
 
-    it("drops the previous user's cache and seeds the new me", async () => {
-        mockFetchRoutes(routes({ status: 200, body: meBody("New") }));
+    it("never shows the old user's data once the new user's name is on screen", async () => {
+        scriptFetch(routes());
+        renderShell();
+        await switchFromLoadedShell();
+        await screen.findByText("user: New");
+        // jobs may still be loading, but never the previous user's list.
+        expect(screen.queryByText("jobs: old")).not.toBeInTheDocument();
+        expect(await screen.findByText("jobs: new")).toBeInTheDocument();
+    });
+
+    it("drops a slow request the old user started when it answers after the switch", async () => {
+        const slowJobs = deferred<Reply>();
+        scriptFetch(
+            routes({
+                "GET /api/jobs": [slowJobs.promise, { status: 200, body: { owner: "new" } }],
+            }),
+        );
+        renderShell();
+        expect(await screen.findByText("user: Old")).toBeInTheDocument();
+        await userEvent.setup().click(screen.getByRole("button", { name: "Switch" }));
+        expect(await screen.findByText("jobs: new")).toBeInTheDocument();
+        await act(async () => {
+            slowJobs.resolve({ status: 200, body: { owner: "old" } });
+        });
+        expect(screen.getByText("jobs: new")).toBeInTheDocument();
+        expect(screen.queryByText("jobs: old")).not.toBeInTheDocument();
+    });
+
+    it("drops a slow /me the old user started when it answers after the switch", async () => {
+        const slowMe = deferred<Reply>();
+        scriptFetch(routes({ "GET /api/auth/me": [slowMe.promise] }));
+        const { queryClient } = renderShell();
+        await userEvent.setup().click(await screen.findByRole("button", { name: "Switch" }));
+        expect(await screen.findByText("user: New")).toBeInTheDocument();
+        await act(async () => {
+            slowMe.resolve({ status: 200, body: meBody("Old") });
+        });
+        expect(screen.getByText("user: New")).toBeInTheDocument();
+        expect(queryClient.getQueryData(["me"])).toMatchObject({ user: { display_name: "New" } });
+    });
+
+    it("removes a query the old user cached without an observer", async () => {
+        scriptFetch(routes());
         const { queryClient, router } = renderWithProviders(
             [
-                { path: "/login", element: <p>Login page</p> },
                 { path: "/", element: <Switcher /> },
                 { path: "/target", element: <p>Target page</p> },
             ],
@@ -116,18 +211,26 @@ describe("useSwitchUser", () => {
     });
 
     it("rejects and stays put when login answers 401", async () => {
-        mockFetchRoutes(
+        scriptFetch(
             routes({
-                status: 401,
-                body: {
-                    error: { code: "auth.invalid_credentials", message: "bad", details: null },
-                },
+                "POST /api/auth/login": [
+                    {
+                        status: 401,
+                        body: {
+                            error: {
+                                code: "auth.invalid_credentials",
+                                message: "bad",
+                                details: null,
+                            },
+                        },
+                    },
+                ],
             }),
         );
         let outcome: unknown = "pending";
         const { router } = renderWithProviders(
             [
-                { path: "/", element: <Switcher onResult={(r) => (outcome = r)} /> },
+                { path: "/", element: <Switcher onResult={(result) => (outcome = result)} /> },
                 { path: "/target", element: <p>Target page</p> },
             ],
             "/",
@@ -138,7 +241,7 @@ describe("useSwitchUser", () => {
     });
 
     it("stays put when prepare rejects", async () => {
-        mockFetchRoutes(routes({ status: 200, body: meBody("New") }));
+        scriptFetch(routes());
         let outcome: unknown = "pending";
         const { router } = renderWithProviders(
             [
@@ -147,7 +250,7 @@ describe("useSwitchUser", () => {
                     element: (
                         <Switcher
                             prepare={() => Promise.reject(new Error("no seed"))}
-                            onResult={(r) => (outcome = r)}
+                            onResult={(result) => (outcome = result)}
                         />
                     ),
                 },
@@ -160,23 +263,3 @@ describe("useSwitchUser", () => {
         expect(router.state.location.pathname).toBe("/");
     });
 });
-
-// Minimal component that exposes the switch result to the test.
-function Switcher({
-    prepare,
-    onResult,
-}: {
-    prepare?: () => Promise<void>;
-    onResult?: (error: unknown) => void;
-}) {
-    const switchUser = useSwitchUser();
-    return (
-        <button
-            onClick={() =>
-                void switchUser(CREDENTIALS, "/target", prepare).catch((e) => onResult?.(e))
-            }
-        >
-            Switch
-        </button>
-    );
-}

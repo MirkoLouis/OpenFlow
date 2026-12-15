@@ -2,9 +2,15 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { ME_QUERY_KEY, login, logout, type Me } from "./authApi";
 
-// Begins a session in the cache: drops everything the previous user fetched, then seeds me.
+// Begins a session in the cache: nothing the previous user fetched survives, and me is the new user.
 export function startSession(queryClient: QueryClient, me: Me): void {
-    queryClient.clear();
+    // Queries nobody observes can simply go.
+    queryClient.removeQueries({ type: "inactive" });
+    // Mounted observers keep their query: reset silently cancels an in-flight fetch (so a late
+    // answer for the old user is dropped), empties the data and refetches the active ones.
+    void queryClient.resetQueries({ predicate: (query) => query.queryKey[0] !== ME_QUERY_KEY[0] });
+    // Cancel is synchronous and reverts to the pre-fetch state, so the set below is the last write.
+    void queryClient.cancelQueries({ queryKey: ME_QUERY_KEY });
     queryClient.setQueryData(ME_QUERY_KEY, me);
 }
 
@@ -21,10 +27,6 @@ export function useSwitchUser() {
         await logout();
         const me = await login(credentials.email, credentials.password);
         await prepare?.();
-        // Leave the shell first: clearing under a mounted observer would strand it on removed queries.
-        await navigate("/login", { replace: true });
-        // navigate resolves when the router state changes, before React commits the unmount.
-        await new Promise((resolve) => setTimeout(resolve, 0));
         startSession(queryClient, me);
         await navigate(target, { replace: true });
     };
