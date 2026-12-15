@@ -1,8 +1,8 @@
 # Multi-factor sign-in: design
 
 Date: 2026-12-15
-Status: approved by the owner on 2026-12-15; "Organization's choice" added
-after PR 1 merged and not approved yet
+Status: approved by the owner on 2026-12-15, including "Organization's
+choice", which was added after PR 1 merged
 
 First of three pieces of the security phase. Separation of duties and
 just-in-time access follow, each with its own design.
