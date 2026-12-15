@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate } from "react-router";
 import { logout } from "../features/auth/authApi";
 import { useMe } from "../features/auth/useMe";
+import { NotificationBell } from "../features/notifications/NotificationBell";
 
 // Authenticated layout: header with org, user, roles and logout; child routes render in the Outlet.
 export function AppShell() {
@@ -32,6 +33,7 @@ export function AppShell() {
                     {me.permissions["jobs.view"] && <Link to="/operations">Operations</Link>}
                 </nav>
                 <div className="flex flex-wrap items-center gap-4 text-sm text-slate-700">
+                    <NotificationBell />
                     <span>
                         {me.user.display_name} ({me.user.email})
                     </span>
