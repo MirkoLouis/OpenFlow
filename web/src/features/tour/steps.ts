@@ -121,7 +121,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
         title: "See the email",
         account: RECRUITER,
         instruction: `Click "Open the inbox" below to see the email that ${MARIA_NAME} received.`,
-        why: "OpenFlow emails applicants for you. The demo keeps these emails in a local inbox, so none leave your computer. Three in ten sends fail at first and is retried, so the email may take a moment.",
+        why: "OpenFlow emails applicants for you. The demo keeps these emails in a local inbox, so none leave your computer. Three in ten sends fail at first and are retried, so the email may take a moment.",
         doneText: "You opened the inbox. That is where the demo collects every email it sends.",
         path: () => "/jobs",
         needs: [],
