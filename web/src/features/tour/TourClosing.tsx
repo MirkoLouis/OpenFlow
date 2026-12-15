@@ -36,7 +36,9 @@ interface TourClosingProps {
 export function TourClosing({ onBack, onExplore }: TourClosingProps) {
     return (
         <div className="space-y-3">
-            <h2 className="font-semibold text-slate-900">You finished the tour</h2>
+            <h2 tabIndex={-1} className="font-semibold text-slate-900">
+                You finished the tour
+            </h2>
             <p>
                 You did the work of a hiring team in {TOUR_STEPS.length} steps: jobs, moves, email,
                 gates, forms, history, documents, notifications, background work, roles and

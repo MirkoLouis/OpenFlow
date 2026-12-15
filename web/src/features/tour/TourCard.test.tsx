@@ -1,6 +1,10 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { render } from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { createQueryClient } from "../../lib/queryClient";
 import { renderWithProviders } from "../../test/renderWithProviders";
 import { newProgress, saveProgress } from "./progress";
 import { TOUR_STEPS } from "./steps";
@@ -132,5 +136,45 @@ describe("TourCard", () => {
         await userEvent.setup().click(screen.getByRole("button", { name: "Start the tour" }));
         expect(await screen.findByText("Jobs page")).toBeInTheDocument();
         expect(savedProgress()).toMatchObject({ ids: IDS, current: 0, done: [] });
+    });
+
+    // Renders the card at /login with the given route state, as after a failed switch.
+    function renderWithState(state: unknown) {
+        const router = createMemoryRouter(
+            [{ path: "/login", element: <TourCard demo={DEMO_REPLY} onPick={vi.fn()} /> }],
+            { initialEntries: [{ pathname: "/login", state }] },
+        );
+        render(
+            <QueryClientProvider client={createQueryClient()}>
+                <RouterProvider router={router} />
+            </QueryClientProvider>,
+        );
+    }
+
+    it("shows a failure from the route state", () => {
+        serveWorld(newWorld());
+        renderWithState({ tourFailure: { message: "Could not sign in as X.", showReset: true } });
+        expect(screen.getByRole("alert")).toHaveTextContent("Could not sign in as X.");
+        expect(screen.getByRole("alert")).toHaveTextContent("rm -rf .demo-data");
+    });
+
+    it.each([
+        ["nothing", undefined],
+        ["a string", "oops"],
+        ["a wrong shape", { tourFailure: { message: 5, showReset: "yes" } }],
+        ["an unrelated object", { from: "/jobs" }],
+    ])("ignores route state that is %s", (_name, state) => {
+        serveWorld(newWorld());
+        renderWithState(state);
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("clears a route-state failure when the visitor tries again", async () => {
+        serveWorld(newWorld());
+        renderWithState({ tourFailure: { message: "Could not sign in as X.", showReset: false } });
+        await userEvent.setup().click(screen.getByRole("button", { name: "Start the tour" }));
+        await waitFor(() =>
+            expect(screen.queryByText("Could not sign in as X.")).not.toBeInTheDocument(),
+        );
     });
 });

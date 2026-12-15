@@ -31,86 +31,95 @@ export function TourStepView({
     currentUserName,
     actions,
 }: TourStepViewProps) {
-    const heading = <h2 className="font-semibold text-slate-900">{step.title}</h2>;
+    const heading = (
+        <h2 tabIndex={-1} className="font-semibold text-slate-900">
+            {step.title}
+        </h2>
+    );
     const back = (
         <button type="button" onClick={actions.back} className={SECONDARY_BUTTON}>
             Back
         </button>
     );
+    const skip = (
+        <button type="button" onClick={actions.skip} className={SECONDARY_BUTTON}>
+            Skip
+        </button>
+    );
 
-    if (isDone) {
-        return (
-            <div className="space-y-3">
-                {heading}
-                <p role="status">
-                    <span aria-hidden="true">✓ </span>
-                    {step.doneText}
-                </p>
+    return (
+        <div className="space-y-3">
+            {heading}
+            {/* Always mounted while a step is shown, so a change of its text is announced. */}
+            <div role="status">
+                {isDone && (
+                    <p>
+                        <span aria-hidden="true">✓ </span>
+                        {step.doneText}
+                    </p>
+                )}
+                {!isDone && !isWrongUser && isWaiting && <p>Working on it</p>}
+            </div>
+            {isDone && (
                 <div className="flex flex-wrap gap-2">
                     <button type="button" onClick={actions.next} className={PRIMARY_BUTTON}>
                         Next
                     </button>
                     {back}
                 </div>
-            </div>
-        );
-    }
-
-    if (isWrongUser) {
-        return (
-            <div className="space-y-3">
-                {heading}
-                <p>
-                    This step is done as {step.account.label}. You are signed in as{" "}
-                    {currentUserName}.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                    <button
-                        type="button"
-                        onClick={actions.continueAs}
-                        disabled={isSwitching}
-                        className={PRIMARY_BUTTON}
-                    >
-                        Continue as {step.account.label}
-                    </button>
-                    {back}
-                    <button type="button" onClick={actions.skip} className={SECONDARY_BUTTON}>
-                        Skip
-                    </button>
-                </div>
-            </div>
-        );
-    }
-
-    return (
-        <div className="space-y-3">
-            {heading}
-            <p className="text-slate-600">You are: {step.account.label}</p>
-            <p>{step.instruction}</p>
-            <p className="text-slate-600">
-                <span className="font-medium text-slate-700">Why it matters:</span> {step.why}
-            </p>
-            {step.id === "email" && (
-                <a
-                    href={demo.inbox_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={actions.inboxOpened}
-                    className="inline-block text-slate-900 underline"
-                >
-                    Open the inbox
-                </a>
             )}
-            {isWaiting && <p role="status">Working on it</p>}
-            <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={actions.takeMeThere} className={PRIMARY_BUTTON}>
-                    Take me there
-                </button>
-                {back}
-                <button type="button" onClick={actions.skip} className={SECONDARY_BUTTON}>
-                    Skip
-                </button>
-            </div>
+            {!isDone && isWrongUser && (
+                <>
+                    <p>
+                        This step is done as {step.account.label}. You are signed in as{" "}
+                        {currentUserName}.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                        <button
+                            type="button"
+                            onClick={actions.continueAs}
+                            disabled={isSwitching}
+                            className={PRIMARY_BUTTON}
+                        >
+                            Continue as {step.account.label}
+                        </button>
+                        {back}
+                        {skip}
+                    </div>
+                </>
+            )}
+            {!isDone && !isWrongUser && (
+                <>
+                    <p className="text-slate-600">You are: {step.account.label}</p>
+                    <p>{step.instruction}</p>
+                    <p className="text-slate-600">
+                        <span className="font-medium text-slate-700">Why it matters:</span>{" "}
+                        {step.why}
+                    </p>
+                    {step.id === "email" && (
+                        <a
+                            href={demo.inbox_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={actions.inboxOpened}
+                            className="inline-block text-slate-900 underline"
+                        >
+                            Open the inbox
+                        </a>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                        <button
+                            type="button"
+                            onClick={actions.takeMeThere}
+                            className={PRIMARY_BUTTON}
+                        >
+                            Take me there
+                        </button>
+                        {back}
+                        {skip}
+                    </div>
+                </>
+            )}
         </div>
     );
 }

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiClient } from "../../lib/apiClient";
 import type { SampleLogin } from "../auth/sampleAccounts";
+import { LoginPage } from "../auth/LoginPage";
 import { AppShell } from "../../routes/AppShell";
 import { renderWithProviders } from "../../test/renderWithProviders";
 import { loadProgress, newProgress, saveProgress } from "./progress";
@@ -29,12 +30,17 @@ function renderShell(path = "/jobs") {
                     { path: "jobs/:jobId", element: <p>Board page</p> },
                     {
                         path: "jobs/:jobId/applications/:applicationId",
-                        element: <p>Application page</p>,
+                        element: (
+                            <>
+                                <p>Application page</p>
+                                <input aria-label="Notes" />
+                            </>
+                        ),
                     },
                     { path: "operations", element: <p>Operations page</p> },
                 ],
             },
-            { path: "/login", element: <p>Login page</p> },
+            { path: "/login", element: <LoginPage /> },
         ],
         path,
     );
@@ -101,7 +107,7 @@ describe("TourPanel start", () => {
         expect(savedProgress()).toMatchObject({ ids: IDS, current: 0, done: [] });
     });
 
-    it("shows the reset command and stays when the sample data is missing", async () => {
+    it("sends the visitor to the login card with the reset command when the sample data is missing", async () => {
         worldAs("owner", "demo-a", {
             boardOverride: { status: 200, body: { job: {}, columns: [] } },
         });
@@ -110,18 +116,9 @@ describe("TourPanel start", () => {
             .setup()
             .click(await screen.findByRole("button", { name: "Start the tour" }));
         expect(await screen.findByRole("alert")).toHaveTextContent("rm -rf .demo-data");
-        expect(router.state.location.pathname).toBe("/operations");
+        expect(router.state.location.pathname).toBe("/login");
+        expect(router.state.location.search).toBe("");
         expect(savedProgress()).toBeNull();
-    });
-
-    it("shows a message when prepare fails with an error that is not an ApiError", async () => {
-        worldAs("owner", "demo-a", { boardOverride: { status: 200, body: {} } });
-        renderShell("/operations");
-        await userEvent
-            .setup()
-            .click(await screen.findByRole("button", { name: "Start the tour" }));
-        expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong");
-        expect(screen.getByRole("button", { name: "Start the tour" })).toBeEnabled();
     });
 
     it("a double click starts one switch and disables the button meanwhile", async () => {
@@ -134,13 +131,12 @@ describe("TourPanel start", () => {
         await user.click(button);
         expect(button).toBeDisabled();
         expect(loginCalls(world)).toHaveLength(1);
-        world.loginReply = null;
         slow.resolve({
             status: 401,
             body: { error: { code: "auth.invalid_credentials", message: "x", details: null } },
         });
-        expect(await screen.findByRole("alert")).toBeInTheDocument();
-        expect(button).toBeEnabled();
+        expect(await screen.findByRole("alert")).toHaveTextContent("Could not sign in");
+        expect(loginCalls(world)).toHaveLength(1);
     });
 });
 
@@ -189,8 +185,9 @@ describe("TourPanel steps", () => {
         worldAs("recruiter", "demo-a", { mariaStage: "initial_eval" });
         startedAt(1);
         renderShell(`/jobs/${IDS.jobId}/applications/${IDS.mariaId}`);
-        const done = await screen.findByRole("status");
-        expect(done).toHaveTextContent(TOUR_STEPS[1]!.doneText);
+        await waitFor(() =>
+            expect(screen.getByRole("status")).toHaveTextContent(TOUR_STEPS[1]!.doneText),
+        );
         expect(savedProgress()?.done).toEqual(["move"]);
         expect(screen.getByText("Tour · 2 of 11")).toBeInTheDocument();
         await userEvent.setup().click(screen.getByRole("button", { name: "Next" }));
@@ -207,7 +204,9 @@ describe("TourPanel steps", () => {
         expect(link).toHaveAttribute("rel", "noreferrer");
         link.addEventListener("click", (event) => event.preventDefault());
         await userEvent.setup().click(link);
-        expect(await screen.findByRole("status")).toHaveTextContent(TOUR_STEPS[2]!.doneText);
+        await waitFor(() =>
+            expect(screen.getByRole("status")).toHaveTextContent(TOUR_STEPS[2]!.doneText),
+        );
     });
 
     it("a refused move observed while the right user is signed in ticks the gate step", async () => {
@@ -225,7 +224,9 @@ describe("TourPanel steps", () => {
                 .post(`/api/applications/${IDS.mariaId}/moves`, {})
                 .catch(() => undefined);
         });
-        expect(await screen.findByRole("status")).toHaveTextContent(TOUR_STEPS[3]!.doneText);
+        await waitFor(() =>
+            expect(screen.getByRole("status")).toHaveTextContent(TOUR_STEPS[3]!.doneText),
+        );
     });
 
     it("a refused move seen while another user is signed in ticks nothing", async () => {
@@ -243,7 +244,7 @@ describe("TourPanel steps", () => {
                 .post(`/api/applications/${IDS.mariaId}/moves`, {})
                 .catch(() => undefined);
         });
-        expect(screen.queryByRole("status")).not.toBeInTheDocument();
+        expect(screen.getByRole("status")).toBeEmptyDOMElement();
         expect(savedProgress()?.done).toEqual([]);
     });
 
@@ -277,7 +278,7 @@ describe("TourPanel user switching", () => {
         expect(
             await screen.findByRole("button", { name: "Continue as Recruiter" }),
         ).toBeInTheDocument();
-        expect(screen.queryByRole("status")).not.toBeInTheDocument();
+        expect(screen.getByRole("status")).toBeEmptyDOMElement();
         expect(savedProgress()?.done).toEqual([]);
         // No fact is requested for a user who is not the step's account.
         expect(world.calls).not.toContain(`GET /api/applications/${IDS.mariaId}`);
@@ -311,44 +312,172 @@ describe("TourPanel user switching", () => {
         ).toBeInTheDocument();
     });
 
-    it("a failed switch says so, names the reset command and can be tried again", async () => {
-        const world = worldAs("recruiter", "demo-a", {
-            loginReply: {
-                status: 401,
-                body: { error: { code: "auth.invalid_credentials", message: "x", details: null } },
-            },
-        });
-        startedAt(4);
-        renderShell();
-        const user = userEvent.setup();
-        await user.click(await screen.findByRole("button", { name: "Continue as Evaluator" }));
-        const alert = await screen.findByRole("alert");
-        expect(alert).toHaveTextContent("Could not sign in as Evaluator");
-        expect(alert).toHaveTextContent("rm -rf .demo-data");
-        const retry = screen.getByRole("button", { name: "Continue as Evaluator" });
-        expect(retry).toBeEnabled();
-        world.loginReply = null;
-        await user.click(retry);
-        await waitFor(() => expect(world.user).toEqual({ login: "evaluator", org: "demo-a" }));
-        await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
-    });
-
-    it("a 429 asks to try again later and does not blame the sample data", async () => {
-        worldAs("recruiter", "demo-a", {
-            loginReply: {
-                status: 429,
-                body: { error: { code: "auth.too_many_attempts", message: "x", details: null } },
-            },
-        });
+    it("a switch sends no second /api/demo request", async () => {
+        const world = worldAs("recruiter");
         startedAt(4);
         renderShell();
         await userEvent
             .setup()
             .click(await screen.findByRole("button", { name: "Continue as Evaluator" }));
-        const alert = await screen.findByRole("alert");
-        expect(alert).toHaveTextContent("Could not sign in as Evaluator");
-        expect(alert).toHaveTextContent("try again later");
-        expect(alert).not.toHaveTextContent("rm -rf");
+        expect(
+            await screen.findByRole("heading", { name: "Fill in an evaluation" }),
+        ).toBeInTheDocument();
+        expect(world.calls.filter((call) => call === "GET /api/demo")).toHaveLength(1);
+    });
+});
+
+const EVALUATOR_REFUSED = {
+    status: 401,
+    body: { error: { code: "auth.invalid_credentials", message: "x", details: null } },
+};
+const RATE_LIMITED = {
+    status: 429,
+    body: { error: { code: "auth.too_many_attempts", message: "x", details: null } },
+};
+
+describe("TourPanel failed switch", () => {
+    it.each([
+        ["a 401", { loginReply: EVALUATOR_REFUSED }, "Could not sign in as Evaluator"],
+        ["a 429", { loginReply: RATE_LIMITED }, "try again later"],
+        ["a network failure", { loginNetworkFailure: true }, "The server did not answer"],
+    ])(
+        "%s sends the visitor to the login card with nobody signed in",
+        async (_name, more, text) => {
+            const world = worldAs("recruiter", "demo-a", more);
+            startedAt(4, { done: ["board"] });
+            const { router, queryClient } = renderShell();
+            const meCalls = () => world.calls.filter((call) => call === "GET /api/auth/me").length;
+            await screen.findByRole("button", { name: "Continue as Evaluator" });
+            const before = meCalls();
+            await userEvent
+                .setup()
+                .click(screen.getByRole("button", { name: "Continue as Evaluator" }));
+            expect(await screen.findByRole("alert")).toHaveTextContent(text);
+            expect(router.state.location.pathname).toBe("/login");
+            expect(router.state.location.search).toBe("");
+            expect(queryClient.getQueryData(["me"])).toBeUndefined();
+            expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
+            expect(meCalls()).toBe(before);
+            expect(savedProgress()).toMatchObject({ current: 4, done: ["board"] });
+        },
+    );
+
+    it("a failing prepare sends the visitor to the login card and keeps the progress", async () => {
+        const world = worldAs("recruiter", "demo-a", {
+            boardOverride: { status: 200, body: {} },
+        });
+        saveProgress({ ...newProgress({ ...IDS, jobId: "stale-job" }), current: 2 });
+        const { router, queryClient } = renderShell();
+        await userEvent.setup().click(await screen.findByRole("button", { name: "Start again" }));
+        expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong");
+        expect(router.state.location.pathname).toBe("/login");
+        expect(queryClient.getQueryData(["me"])).toBeUndefined();
+        expect(world.user).toBeNull();
+        expect(savedProgress()).toMatchObject({ current: 2 });
+    });
+
+    it("the message goes away when the visitor tries again", async () => {
+        const world = worldAs("recruiter", "demo-a", { loginReply: EVALUATOR_REFUSED });
+        startedAt(4);
+        renderShell();
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole("button", { name: "Continue as Evaluator" }));
+        expect(await screen.findByRole("alert")).toBeInTheDocument();
+        // The retry waits for an answer, so the old message must already be gone.
+        world.loginReply = deferred<{ status: number }>().promise;
+        await user.click(screen.getByRole("button", { name: "Continue the tour" }));
+        await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    });
+
+    it("a failing logout shows the message in the panel and changes nothing else", async () => {
+        const world = worldAs("recruiter", "demo-a", {
+            logoutReply: {
+                status: 500,
+                body: { error: { code: "x", message: "x", details: null } },
+            },
+        });
+        startedAt(4);
+        const { router, queryClient } = renderShell("/jobs");
+        await userEvent
+            .setup()
+            .click(await screen.findByRole("button", { name: "Continue as Evaluator" }));
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+            "Could not sign in as Evaluator",
+        );
+        expect(router.state.location.pathname).toBe("/jobs");
+        expect(queryClient.getQueryData(["me"])).toMatchObject({ roles: ["recruiter"] });
+        expect(world.user).toEqual({ login: "recruiter", org: "demo-a" });
+        expect(screen.getByRole("button", { name: "Continue as Evaluator" })).toBeEnabled();
+    });
+});
+
+describe("TourPanel focus", () => {
+    it("moves focus to the step heading after Next", async () => {
+        worldAs("recruiter", "demo-a", { mariaStage: "initial_eval" });
+        startedAt(1);
+        renderShell(`/jobs/${IDS.jobId}/applications/${IDS.mariaId}`);
+        await userEvent.setup().click(await screen.findByRole("button", { name: "Next" }));
+        expect(await screen.findByRole("heading", { name: "See the email" })).toHaveFocus();
+    });
+
+    it("moves focus to the heading after Skip, Back and a pick in All steps", async () => {
+        worldAs("recruiter");
+        startedAt(1);
+        renderShell();
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole("button", { name: "Skip" }));
+        expect(await screen.findByRole("heading", { name: "See the email" })).toHaveFocus();
+        await user.click(screen.getByRole("button", { name: "Back" }));
+        expect(await screen.findByRole("heading", { name: "Move an applicant" })).toHaveFocus();
+        await user.click(screen.getByRole("button", { name: "All steps" }));
+        await user.click(screen.getByRole("button", { name: /Open a job board/ }));
+        expect(await screen.findByRole("heading", { name: "Open a job board" })).toHaveFocus();
+    });
+
+    it("moves focus to the heading after a user switch remounts the panel", async () => {
+        worldAs("recruiter");
+        startedAt(4);
+        renderShell();
+        await userEvent
+            .setup()
+            .click(await screen.findByRole("button", { name: "Continue as Evaluator" }));
+        await waitFor(() =>
+            expect(screen.getByRole("heading", { name: "Fill in an evaluation" })).toHaveFocus(),
+        );
+    });
+
+    it("leaves focus alone when a step ticks", async () => {
+        const world = worldAs("recruiter");
+        startedAt(1);
+        const { queryClient } = renderShell(`/jobs/${IDS.jobId}/applications/${IDS.mariaId}`);
+        await panel();
+        const notes = screen.getByLabelText("Notes");
+        await userEvent.setup().click(notes);
+        expect(notes).toHaveFocus();
+        world.mariaStage = "initial_eval";
+        await act(async () => {
+            await queryClient.invalidateQueries({ queryKey: ["application", IDS.mariaId] });
+        });
+        await waitFor(() =>
+            expect(screen.getByRole("status")).toHaveTextContent(TOUR_STEPS[1]!.doneText),
+        );
+        expect(notes).toHaveFocus();
+    });
+
+    it("does not take focus when the panel first appears", async () => {
+        worldAs("recruiter");
+        startedAt(1);
+        renderShell();
+        await panel();
+        expect(document.body).toHaveFocus();
+    });
+
+    it("keeps a status region mounted while a step is shown", async () => {
+        worldAs("recruiter");
+        startedAt(1);
+        renderShell();
+        await panel();
+        expect(screen.getByRole("status")).toBeEmptyDOMElement();
     });
 });
 

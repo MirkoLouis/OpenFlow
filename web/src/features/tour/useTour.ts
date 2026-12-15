@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router";
 import { subscribeToResponses } from "../../lib/apiClient";
 import { useApplication, useSubmissions } from "../application/queries";
 import { sampleEmail } from "../auth/sampleAccounts";
 import { useMe } from "../auth/useMe";
-import { useSwitchUser } from "../auth/useSwitchUser";
+import { SessionLostError, forgetSession, useSwitchUser } from "../auth/useSwitchUser";
 import { useApplicationDocuments } from "../documents/queries";
 import { useJobs } from "../jobs/queries";
 import { useNotifications } from "../notifications/queries";
@@ -20,7 +21,12 @@ import {
     type TourFacts,
     type TourStep,
 } from "./steps";
-import { describeSwitchFailure, type SwitchFailure } from "./switchFailure";
+import { cancelStepFocus, requestStepFocus } from "./stepFocus";
+import {
+    SWITCH_FAILURE_STATE_KEY,
+    describeSwitchFailure,
+    type SwitchFailure,
+} from "./switchFailure";
 
 const POLL_INTERVAL_MS = 3000;
 const NO_IDS: SampleIds = { jobId: "", mariaId: "", luisId: "" };
@@ -37,6 +43,7 @@ export interface TourState {
     isSwitching: boolean;
     failure: SwitchFailure | null;
     currentUserName: string;
+    focusToken: number; // changes when the heading should take focus
     actions: {
         start: () => void;
         continueAs: () => void;
@@ -53,6 +60,7 @@ export interface TourState {
 // The tour's brain: progress in storage, checks of the current step and the user switches.
 export function useTour(demo: DemoInfo): TourState {
     const navigate = useNavigate();
+    const queryClient = useQueryClient();
     const { pathname } = useLocation();
     const switchUser = useSwitchUser();
     const { data: me } = useMe();
@@ -62,6 +70,7 @@ export function useTour(demo: DemoInfo): TourState {
     const [isSwitching, setIsSwitching] = useState(false);
     const switchingRef = useRef(false);
     const [failure, setFailure] = useState<SwitchFailure | null>(null);
+    const [focusToken, setFocusToken] = useState(0);
 
     // Every change goes to storage at once, so whatever mounts next reads the same progress.
     const commit = useCallback((next: TourProgress | null) => {
@@ -148,26 +157,47 @@ export function useTour(demo: DemoInfo): TourState {
         switchingRef.current = true;
         setIsSwitching(true);
         setFailure(null);
+        // Another user gets a new panel (keyed by user id), which takes focus when it mounts;
+        // the same user keeps this panel, which is asked directly.
+        const isNewPanel = me?.user.email !== sampleEmail(account.login, account.org);
+        if (isNewPanel) requestStepFocus();
         try {
             await work();
+            if (!isNewPanel) setFocusToken((token) => token + 1);
         } catch (error) {
-            setFailure(describeSwitchFailure(error, account.label));
+            cancelStepFocus();
+            handleSwitchFailure(error, describeSwitchFailure(error, account.label));
         } finally {
             switchingRef.current = false;
             setIsSwitching(false);
         }
     };
 
-    const goTo = (index: number) =>
+    // A lost session cannot be shown in a panel for a user who is gone: go to the login card.
+    const handleSwitchFailure = (error: unknown, message: SwitchFailure) => {
+        if (!(error instanceof SessionLostError)) {
+            setFailure(message);
+            return;
+        }
+        forgetSession(queryClient);
+        void navigate("/login", { replace: true, state: { [SWITCH_FAILURE_STATE_KEY]: message } });
+    };
+
+    // Moves to another step and asks for focus, because the clicked button is gone afterwards.
+    const goTo = (index: number) => {
+        setFocusToken((token) => token + 1);
         update((current) => ({
             ...current,
             current: Math.max(0, Math.min(index, TOUR_STEPS.length)),
         }));
-    const move = (by: number) =>
+    };
+    const move = (by: number) => {
+        setFocusToken((token) => token + 1);
         update((current) => ({
             ...current,
             current: Math.max(0, Math.min(current.current + by, TOUR_STEPS.length)),
         }));
+    };
 
     return {
         progress,
@@ -180,6 +210,7 @@ export function useTour(demo: DemoInfo): TourState {
         isSwitching,
         failure,
         currentUserName: me?.user.display_name ?? "",
+        focusToken,
         actions: {
             start: () =>
                 void runSwitch(TOUR_STEPS[0]!.account, () =>

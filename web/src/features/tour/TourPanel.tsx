@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { DemoInfo } from "./demoInfo";
 import { TourAlert } from "./TourAlert";
 import { TourClosing } from "./TourClosing";
@@ -6,6 +6,7 @@ import { TourStepList } from "./TourStepList";
 import { TourStepView } from "./TourStepView";
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from "./tourStyles";
 import { TOUR_STEPS } from "./steps";
+import { consumeStepFocus } from "./stepFocus";
 import { useTour } from "./useTour";
 
 // Docked at the left of the shell on wide screens and above the content on narrow ones.
@@ -17,11 +18,21 @@ export function TourPanel({ demo }: { demo: DemoInfo }) {
     const tour = useTour(demo);
     const [showAllSteps, setShowAllSteps] = useState(false);
     const { progress, actions } = tour;
+    const sectionRef = useRef<HTMLElement>(null);
+
+    // After a step change or a user switch the clicked button is gone, so the heading takes focus.
+    // A request made before this panel mounted counts too; a plain page load makes none.
+    const { focusToken } = tour;
+    useEffect(() => {
+        const requested = consumeStepFocus();
+        if (!requested && focusToken === 0) return;
+        sectionRef.current?.querySelector<HTMLElement>("h2")?.focus();
+    }, [focusToken]);
 
     // Before the first start: one line.
     if (!progress) {
         return (
-            <section aria-label="Guided tour" className={PANEL_CLASSES}>
+            <section ref={sectionRef} aria-label="Guided tour" className={PANEL_CLASSES}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-medium text-slate-900">
                         Learn OpenFlow with a guided tour
@@ -50,7 +61,7 @@ export function TourPanel({ demo }: { demo: DemoInfo }) {
         : `Tour · ${tour.stepNumber} of ${TOUR_STEPS.length}`;
 
     return (
-        <section aria-label="Guided tour" className={PANEL_CLASSES}>
+        <section ref={sectionRef} aria-label="Guided tour" className={PANEL_CLASSES}>
             <div className="flex items-center justify-between gap-2">
                 <p className="font-medium text-slate-900">{counter}</p>
                 <div className="flex gap-2">

@@ -24,8 +24,31 @@ export function startSession(queryClient: QueryClient, me: Me): void {
     queryClient.setQueryData(ME_QUERY_KEY, me);
     void queryClient.refetchQueries({
         type: "active",
-        predicate: (query) => query.queryKey[0] !== ME_QUERY_KEY[0],
+        predicate: (query) => query.queryKey[0] !== ME_QUERY_KEY[0] && !survivesSession(query),
     });
+}
+
+// A switch failed after the old session ended: nobody is signed in now. The original error is
+// the cause; a failure of the first logout is not wrapped, because then nothing changed.
+export class SessionLostError extends Error {
+    constructor(cause: unknown) {
+        super("The session ended and the new one could not start.", { cause });
+        this.name = "SessionLostError";
+    }
+}
+
+// Logs in and runs prepare; any failure here leaves nobody signed in and becomes a SessionLostError.
+async function signInAndPrepare(
+    credentials: { email: string; password: string },
+    prepare?: () => Promise<void>,
+): Promise<Me> {
+    try {
+        const me = await login(credentials.email, credentials.password);
+        await runPrepare(prepare);
+        return me;
+    } catch (error) {
+        throw new SessionLostError(error);
+    }
 }
 
 // Runs prepare after a login. If it fails, the server session already belongs to the new user
@@ -50,8 +73,7 @@ export function useSwitchUser() {
         prepare?: () => Promise<void>,
     ): Promise<void> => {
         await logout();
-        const me = await login(credentials.email, credentials.password);
-        await runPrepare(prepare);
+        const me = await signInAndPrepare(credentials, prepare);
         startSession(queryClient, me);
         await navigate(target, { replace: true });
     };

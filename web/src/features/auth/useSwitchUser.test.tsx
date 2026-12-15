@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { QueryObserver, useQuery } from "@tanstack/react-query";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Outlet } from "react-router";
@@ -7,7 +7,7 @@ import { apiClient } from "../../lib/apiClient";
 import { renderWithProviders } from "../../test/renderWithProviders";
 import { useMe } from "./useMe";
 import { createQueryClient } from "../../lib/queryClient";
-import { forgetSession, useSwitchUser } from "./useSwitchUser";
+import { SessionLostError, forgetSession, startSession, useSwitchUser } from "./useSwitchUser";
 
 // A scripted answer, or a promise of one that the test settles later (a slow request).
 type Reply = { status: number; body?: unknown };
@@ -236,7 +236,10 @@ describe("useSwitchUser", () => {
             "/",
         );
         await userEvent.setup().click(screen.getByRole("button", { name: "Switch" }));
-        await waitFor(() => expect(outcome).toMatchObject({ code: "auth.invalid_credentials" }));
+        await waitFor(() => expect(outcome).toBeInstanceOf(SessionLostError));
+        expect((outcome as SessionLostError).cause).toMatchObject({
+            code: "auth.invalid_credentials",
+        });
         expect(router.state.location.pathname).toBe("/");
     });
 
@@ -259,7 +262,8 @@ describe("useSwitchUser", () => {
             "/",
         );
         await userEvent.setup().click(screen.getByRole("button", { name: "Switch" }));
-        await waitFor(() => expect(outcome).toMatchObject({ message: "no seed" }));
+        await waitFor(() => expect(outcome).toBeInstanceOf(SessionLostError));
+        expect((outcome as SessionLostError).cause).toMatchObject({ message: "no seed" });
         expect(router.state.location.pathname).toBe("/");
     });
 });
@@ -292,7 +296,8 @@ describe("useSwitchUser when prepare fails", () => {
         const failure = new Error("no seed");
         const { outcome } = renderFailingPrepare(failure);
         await userEvent.setup().click(screen.getByRole("button", { name: "Switch" }));
-        await waitFor(() => expect(outcome.error).toBe(failure));
+        await waitFor(() => expect(outcome.error).toBeInstanceOf(SessionLostError));
+        expect((outcome.error as SessionLostError).cause).toBe(failure);
         order.push(...log);
         expect(order).toEqual([
             "POST /api/auth/logout",
@@ -301,7 +306,7 @@ describe("useSwitchUser when prepare fails", () => {
         ]);
     });
 
-    it("rethrows the original error even when the second logout fails", async () => {
+    it("carries the original error as cause even when the second logout fails", async () => {
         scriptFetch(
             routes({
                 "POST /api/auth/logout": [
@@ -313,7 +318,8 @@ describe("useSwitchUser when prepare fails", () => {
         const failure = new Error("no seed");
         const { outcome } = renderFailingPrepare(failure);
         await userEvent.setup().click(screen.getByRole("button", { name: "Switch" }));
-        await waitFor(() => expect(outcome.error).toBe(failure));
+        await waitFor(() => expect(outcome.error).toBeInstanceOf(SessionLostError));
+        expect((outcome.error as SessionLostError).cause).toBe(failure);
     });
 
     it("leaves the cache and the route as they were", async () => {
@@ -322,10 +328,60 @@ describe("useSwitchUser when prepare fails", () => {
         const { outcome, router, queryClient } = renderFailingPrepare(failure);
         queryClient.setQueryData(["jobs"], [{ id: "kept" }]);
         await userEvent.setup().click(screen.getByRole("button", { name: "Switch" }));
-        await waitFor(() => expect(outcome.error).toBe(failure));
+        await waitFor(() => expect(outcome.error).toBeInstanceOf(SessionLostError));
+        expect((outcome.error as SessionLostError).cause).toBe(failure);
         expect(router.state.location.pathname).toBe("/");
         expect(queryClient.getQueryData(["jobs"])).toEqual([{ id: "kept" }]);
         expect(queryClient.getQueryData(["me"])).toBeUndefined();
+    });
+});
+
+describe("useSwitchUser when the first logout fails", () => {
+    it("rejects with the logout error itself and changes nothing", async () => {
+        scriptFetch(
+            routes({
+                "POST /api/auth/logout": [
+                    { status: 500, body: { error: { code: "x", message: "x", details: null } } },
+                ],
+            }),
+        );
+        let outcome: unknown = "pending";
+        const { router, queryClient } = renderWithProviders(
+            [
+                { path: "/", element: <Switcher onResult={(result) => (outcome = result)} /> },
+                { path: "/target", element: <p>Target page</p> },
+            ],
+            "/",
+        );
+        queryClient.setQueryData(["jobs"], [{ id: "kept" }]);
+        await userEvent.setup().click(screen.getByRole("button", { name: "Switch" }));
+        await waitFor(() => expect(outcome).toMatchObject({ status: 500 }));
+        expect(outcome).not.toBeInstanceOf(SessionLostError);
+        expect(router.state.location.pathname).toBe("/");
+        expect(queryClient.getQueryData(["jobs"])).toEqual([{ id: "kept" }]);
+    });
+});
+
+describe("startSession", () => {
+    it("does not refetch a query that survives sessions", async () => {
+        const calls: string[] = [];
+        const client = createQueryClient();
+        const observer = new QueryObserver(client, {
+            queryKey: ["about-the-app"],
+            queryFn: () => {
+                calls.push("fetch");
+                return "app";
+            },
+            meta: { keepAcrossSessions: true },
+        });
+        const unsubscribe = observer.subscribe(() => undefined);
+        await waitFor(() => expect(calls).toHaveLength(1));
+        startSession(client, meBody("New") as never);
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+        expect(calls).toHaveLength(1);
+        unsubscribe();
     });
 });
 

@@ -1,11 +1,12 @@
 import { useState } from "react";
+import { useLocation } from "react-router";
 import { DevQuickLogin } from "../auth/DevQuickLogin";
 import { useSwitchUser } from "../auth/useSwitchUser";
 import type { DemoInfo } from "./demoInfo";
 import { saveProgress } from "./progress";
 import { beginTour, hasUnfinishedProgress } from "./startTour";
 import { TourAlert } from "./TourAlert";
-import { describeSwitchFailure, type SwitchFailure } from "./switchFailure";
+import { describeSwitchFailure, readSwitchFailure, type SwitchFailure } from "./switchFailure";
 import { TOUR_STEPS } from "./steps";
 import { PRIMARY_BUTTON } from "./tourStyles";
 
@@ -20,7 +21,11 @@ export function TourCard({ demo, onPick }: TourCardProps) {
     // Read once per render; progress only changes when this card is left.
     const label = hasUnfinishedProgress() ? "Continue the tour" : "Start the tour";
     const [isStarting, setIsStarting] = useState(false);
-    const [failure, setFailure] = useState<SwitchFailure | null>(null);
+    const location = useLocation();
+    // A switch from the panel that failed sends the visitor here with the reason in the state.
+    const [failure, setFailure] = useState<SwitchFailure | null>(() =>
+        readSwitchFailure(location.state),
+    );
 
     // Signs in as the recruiter and opens the jobs page; a failure stays on the card as a message.
     const start = async () => {

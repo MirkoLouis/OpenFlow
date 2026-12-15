@@ -19,6 +19,8 @@ export interface World {
     notifications: unknown[];
     jobsByOrg: Record<Org, { id: string; title: string }[]>;
     loginReply: Reply | Promise<Reply> | null; // overrides the next logins
+    loginNetworkFailure: boolean; // logins never reach the server
+    logoutReply: Reply | null; // overrides the logout answer
     boardOverride: Reply | null;
     moveReply: Reply | null; // answer to POST .../moves
     calls: string[]; // "METHOD /path" of every request
@@ -38,6 +40,8 @@ export function newWorld(overrides: Partial<World> = {}): World {
             "demo-b": [{ id: "other-job", title: "DepEd Teacher I" }],
         },
         loginReply: null,
+        loginNetworkFailure: false,
+        logoutReply: null,
         boardOverride: null,
         moveReply: null,
         calls: [],
@@ -90,10 +94,12 @@ async function answer(world: World, method: string, path: string, body: unknown)
         return ok(meBodyFor(world.user.login, world.user.org));
     }
     if (method === "POST" && path === "/api/auth/logout") {
+        if (world.logoutReply) return world.logoutReply;
         world.user = null;
         return { status: 204 };
     }
     if (method === "POST" && path === "/api/auth/login") {
+        if (world.loginNetworkFailure) throw new TypeError("Failed to fetch");
         const reply = world.loginReply ? await world.loginReply : null;
         if (reply) return reply;
         const sample = parseSample(String((body as { email: string }).email));
