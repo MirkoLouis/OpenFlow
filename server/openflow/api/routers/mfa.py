@@ -129,17 +129,20 @@ async def start_enrollment(
     return EnrollmentResponse(secret=result.secret, qr_data_uri=result.qr_data_uri)
 
 
-@router.post("/enrollment/confirm")
+@router.post("/enrollment/confirm", response_model=RecoveryCodesResponse)
 async def confirm_enrollment(
     body: CodeRequest,
+    request: Request,
     response: Response,
     session: DbSession,
     account: CurrentAccount,
     settings: Annotated[Settings, Depends(app_settings)],
     cipher: Annotated[SecretCipher, Depends(secret_cipher)],
-) -> RecoveryCodesResponse:
+) -> RecoveryCodesResponse | Response:
     """Confirm the new authenticator with its first code."""
     result = await mfa_account.confirm_enrollment(session, account, body.code, cipher)
+    if isinstance(result, AppError):
+        return respond(request.scope, result)
     start_session(response, settings, result.token)
     return RecoveryCodesResponse(recovery_codes=result.recovery_codes)
 

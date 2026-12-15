@@ -39,3 +39,5 @@ class UserSession(Base):
     pending_mfa_secret: Mapped[bytes | None] = mapped_column()
     pending_mfa_replaces: Mapped[bool | None] = mapped_column()
     pending_mfa_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Wrong codes typed for that setup; too many end it.
+    pending_mfa_failures: Mapped[int] = mapped_column(server_default=text("0"))

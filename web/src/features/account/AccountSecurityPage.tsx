@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { QueryStatus, hasNoData } from "../../components/QueryStatus";
+import { ERROR_CODES, hasErrorCode } from "../../lib/apiErrors";
 import { ME_QUERY_KEY } from "../auth/authApi";
 import { MfaSetupStep } from "../auth/MfaSetupStep";
 import { RecoveryCodesStep } from "../auth/RecoveryCodesStep";
@@ -84,6 +85,23 @@ export function AccountSecurityPage() {
         setStep({ kind: "overview", notice: "Your sign-in settings have changed." });
     };
 
+    // This session's token is no longer valid. If nobody is signed in now, the shell leads to the
+    // sign-in page; otherwise another tab made a change, and the cookie already has its new token.
+    const handleSignedOut = async () => {
+        await queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY });
+        if (queryClient.getQueryData(ME_QUERY_KEY)) await showOutdated();
+    };
+
+    // Confirms the new authenticator; CodeForm shows every other failure itself.
+    const confirmSetup = async (code: string) => {
+        try {
+            showCodes(await confirmEnrollment(code));
+        } catch (error) {
+            if (!hasErrorCode(error, ERROR_CODES.authNotAuthenticated)) throw error;
+            await handleSignedOut();
+        }
+    };
+
     if (step.kind === "step-up") {
         return (
             <StepUpForm
@@ -92,8 +110,7 @@ export function AccountSecurityPage() {
                 onSubmit={(stepUp) => perform(step.action, stepUp)}
                 onCancel={() => setStep(OVERVIEW)}
                 onOutdated={showOutdated}
-                // The session check answers "nobody", and the shell leads to the sign-in page.
-                onSignedOut={() => queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY })}
+                onSignedOut={handleSignedOut}
             />
         );
     }
@@ -104,7 +121,7 @@ export function AccountSecurityPage() {
                 qrDataUri={step.enrollment.qr_data_uri}
                 submitLabel={step.replaces ? "Replace" : "Turn on"}
                 backLabel="Cancel"
-                confirm={async (code) => showCodes(await confirmEnrollment(code))}
+                confirm={confirmSetup}
                 onRestart={(notice) => setStep({ kind: "overview", notice })}
                 onBack={() => setStep(OVERVIEW)}
             />

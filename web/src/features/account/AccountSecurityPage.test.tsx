@@ -16,7 +16,7 @@ const ME = {
 };
 const CODE_FIELD = "Code from your app or a recovery code";
 const WRONG_CODE =
-    "That code did not work. Check that your phone's clock is right, and try the newest code. A code you just signed in with can't be used again.";
+    "That code did not work. Check that your phone's clock is right, and try the newest code. If you just used this code, wait for the next one.";
 
 type Routes = Record<string, (Reply | Promise<Reply>)[]>;
 
@@ -281,7 +281,11 @@ describe("AccountSecurityPage failures", () => {
         await stepUp(user);
         await user.type(await screen.findByLabelText("Code from your app"), "123456");
         await user.click(screen.getByRole("button", { name: "Turn on" }));
-        expect(await screen.findByText("The setup timed out. Start again.")).toBeInTheDocument();
+        expect(
+            await screen.findByText(
+                "The setup timed out or had too many wrong codes. Start again.",
+            ),
+        ).toBeInTheDocument();
         expect(screen.getByText("Multi-factor sign-in: off")).toBeInTheDocument();
     });
 
@@ -308,6 +312,31 @@ describe("AccountSecurityPage failures", () => {
         });
         await user.click(screen.getByRole("button", { name: "Turn off" }));
         await stepUp(user, "654321");
+        await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+    });
+
+    it("shows the current state when another tab changed the same session", async () => {
+        const { router, user } = await openAccount([ON, statusReply(true, 10)], {
+            "POST /api/auth/mfa/disable": [errorReply(401, "auth.not_authenticated")],
+        });
+        await user.click(screen.getByRole("button", { name: "Turn off" }));
+        await stepUp(user, "654321");
+        // The cookie already holds the other tab's new token, so the user is still signed in.
+        expect(await screen.findByText("10 recovery codes left")).toBeInTheDocument();
+        expect(screen.getByText("Your sign-in settings have changed.")).toBeInTheDocument();
+        expect(router.state.location.pathname).toBe("/account");
+    });
+
+    it("goes to the sign-in page when the session ended during a setup", async () => {
+        const { router, user } = await openAccount([OFF], {
+            "GET /api/auth/me": [{ status: 200, body: ME }, { status: 401 }],
+            "POST /api/auth/mfa/enrollment": [ENROLLMENT],
+            "POST /api/auth/mfa/enrollment/confirm": [errorReply(401, "auth.not_authenticated")],
+        });
+        await user.click(screen.getByRole("button", { name: "Turn on" }));
+        await stepUp(user);
+        await user.type(await screen.findByLabelText("Code from your app"), "123456");
+        await user.click(screen.getByRole("button", { name: "Turn on" }));
         await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
     });
 

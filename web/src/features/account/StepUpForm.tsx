@@ -14,7 +14,7 @@ interface StepUpFormProps {
     onCancel: () => void;
     // The overview was out of date: show it again with current data.
     onOutdated: () => Promise<void>;
-    // Another device ended this session.
+    // This session's token is no longer valid.
     onSignedOut: () => Promise<void>;
 }
 

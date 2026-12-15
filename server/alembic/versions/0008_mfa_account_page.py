@@ -11,7 +11,12 @@ down_revision = "0007"
 branch_labels = None
 depends_on = None
 
-PENDING_COLUMNS = ("pending_mfa_secret", "pending_mfa_replaces", "pending_mfa_expires_at")
+PENDING_COLUMNS = (
+    "pending_mfa_secret",
+    "pending_mfa_replaces",
+    "pending_mfa_expires_at",
+    "pending_mfa_failures",
+)
 
 
 def upgrade() -> None:
@@ -23,6 +28,7 @@ def upgrade() -> None:
             ADD COLUMN pending_mfa_secret bytea,
             ADD COLUMN pending_mfa_replaces boolean,
             ADD COLUMN pending_mfa_expires_at timestamptz,
+            ADD COLUMN pending_mfa_failures int NOT NULL DEFAULT 0,
             ADD CONSTRAINT sessions_pending_mfa_complete CHECK (
                 num_nulls(pending_mfa_secret, pending_mfa_replaces, pending_mfa_expires_at)
                 IN (0, 3)
@@ -36,7 +42,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Take the delete grant back and drop the pending setup columns."""
     op.execute("REVOKE DELETE ON mfa_credentials, mfa_recovery_codes FROM openflow_app")
-    # The constraint goes first, since it spans all three columns.
+    # The constraint goes first, since it spans three of the columns.
     op.execute("ALTER TABLE sessions DROP CONSTRAINT sessions_pending_mfa_complete")
     # Column names come from the fixed tuple above.
     for column in PENDING_COLUMNS:

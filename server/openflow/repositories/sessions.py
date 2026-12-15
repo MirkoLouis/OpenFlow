@@ -111,7 +111,7 @@ async def rotate_session(
             "UPDATE sessions SET token_hash = :new_token_hash, "
             "mfa_verified_at = CASE WHEN :mfa_verified THEN now() END, "
             "pending_mfa_secret = NULL, pending_mfa_replaces = NULL, "
-            "pending_mfa_expires_at = NULL "
+            "pending_mfa_expires_at = NULL, pending_mfa_failures = 0 "
             "WHERE user_id = :user_id AND token_hash = :token_hash RETURNING id"
         ),
         {
@@ -126,10 +126,11 @@ async def rotate_session(
 
 @dataclass(frozen=True)
 class PendingSetup:
-    """A started MFA setup: the encrypted secret and whether it replaces an authenticator."""
+    """A started MFA setup: the encrypted secret, what it replaces and its wrong codes so far."""
 
     secret: bytes
     replaces: bool
+    failures: int
 
 
 async def store_pending_setup(
@@ -144,7 +145,8 @@ async def store_pending_setup(
     await session.execute(
         text(
             "UPDATE sessions SET pending_mfa_secret = :secret, pending_mfa_replaces = :replaces, "
-            "pending_mfa_expires_at = now() + make_interval(mins => :lifetime_minutes) "
+            "pending_mfa_expires_at = now() + make_interval(mins => :lifetime_minutes), "
+            "pending_mfa_failures = 0 "
             "WHERE token_hash = :token_hash"
         ),
         {
@@ -160,7 +162,7 @@ async def lock_pending_setup(session: AsyncSession, token_hash: bytes) -> Pendin
     """Read and lock the session's started setup; None when there is none or it has lapsed."""
     result = await session.execute(
         text(
-            "SELECT pending_mfa_secret, pending_mfa_replaces FROM sessions "
+            "SELECT pending_mfa_secret, pending_mfa_replaces, pending_mfa_failures FROM sessions "
             "WHERE token_hash = :token_hash AND pending_mfa_expires_at > clock_timestamp() "
             "FOR UPDATE"
         ),
@@ -169,4 +171,27 @@ async def lock_pending_setup(session: AsyncSession, token_hash: bytes) -> Pendin
     row = result.first()
     if row is None:
         return None
-    return PendingSetup(row.pending_mfa_secret, row.pending_mfa_replaces)
+    return PendingSetup(row.pending_mfa_secret, row.pending_mfa_replaces, row.pending_mfa_failures)
+
+
+async def count_setup_failure(session: AsyncSession, token_hash: bytes) -> None:
+    """Count a wrong code for the session's started setup (its row must be locked)."""
+    await session.execute(
+        text(
+            "UPDATE sessions SET pending_mfa_failures = pending_mfa_failures + 1 "
+            "WHERE token_hash = :token_hash"
+        ),
+        {"token_hash": token_hash},
+    )
+
+
+async def drop_pending_setup(session: AsyncSession, token_hash: bytes) -> None:
+    """Forget the session's started setup; the session itself goes on."""
+    await session.execute(
+        text(
+            "UPDATE sessions SET pending_mfa_secret = NULL, pending_mfa_replaces = NULL, "
+            "pending_mfa_expires_at = NULL, pending_mfa_failures = 0 "
+            "WHERE token_hash = :token_hash"
+        ),
+        {"token_hash": token_hash},
+    )

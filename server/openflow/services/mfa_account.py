@@ -37,6 +37,9 @@ from openflow.services.auth import (
 from openflow.services.login_challenge import SETUP_LIFETIME_MINUTES, TOKEN_BYTES
 from openflow.services.mfa import check_second_factor, record_enabled
 
+# Enough for typing mistakes, far too few to guess a code.
+MAX_SETUP_FAILURES = 10
+
 
 @dataclass(frozen=True)
 class Account:
@@ -126,10 +129,11 @@ async def start_enrollment(
 
 async def confirm_enrollment(
     session: AsyncSession, account: Account, code: str, cipher: SecretCipher
-) -> NewCodes:
+) -> NewCodes | AppError:
     """Turn on or replace the authenticator once the new one shows a right code.
 
-    Wrong codes are not counted: the new secret is on the person's own screen.
+    Wrong codes do not count towards the sign-in lock, but too many end this setup: whoever
+    holds a stolen session never saw the new secret and could only guess.
     """
     org_id, user_id = account.principal.org_id, account.principal.user_id
     pending = await sessions_repository.lock_pending_setup(session, account.token_hash)
@@ -137,7 +141,7 @@ async def confirm_enrollment(
         raise AppError(error_catalog.AUTH_MFA_ENROLLMENT_EXPIRED)
     time_step = matched_time_step(cipher.decrypt(user_id, pending.secret), code)
     if time_step is None:
-        raise AppError(error_catalog.AUTH_MFA_INVALID_CODE)
+        return await refuse_setup_code(session, account, pending)
     enabled = await lock_mfa(session, account) is not None
     # What the start proved must still fit: a setup started without a code never replaces an
     # authenticator that has appeared since.
@@ -159,6 +163,17 @@ async def confirm_enrollment(
         await record_enabled(session, org_id, user_id)
     recovery_codes = await renew_recovery_codes(session, account)
     return NewCodes(await end_change(session, account, mfa_verified=True), recovery_codes)
+
+
+async def refuse_setup_code(
+    session: AsyncSession, account: Account, pending: sessions_repository.PendingSetup
+) -> AppError:
+    """Count a wrong code or end the setup; returned, not raised, so that this is kept."""
+    if pending.failures + 1 >= MAX_SETUP_FAILURES:
+        await sessions_repository.drop_pending_setup(session, account.token_hash)
+        return AppError(error_catalog.AUTH_MFA_ENROLLMENT_EXPIRED)
+    await sessions_repository.count_setup_failure(session, account.token_hash)
+    return AppError(error_catalog.AUTH_MFA_INVALID_CODE)
 
 
 async def create_recovery_codes(

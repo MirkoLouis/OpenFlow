@@ -30,7 +30,7 @@ describe("formatRetryDelay", () => {
 describe("describeCodeError for a setup", () => {
     it("starts over when the setup has timed out", () => {
         expect(describeCodeError(apiError(409, "auth.mfa_enrollment_expired"))).toEqual({
-            message: "The setup timed out. Start again.",
+            message: "The setup timed out or had too many wrong codes. Start again.",
             restart: true,
         });
     });

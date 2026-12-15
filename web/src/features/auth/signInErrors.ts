@@ -45,7 +45,10 @@ export function describeCodeError(error: unknown): CodeFailure {
         return { message: TIMED_OUT_MESSAGE, restart: true };
     }
     if (error.code === ERROR_CODES.authMfaEnrollmentExpired) {
-        return { message: "The setup timed out. Start again.", restart: true };
+        return {
+            message: "The setup timed out or had too many wrong codes. Start again.",
+            restart: true,
+        };
     }
     if (error.code === ERROR_CODES.authMfaInvalidCode) {
         return {

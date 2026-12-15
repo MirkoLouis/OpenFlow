@@ -64,7 +64,8 @@ owner. Design: `docs/superpowers/specs/2026-12-15-mfa-design.md`.
   (step-up authentication), under the same limits and locks as the sign-in.
   Turning it off is refused while the user's permissions require it.
 - **A started setup waits on the session that started it**, encrypted, for 15
-  minutes. It ends with that session. It also records whether it replaces an
+  minutes. It ends with that session, and after ten wrong codes: they do not
+  count towards the lock, but a stolen session must not be able to guess. It also records whether it replaces an
   authenticator, so a setup started with the password alone never replaces
   one that appeared since.
 - **Every change signs out the user's other devices**, ends a sign-in that

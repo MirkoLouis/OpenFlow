@@ -116,7 +116,11 @@ AUTH_LOGIN_CHALLENGE_INVALID = ErrorSpec(
     "auth",
 )
 AUTH_MFA_ENROLLMENT_EXPIRED = ErrorSpec(
-    "auth.mfa_enrollment_expired", "conflict", 409, "This setup timed out, start again", "auth"
+    "auth.mfa_enrollment_expired",
+    "conflict",
+    409,
+    "This setup timed out or had too many wrong codes, start again",
+    "auth",
 )
 AUTH_MFA_STATE_CHANGED = ErrorSpec(
     "auth.mfa_state_changed",

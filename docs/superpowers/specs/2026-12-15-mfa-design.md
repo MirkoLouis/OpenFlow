@@ -180,7 +180,9 @@ PR 1. It replaces the fixed requirement for real installations.
 - The count and its audit entry must be stored even though the request ends
   in an error, which normally undoes everything the request wrote.
 - Wrong codes while confirming a new authenticator do not count: the secret
-  is on that person's screen, so there is nothing to guess. When replacing,
+  is on that person's screen, so there is nothing to guess. On the account
+  page ten of them end the setup, because a stolen session never saw the
+  secret and could only guess. When replacing,
   the code from the old authenticator does count, and a lock blocks it.
 - The existing login limiter is cleared by a correct password and therefore
   does not protect this step.

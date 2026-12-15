@@ -479,6 +479,51 @@ async def test_two_browsers_at_once(
     }
 
 
+async def test_a_setup_ends_after_ten_wrong_codes(
+    clients: Any, owner_engine: AsyncEngine, org_a: SeededUser
+) -> None:
+    """A stolen session cannot guess its way through a setup its owner left open."""
+    client = await clients()
+    secret, _ = await sign_in_with_mfa(client, org_a)
+    started = await start(client, await fresh_code(owner_engine, org_a, secret))
+    new_secret = started.json()["secret"]
+    before = await stored_secret(owner_engine, org_a)
+    for _ in range(9):
+        assert error_code(await confirm(client, wrong_code(new_secret))) == "auth.mfa_invalid_code"
+    tenth = await confirm(client, wrong_code(new_secret))
+    assert (tenth.status_code, error_code(tenth)) == (409, "auth.mfa_enrollment_expired")
+    # Now even the right code is too late.
+    late = await confirm(client, code_for(new_secret))
+    assert error_code(late) == "auth.mfa_enrollment_expired"
+    assert await stored_secret(owner_engine, org_a) == before
+    # A new setup starts counting from zero.
+    again = await start(client, await fresh_code(owner_engine, org_a, secret))
+    newest = again.json()["secret"]
+    assert error_code(await confirm(client, wrong_code(newest))) == "auth.mfa_invalid_code"
+    assert (await confirm(client, code_for(newest))).status_code == 200
+
+
+async def test_two_browsers_turn_on_at_once(
+    clients: Any, owner_engine: AsyncEngine, evaluator_a: SeededUser
+) -> None:
+    """With no authenticator to lock yet, one still wins and the other gets a known answer."""
+    client, other = await clients(), await clients()
+    started = []
+    for browser in (client, other):
+        await login(browser, evaluator_a)
+        started.append((browser, (await start(browser)).json()["secret"]))
+    answers = await asyncio.gather(
+        *(confirm(browser, code_for(secret)) for browser, secret in started)
+    )
+    winners = [answer for answer in answers if answer.status_code == 200]
+    assert len(winners) == 1, [answer.text for answer in answers]
+    loser = next(answer for answer in answers if answer.status_code != 200)
+    assert loser.status_code in (401, 409, 503), loser.text
+    assert await unused_code_hashes(owner_engine, evaluator_a) == {
+        hash_recovery_code(code) for code in winners[0].json()["recovery_codes"]
+    }
+
+
 async def test_one_session_twice_at_once(
     clients: Any, owner_engine: AsyncEngine, org_a: SeededUser
 ) -> None:
