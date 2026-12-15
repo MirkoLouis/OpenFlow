@@ -38,7 +38,7 @@ async def test_login_sets_cookie_and_me_works(client: httpx.AsyncClient, org_a: 
     me_response = await client.get("/api/auth/me")
     assert me_response.status_code == 200
     body = me_response.json()
-    assert body == response.json()
+    assert body == response.json()["me"]
     assert body["roles"] == ["owner"]
     assert body["user"]["email"] == "a@x.test"
     assert body["org"]["slug"] == "org-a"

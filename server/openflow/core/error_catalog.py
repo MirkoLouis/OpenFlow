@@ -98,6 +98,16 @@ AUTH_MFA_SECRET_UNREADABLE = ErrorSpec(
     "The authenticator secret could not be read",
     "auth",
 )
+AUTH_MFA_INVALID_CODE = ErrorSpec(
+    "auth.mfa_invalid_code", "permission", 401, "That code did not work", "auth"
+)
+AUTH_LOGIN_CHALLENGE_INVALID = ErrorSpec(
+    "auth.login_challenge_invalid",
+    "permission",
+    401,
+    "Your sign-in timed out, enter your password again",
+    "auth",
+)
 AUTHZ_MISSING_PERMISSION = ErrorSpec(
     "authz.missing_permission", "permission", 403, "You do not have permission to do this", "authz"
 )

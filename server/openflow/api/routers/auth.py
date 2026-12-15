@@ -7,10 +7,20 @@ from fastapi import APIRouter, Depends, Request, Response
 from openflow.core.authz import Principal, authenticated, public_route
 from openflow.core.config import Settings
 from openflow.core.db import DbSession
+from openflow.core.mfa_secrets import SecretCipher
 from openflow.core.rate_limit import LoginRateLimiter
-from openflow.core.security import SESSION_COOKIE
-from openflow.schemas.auth import LoginRequest, MeResponse
+from openflow.core.security import LOGIN_CHALLENGE_COOKIE, SESSION_COOKIE
+from openflow.schemas.auth import (
+    LoginRequest,
+    LoginResponse,
+    MeResponse,
+    MfaCodeResponse,
+    MfaSetupResponse,
+    SignedInResponse,
+)
 from openflow.services import auth as auth_service
+from openflow.services.auth import LoginResult
+from openflow.services.login_challenge import ChallengeIssued
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -28,6 +38,11 @@ def login_rate_limiter(request: Request) -> LoginRateLimiter:
     return request.app.state.login_rate_limiter
 
 
+def secret_cipher(request: Request) -> SecretCipher:
+    """The per-app cipher for authenticator secrets stored on app.state."""
+    return request.app.state.secret_cipher
+
+
 def cookie_attributes(settings: Settings) -> dict[str, object]:
     """Attributes shared by setting and clearing the session cookie."""
     return {
@@ -39,6 +54,27 @@ def cookie_attributes(settings: Settings) -> dict[str, object]:
     }
 
 
+def challenge_cookie_attributes(settings: Settings) -> dict[str, object]:
+    """Attributes of the login challenge cookie, which only /api/auth ever sees."""
+    return {
+        "key": LOGIN_CHALLENGE_COOKIE,
+        "path": "/api/auth",
+        "httponly": True,
+        "samesite": "strict",
+        "secure": settings.cookie_secure,
+    }
+
+
+def start_session(response: Response, settings: Settings, result: LoginResult) -> None:
+    """Set the session cookie and drop the challenge cookie that led here."""
+    response.set_cookie(
+        value=result.token,
+        max_age=settings.session_ttl_hours * 3600,
+        **cookie_attributes(settings),  # pyright: ignore[reportArgumentType]
+    )
+    response.delete_cookie(**challenge_cookie_attributes(settings))  # pyright: ignore[reportArgumentType]
+
+
 @router.post("/login", dependencies=[Depends(public_route())])
 async def login(
     body: LoginRequest,
@@ -47,8 +83,9 @@ async def login(
     session: DbSession,
     settings: Annotated[Settings, Depends(app_settings)],
     limiter: Annotated[LoginRateLimiter, Depends(login_rate_limiter)],
-) -> MeResponse:
-    """Verify credentials, start a session and set the cookie."""
+    cipher: Annotated[SecretCipher, Depends(secret_cipher)],
+) -> LoginResponse:
+    """Verify the password, then open a session or hand out a login challenge."""
     client_ip = request.client.host if request.client else UNKNOWN_CLIENT
     result = await auth_service.login(
         session,
@@ -57,13 +94,21 @@ async def login(
         password=body.password,
         client_ip=client_ip,
         ttl_hours=settings.session_ttl_hours,
+        mfa_required=settings.mfa_required,
+        cipher=cipher,
     )
-    response.set_cookie(
-        value=result.token,
-        max_age=settings.session_ttl_hours * 3600,
-        **cookie_attributes(settings),  # pyright: ignore[reportArgumentType]
-    )
-    return result.me
+    # A challenge never sets the session cookie: only the second step can.
+    if isinstance(result, ChallengeIssued):
+        response.set_cookie(
+            value=result.token,
+            max_age=result.max_age_seconds,
+            **challenge_cookie_attributes(settings),  # pyright: ignore[reportArgumentType]
+        )
+        if result.secret is None or result.qr_data_uri is None:
+            return MfaCodeResponse()
+        return MfaSetupResponse(secret=result.secret, qr_data_uri=result.qr_data_uri)
+    start_session(response, settings, result)
+    return SignedInResponse(me=result.me)
 
 
 @router.post("/logout", status_code=204, dependencies=[Depends(public_route())])
