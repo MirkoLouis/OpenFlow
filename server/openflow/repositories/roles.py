@@ -34,6 +34,39 @@ async def load_grants(session: AsyncSession, user_id: UUID) -> list[tuple[str, s
     return [(row.permission_key, row.scope) for row in result]
 
 
+@dataclass(frozen=True)
+class UserAccess:
+    """A user's role keys and raw (permission_key, scope) grants from all roles."""
+
+    user_id: UUID
+    role_keys: list[str]
+    grants: list[tuple[str, str]]
+
+
+async def list_active_user_access(session: AsyncSession, org_id: UUID) -> list[UserAccess]:
+    """Roles and grants of every active user of the org, in one query."""
+    result = await session.execute(
+        text(
+            "SELECT users.id, "
+            "ARRAY(SELECT roles.key FROM user_roles "
+            "JOIN roles ON roles.id = user_roles.role_id AND roles.org_id = user_roles.org_id "
+            "WHERE user_roles.user_id = users.id AND user_roles.org_id = users.org_id"
+            ") AS role_keys, "
+            "ARRAY(SELECT ARRAY[role_grants.permission_key, role_grants.scope] FROM user_roles "
+            "JOIN role_grants ON role_grants.role_id = user_roles.role_id "
+            "AND role_grants.org_id = user_roles.org_id "
+            "WHERE user_roles.user_id = users.id AND user_roles.org_id = users.org_id"
+            ") AS grants "
+            "FROM users WHERE users.org_id = :org_id AND users.is_active ORDER BY users.id"
+        ),
+        {"org_id": org_id},
+    )
+    return [
+        UserAccess(row.id, list(row.role_keys), [(key, scope) for key, scope in row.grants])
+        for row in result
+    ]
+
+
 async def insert_role(
     session: AsyncSession,
     *,

@@ -149,6 +149,25 @@ async def test_success_marks_succeeded_with_one_attempt_row(
     assert attempts[0].started_at is not None
 
 
+async def test_handler_note_is_stored_on_the_succeeded_attempt(
+    app_engine: AsyncEngine, owner_engine: AsyncEngine, org_a: SeededUser
+) -> None:
+    """A returned note is recorded on the attempt; the job itself carries no error."""
+
+    async def finish_with_note(session: AsyncSession, ctx: JobContext) -> AppError:
+        """Handler that succeeds but has something to say."""
+        return AppError(error_catalog.RESOURCE_NOT_FOUND, "nothing to do")
+
+    job_id = await add_job(app_engine, owner_engine, org_a.org_id)
+    await make_worker(app_engine, handlers={"test_noop": finish_with_note}).drain()
+    job = await job_row(owner_engine, org_a.org_id, job_id)
+    assert (job.status, job.last_error) == ("succeeded", None)
+    (attempt,) = await attempts_of(owner_engine, org_a.org_id, job_id)
+    assert attempt.outcome == "succeeded"
+    assert attempt.error["code"] == "resource.not_found"
+    assert attempt.error["message"] == "nothing to do"
+
+
 async def test_retryable_error_requeues_with_backoff(
     app_engine: AsyncEngine, owner_engine: AsyncEngine, org_a: SeededUser
 ) -> None:

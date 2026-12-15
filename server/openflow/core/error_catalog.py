@@ -32,8 +32,10 @@ AREAS = frozenset(
         "internal",
         "job",
         "move",
+        "notification",
         "org",
         "pipeline",
+        "reminder",
         "request",
         "resource",
         "role",
@@ -374,6 +376,22 @@ DEPENDENCY_FILE_STORAGE_FAILED = ErrorSpec(
     503,
     "The document file could not be stored",
     "dependency",
+)
+
+# --- notifications (recorded as notes on succeeded attempts, never raised) ---
+NOTIFICATION_NO_RECIPIENTS = ErrorSpec(
+    "notification.no_recipients",
+    "not_found",
+    404,
+    "Nobody with the role or permission has this application in scope",
+    "notification",
+)
+REMINDER_STALE = ErrorSpec(
+    "reminder.stale",
+    "conflict",
+    409,
+    "The application left the stage before the reminder was due",
+    "reminder",
 )
 
 # --- infrastructure ---

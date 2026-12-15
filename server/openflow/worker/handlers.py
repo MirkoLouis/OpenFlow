@@ -9,7 +9,8 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from openflow.actions import generate_document, send_email
+from openflow.actions import generate_document, notify_role, remind_after_days, send_email
+from openflow.core.errors import AppError
 from openflow.documents.convert import Converter
 from openflow.email.backends import EmailBackend
 from openflow.worker import test_noop
@@ -30,8 +31,9 @@ class JobContext:
     source_transition_id: UUID | None = None
 
 
-# A handler runs inside the job's transaction (tenant context already bound) and returns None.
-Handler = Callable[[AsyncSession, JobContext], Awaitable[None]]
+# A handler runs inside the job's transaction (tenant context already bound). It raises to fail;
+# a returned AppError is only a note on a successful attempt (why there was nothing to do).
+Handler = Callable[[AsyncSession, JobContext], Awaitable[AppError | None]]
 
 # Only kinds listed here are ever claimed by a worker; others stay queued.
 HANDLERS: Mapping[str, Handler] = {"test_noop": test_noop.run}
@@ -43,7 +45,12 @@ def build_handlers(
     storage_dir: Path | None = None,
 ) -> Mapping[str, Handler]:
     """A new registry; send_email and generate_document are handled only once wired."""
-    handlers: dict[str, Handler] = {"test_noop": test_noop.run}
+    # These need no settings, so every worker runs them.
+    handlers: dict[str, Handler] = {
+        "test_noop": test_noop.run,
+        "notify_role": notify_role.run,
+        "remind_after_days": remind_after_days.run,
+    }
     # Bind the backend so the handler keeps the common (session, ctx) shape.
     if email is not None:
         handlers["send_email"] = partial(send_email.run, backend=email)

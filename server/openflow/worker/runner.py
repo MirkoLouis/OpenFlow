@@ -198,11 +198,11 @@ class Worker:
             try:
                 # The savepoint undoes the handler's writes when it fails.
                 async with session.begin_nested():
-                    await self.handlers[job.kind](session, self.context_of(job))
+                    note = await self.handlers[job.kind](session, self.context_of(job))
             except Exception as error:
                 await self.record_failure(session, job, error)
                 return
-            await self.record_success(session, job)
+            await self.record_success(session, job, note)
 
     def context_of(self, job: BackgroundJob) -> JobContext:
         """The handler's view of the job."""
@@ -217,8 +217,13 @@ class Worker:
             source_transition_id=job.source_transition_id,
         )
 
-    async def record_success(self, session: AsyncSession, job: BackgroundJob) -> None:
-        """Fenced success; losing the lease raises so the handler's writes roll back too."""
+    async def record_success(
+        self, session: AsyncSession, job: BackgroundJob, note: AppError | None
+    ) -> None:
+        """Fenced success; losing the lease raises so the handler's writes roll back too.
+
+        The handler's note goes on the attempt only: the job itself has no error.
+        """
         worker_id = self.config.worker_id
         # No row back means another worker owns the job: abort the whole transaction.
         if not await job_claims.mark_succeeded(session, job.id, worker_id, job.attempts):
@@ -229,7 +234,7 @@ class Worker:
             worker_id=worker_id,
             outcome="succeeded",
             started_at=job.updated_at,
-            error=None,
+            error=error_record(note) if note is not None else None,
         )
 
     async def record_failure(

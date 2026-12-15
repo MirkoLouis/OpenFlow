@@ -96,7 +96,7 @@ async def list_board_rows(
 
 @dataclass(frozen=True)
 class EmailSubject:
-    """The application, candidate, job and org values an outgoing email is built from."""
+    """The application, candidate, job and org values an action's output is built from."""
 
     pipeline_version_id: UUID
     candidate_full_name: str
@@ -104,6 +104,7 @@ class EmailSubject:
     job_title: str
     job_department: str | None
     org_name: str
+    job_id: UUID
 
 
 async def get_email_subject(session: AsyncSession, application_id: UUID) -> EmailSubject | None:
@@ -116,6 +117,7 @@ async def get_email_subject(session: AsyncSession, application_id: UUID) -> Emai
             Job.title,
             Job.department,
             Org.name,
+            Job.id,
         )
         .join(Candidate, Candidate.id == Application.candidate_id)
         .join(Job, Job.id == Application.job_id)

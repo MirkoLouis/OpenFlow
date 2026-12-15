@@ -43,5 +43,6 @@ code is held to the same security and quality standards as hand-written code.
 | 2026-12-08 | https://claude.ai/code/session_011MzDBsWARQ5GiH1hQnyaWM | Phase 3b outbox and worker: plan, subagent-driven implementation (outbox tables and claim functions, worker with LISTEN/NOTIFY and kill-test, jobs-queue ops API and Operations page, OrgCache), per-task reviews and fix rounds |
 | 2026-12-08 | https://claude.ai/code/session_011MzDBsWARQ5GiH1hQnyaWM | Phase 3c email: plan, subagent-driven implementation (seed templates and validation, message_templates/email_mock_deliveries, sandboxed rendering, smtp/mock_api/flaky backends, send_email handler, email kill-test, Mailpit in dev/demo), per-task reviews and fix rounds |
 | 2026-12-11 | https://claude.ai/code/session_011MzDBsAHL3QgTzcFA4yK9K | Phase 3d documents: subagent-driven implementation of plan 2026-12-11-phase-3d-documents (seed DOCX, documents table, render/convert/store, worker handler, API, pdf.js preview, deploy) |
+| 2026-12-15 | https://claude.ai/code/session_011MzDBrpopGF4hbYwynqLm9 | CI workflow (PR #9); phase 3e notifications: plan, inline test-first implementation (notifications table, notify_role and remind_after_days handlers, API, header bell, demo data), ADR 0013, phase 3 retro, whole-branch spec review |
 
 Format based on https://ai-disclosure.trueberryless.org/.

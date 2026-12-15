@@ -2,7 +2,7 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { RequireAuth } from "../features/auth/RequireAuth";
-import { mockFetch } from "../test/mockFetch";
+import { mockFetchRoutes, type MockReply } from "../test/mockFetch";
 import { renderWithProviders } from "../test/renderWithProviders";
 import { AppShell, EmptyState } from "./AppShell";
 
@@ -12,6 +12,17 @@ const meBody = {
     roles: ["owner", "recruiter"],
     permissions: {},
 };
+
+const noNotifications = { status: 200, body: { items: [], unread_count: 0 } };
+
+// Scripts the shell's requests by route: the session, the bell's list and the logout reply.
+function mockShell(me: unknown = meBody, logoutReply: MockReply = { status: 204 }) {
+    return mockFetchRoutes({
+        "GET /api/auth/me": { status: 200, body: me },
+        "GET /api/notifications": noNotifications,
+        "POST /api/auth/logout": logoutReply,
+    });
+}
 
 // Shell route behind RequireAuth plus a login landing route.
 function renderShell() {
@@ -34,7 +45,7 @@ function renderShell() {
 
 describe("AppShell", () => {
     it("shows org, user, roles and the empty state", async () => {
-        mockFetch({ status: 200, body: meBody });
+        mockShell();
         renderShell();
         expect(await screen.findByText("Acme")).toBeInTheDocument();
         expect(screen.getByText("Ada (a@b.test)")).toBeInTheDocument();
@@ -43,7 +54,7 @@ describe("AppShell", () => {
     });
 
     it("shows the Operations nav link only with jobs.view", async () => {
-        mockFetch({ status: 200, body: { ...meBody, permissions: { "jobs.view": "org" } } });
+        mockShell({ ...meBody, permissions: { "jobs.view": "org" } });
         renderShell();
         expect(await screen.findByRole("link", { name: "Operations" })).toHaveAttribute(
             "href",
@@ -52,8 +63,14 @@ describe("AppShell", () => {
         expect(screen.getByRole("link", { name: "Jobs" })).toHaveAttribute("href", "/jobs");
     });
 
+    it("shows the notification bell", async () => {
+        mockShell();
+        renderShell();
+        expect(await screen.findByRole("button", { name: "Notifications" })).toBeInTheDocument();
+    });
+
     it("Operations nav link hidden without jobs.view", async () => {
-        mockFetch({ status: 200, body: meBody });
+        mockShell();
         renderShell();
         await screen.findByText("Acme");
         expect(screen.getByRole("link", { name: "Jobs" })).toBeInTheDocument();
@@ -61,23 +78,23 @@ describe("AppShell", () => {
     });
 
     it("logout posts, clears the session and goes to /login", async () => {
-        const spy = mockFetch({ status: 200, body: meBody }, { status: 204 });
+        const spy = mockShell();
         const { router, queryClient } = renderShell();
         await userEvent.setup().click(await screen.findByRole("button", { name: "Logout" }));
         expect(await screen.findByText("Login page")).toBeInTheDocument();
         expect(router.state.location.pathname).toBe("/login");
         expect(queryClient.getQueryData(["me"])).toBeUndefined();
-        expect((spy.mock.calls[1] as unknown[] | undefined)?.[0]).toBe("/api/auth/logout");
+        expect(spy).toHaveBeenCalledWith(
+            "/api/auth/logout",
+            expect.objectContaining({ method: "POST" }),
+        );
     });
 
     it("logout with an already expired session (401) behaves like success", async () => {
-        mockFetch(
-            { status: 200, body: meBody },
-            {
-                status: 401,
-                body: { error: { code: "auth.not_authenticated", message: "no", details: null } },
-            },
-        );
+        mockShell(meBody, {
+            status: 401,
+            body: { error: { code: "auth.not_authenticated", message: "no", details: null } },
+        });
         const { router, queryClient } = renderShell();
         await userEvent.setup().click(await screen.findByRole("button", { name: "Logout" }));
         expect(await screen.findByText("Login page")).toBeInTheDocument();

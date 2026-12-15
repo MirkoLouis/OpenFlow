@@ -22,11 +22,10 @@ from openflow.services import applications, candidates, jobs, moves, submissions
 from openflow.services.demo_data import (
     DEMO_ORG_SLUGS,
     DEMO_PIPELINES,
-    DEMO_ROLE_KEYS,
-    DEPED_SLUG,
-    DEPED_TEAM_ROLES,
+    DEMO_USERS,
     JOB_ADMIN_ROLE,
     RECRUITER_ROLE,
+    TEAM_ROLES_BY_SEED,
     DemoCandidate,
     DemoPipeline,
 )
@@ -57,35 +56,35 @@ def new_demo_password() -> str:
     return secrets.token_urlsafe(12)
 
 
-def role_email(role_key: str, slug: str) -> str:
-    """The demo login of a role in an org, e.g. recruiter@demo-a.test."""
-    return f"{role_key}@{slug}.test"
+def demo_email(login: str, slug: str) -> str:
+    """The email of a demo login in an org, e.g. recruiter@demo-a.test."""
+    return f"{login}@{slug}.test"
 
 
 async def create_demo_users(
     session: AsyncSession, org_id: UUID, owner_id: UUID, slug: str, password: str
 ) -> dict[str, UUID]:
-    """One user per preset role (the owner already exists); returns role key -> user id."""
+    """Create the demo users (the owner already exists); returns login -> user id."""
     password_hash = hash_password(password)
     role_ids = {
         row.key: row.id for row in await roles_repository.list_roles(session, org_id=org_id)
     }
     users = {OWNER_ROLE: owner_id}
-    # Every non-owner preset gets a user holding exactly that role.
-    for role_key in DEMO_ROLE_KEYS:
-        if role_key == OWNER_ROLE:
+    # Every other demo user holds exactly one role.
+    for demo_user in DEMO_USERS:
+        if demo_user.login == OWNER_ROLE:
             continue
         user_id = await users_repository.insert_user(
             session,
             org_id=org_id,
-            email=role_email(role_key, slug),
-            display_name=PRESET_ROLES[role_key].name,
+            email=demo_email(demo_user.login, slug),
+            display_name=demo_user.display_name or PRESET_ROLES[demo_user.role_key].name,
             password_hash=password_hash,
         )
         await roles_repository.assign_role(
-            session, org_id=org_id, user_id=user_id, role_id=role_ids[role_key]
+            session, org_id=org_id, user_id=user_id, role_id=role_ids[demo_user.role_key]
         )
-        users[role_key] = user_id
+        users[demo_user.login] = user_id
     return users
 
 
@@ -93,7 +92,9 @@ async def load_principals(
     session: AsyncSession, org_id: UUID, users: dict[str, UUID]
 ) -> dict[str, Principal]:
     """Principals built from the real users' stored grants, exactly as authentication does."""
-    return {role: await load_principal(session, user_id, org_id) for role, user_id in users.items()}
+    return {
+        login: await load_principal(session, user_id, org_id) for login, user_id in users.items()
+    }
 
 
 async def open_job(
@@ -103,15 +104,14 @@ async def open_job(
     version_id: UUID,
     users: dict[str, UUID],
 ) -> UUID:
-    """Create the seed's job, open it and (for DepEd) set the hiring team."""
+    """Create the seed's job, open it and set its hiring team."""
     admin = principals[JOB_ADMIN_ROLE]
     job = await jobs.create_job(
         session, admin, JobCreate(title=seed.name, pipeline_version_id=version_id)
     )
     await jobs.update_job(session, admin, job.id, JobUpdate(status="open"))
-    if seed.slug == DEPED_SLUG:
-        team = [users[role] for role in DEPED_TEAM_ROLES]
-        await jobs.replace_team(session, admin, job.id, team)
+    team = [users[role] for role in TEAM_ROLES_BY_SEED[seed.slug]]
+    await jobs.replace_team(session, admin, job.id, team)
     return job.id
 
 
@@ -191,7 +191,7 @@ async def seed_candidate(
 
 async def seed_demo_org(session: AsyncSession, slug: str, password: str) -> list[str]:
     """Create one demo org with users, one open job per seed and the demo candidates."""
-    owner_email = role_email(OWNER_ROLE, slug)
+    owner_email = demo_email(OWNER_ROLE, slug)
     created = await create_org(
         session,
         name=f"Demo {slug[-1].upper()}",
@@ -209,7 +209,7 @@ async def seed_demo_org(session: AsyncSession, slug: str, password: str) -> list
         pipeline = DEMO_PIPELINES[seed.slug]
         for demo in pipeline.candidates:
             await seed_candidate(session, principals, pipeline, job_id, demo)
-    return [role_email(role_key, slug) for role_key in DEMO_ROLE_KEYS]
+    return [demo_email(demo_user.login, slug) for demo_user in DEMO_USERS]
 
 
 async def seed_demo(session: AsyncSession, password: str | None = None) -> DemoSummary:
