@@ -14,7 +14,7 @@ Nothing else needs to be installed (no Docker, no manual `.env`).
 |---|---|---|---|
 | For | Learning what OpenFlow does | Changing the code | Real hiring |
 | Runs | The finished build, with the tour | Live source, hot reload | The finished build, no tour |
-| Address | http://localhost:8080 | http://localhost:5173 | Set by the operator |
+| Address | http://localhost:8080 | http://localhost:8080 | Set by the operator |
 | Data | Sample data in `.demo-data` | Sample data in `.pgdata` | The organization's own |
 | Email | Local inbox, 30% of sends fail on purpose | Local inbox | Really sent |
 
@@ -22,10 +22,11 @@ Nothing else needs to be installed (no Docker, no manual `.env`).
 git clone https://github.com/MirkoLouis/OpenFlow.git
 cd OpenFlow
 nix run .#demo    # new here? built app on :8080, with a guided tour
-nix run .#dev     # development: hot reload, web on :5173, API on :8000
+nix run .#dev     # development: hot reload, web on :8080, API on :8000
 ```
 
-Both commands also start Mailpit; the inbox with every email the worker sent is at http://localhost:8025.
+Both commands also start [Mailpit](https://mailpit.axllent.org/), a ready-made test inbox: it catches every email the worker sends, so nothing leaves your computer. Read them at http://localhost:8025.
+It is only for dev and demo. A real installation sends through your own mail server (`SMTP_*` in `deploy/.env`) and does not include Mailpit.
 
 Both commands start their own Postgres, apply migrations, seed demo data and print the URL and logins.
 Press Ctrl-C to stop everything they started. Run them from the repository root.
@@ -152,7 +153,7 @@ rm -rf .demo-data     # demo (database and generated PDFs)
 - `Postgres in ... is already running`: stop it with `nix develop -c scripts/dev-db.sh stop` (dev) or `nix develop -c pg_ctl -D .demo-data stop` (demo), then run the app again.
 - No terminal (CI, scripts, ssh without a TTY): the apps detect this and run without the TUI; the URL and logins are printed first.
 - The first run was interrupted during setup: stop the app, remove its data directory (see Resetting data) and run again.
-- A port is in use: the apps need 5173, 8000 and 54329 (dev) or 8080 and 54330 (demo), plus 1025 and 8025 for Mailpit. Stop whatever holds the port.
+- A port is in use: both apps need 8080, plus 1025 and 8025 for Mailpit; dev also needs 8000 and 54329, the demo 54330. Run only one of them at a time. Stop whatever holds the port.
 
 ## Docs
 

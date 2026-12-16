@@ -64,9 +64,9 @@ let
 
     # A stray dev Postgres would clash with the one process-compose starts
     require_postgres_stopped "$PGDATA" "nix develop -c scripts/dev-db.sh stop"
-    announce_and_configure_tui "http://localhost:5173"
+    announce_and_configure_tui "http://localhost:8080"
 
-    # --use-uds: the default TCP port 8080 would clash with the demo server
+    # --use-uds: the default TCP port 8080 would clash with the web address
     exec process-compose up --use-uds -f process-compose.yaml "$@"
   '';
 
@@ -97,7 +97,7 @@ let
     require_postgres_stopped "$PGDATA" "Ctrl-C in the terminal running the demo, or: nix develop -c pg_ctl -D .demo-data stop"
     announce_and_configure_tui "http://localhost:8080"
 
-    # --use-uds: the default TCP port 8080 would clash with the demo server
+    # --use-uds: the default TCP port 8080 would clash with the web address
     exec process-compose up --use-uds -f process-compose.demo.yaml "$@"
   '';
 in

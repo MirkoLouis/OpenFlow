@@ -47,7 +47,7 @@ processes:
 
   # Prints the login hint once seeding is done
   banner:
-    command: "echo \"OpenFlow dev: change the code, with hot reload. http://localhost:5173 — inbox: http://localhost:8025 — log in as <role>@demo-a.test / $DEMO_PASSWORD (roles: owner, hr_admin, recruiter, hiring_manager, evaluator, viewer)\""
+    command: "echo \"OpenFlow dev: change the code, with hot reload. http://localhost:8080 — inbox: http://localhost:8025 — log in as <role>@demo-a.test / $DEMO_PASSWORD (roles: owner, hr_admin, recruiter, hiring_manager, evaluator, viewer)\""
     depends_on:
       seed:
         condition: process_completed_successfully
@@ -59,7 +59,7 @@ processes:
       restart: exit_on_failure
     command: cd server && uv run uvicorn openflow.main:create_app --factory --reload --port 8000
     environment:
-      - ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+      - ALLOWED_ORIGINS=http://localhost:8080,http://127.0.0.1:8080
       - COOKIE_SECURE=false
     depends_on:
       migrate:
@@ -94,7 +94,7 @@ processes:
       mailpit:
         condition: process_healthy
 
-  # Vite dev server on :5173, proxying /api to the API
+  # Vite dev server on :8080, proxying /api to the API
   web:
     command: cd web && npm install --no-audit --no-fund && npm run dev
     depends_on:

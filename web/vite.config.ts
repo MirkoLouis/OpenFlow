@@ -7,7 +7,9 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
     plugins: [react(), tailwindcss()],
     server: {
-        port: 5173,
+        port: 8080,
+        // Fail when the demo holds the port: the API accepts requests from this address only.
+        strictPort: true,
         proxy: {
             "/api": {
                 target: "http://127.0.0.1:8000",
