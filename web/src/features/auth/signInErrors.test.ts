@@ -39,7 +39,7 @@ describe("describeCodeError for a setup", () => {
 describe("describePasswordError", () => {
     it("names wrong credentials by code", () => {
         expect(describePasswordError(apiError(401, "auth.invalid_credentials"))).toBe(
-            "Wrong email or password.",
+            "Wrong username or password.",
         );
     });
 

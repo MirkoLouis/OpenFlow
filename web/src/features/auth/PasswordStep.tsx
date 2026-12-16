@@ -10,7 +10,8 @@ import { describePasswordError } from "./signInErrors";
 import { useSingleFlight } from "./useSingleFlight";
 
 const loginFormSchema = z.object({
-    email: z.string().trim().pipe(z.email("Enter a valid email address.")),
+    // No format check: names carried over from email addresses may contain anything.
+    username: z.string().trim().min(1, "Enter your username."),
     password: z.string().min(1, "Enter your password."),
 });
 
@@ -24,7 +25,7 @@ interface PasswordStepProps {
     onResult: (result: SignInResult) => void;
 }
 
-// First step of sign-in: email and password, with the sample accounts and the tour card.
+// First step of sign-in: username and password, with the sample accounts and the tour card.
 export function PasswordStep({ notice, returned, onResult }: PasswordStepProps) {
     // Null unless the server runs the demo tour (the normal case is no tour).
     const demo = useDemoInfo();
@@ -44,10 +45,10 @@ export function PasswordStep({ notice, returned, onResult }: PasswordStepProps) 
     }, [returned]);
 
     // Fills the form through react-hook-form so validation sees the values; never submits.
-    const fillCredentials = (email: string, password: string) => {
+    const fillCredentials = (username: string, password: string) => {
         // A running attempt keeps the values it was sent with.
         if (pending) return;
-        setValue("email", email, { shouldValidate: true });
+        setValue("username", username, { shouldValidate: true });
         setValue("password", password, { shouldValidate: true });
     };
 
@@ -56,7 +57,7 @@ export function PasswordStep({ notice, returned, onResult }: PasswordStepProps) 
         run(async () => {
             setError(null);
             try {
-                onResult(await login(values.email, values.password));
+                onResult(await login(values.username, values.password));
                 return true;
             } catch (failure) {
                 setError(describePasswordError(failure));
@@ -86,21 +87,24 @@ export function PasswordStep({ notice, returned, onResult }: PasswordStepProps) 
                 )}
 
                 <div>
-                    <label htmlFor="email" className="block text-sm font-medium text-slate-700">
-                        Email
+                    <label htmlFor="username" className="block text-sm font-medium text-slate-700">
+                        Username
                     </label>
                     <input
-                        id="email"
-                        type="email"
+                        id="username"
+                        type="text"
                         autoComplete="username"
-                        aria-invalid={errors.email ? true : undefined}
-                        aria-describedby={errors.email ? "email-error" : undefined}
+                        // A phone must not capitalize or "correct" a name.
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        aria-invalid={errors.username ? true : undefined}
+                        aria-describedby={errors.username ? "username-error" : undefined}
                         className="mt-1 w-full rounded border border-slate-300 px-3 py-2"
-                        {...register("email")}
+                        {...register("username")}
                     />
-                    {errors.email && (
-                        <p id="email-error" className="mt-1 text-sm text-red-700">
-                            {errors.email.message}
+                    {errors.username && (
+                        <p id="username-error" className="mt-1 text-sm text-red-700">
+                            {errors.username.message}
                         </p>
                     )}
                 </div>

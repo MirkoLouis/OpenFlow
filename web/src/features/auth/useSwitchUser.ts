@@ -47,11 +47,11 @@ export class SecondFactorNeededError extends Error {
 
 // Logs in and runs prepare; any failure here leaves nobody signed in and becomes a SessionLostError.
 async function signInAndPrepare(
-    credentials: { email: string; password: string },
+    credentials: { username: string; password: string },
     prepare?: () => Promise<void>,
 ): Promise<Me> {
     try {
-        const result = await login(credentials.email, credentials.password);
+        const result = await login(credentials.username, credentials.password);
         if (result.status !== "signed_in") throw new SecondFactorNeededError();
         await runPrepare(prepare);
         return result.me;
@@ -77,7 +77,7 @@ export function useSwitchUser() {
     const queryClient = useQueryClient();
 
     return async (
-        credentials: { email: string; password: string },
+        credentials: { username: string; password: string },
         target: string,
         prepare?: () => Promise<void>,
     ): Promise<void> => {

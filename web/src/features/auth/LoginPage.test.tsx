@@ -6,7 +6,7 @@ import { renderWithProviders } from "../../test/renderWithProviders";
 import { LoginPage } from "./LoginPage";
 
 const meBody = {
-    user: { id: "0190a000-0000-7000-8000-000000000001", email: "a@b.test", display_name: "Ada" },
+    user: { id: "0190a000-0000-7000-8000-000000000001", username: "ada", display_name: "Ada" },
     org: { id: "0190a000-0000-7000-8000-000000000002", name: "Acme", slug: "acme" },
     roles: ["owner"],
     permissions: { "job.view": "all" },
@@ -35,9 +35,9 @@ function renderLogin(initialPath = "/login") {
 }
 
 // Fills the form and submits it.
-async function submitCredentials(email: string, password: string) {
+async function submitCredentials(username: string, password: string) {
     const user = userEvent.setup();
-    await user.type(screen.getByLabelText("Email"), email);
+    await user.type(screen.getByLabelText("Username"), username);
     await user.type(screen.getByLabelText("Password"), password);
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 }
@@ -49,18 +49,38 @@ describe("LoginPage", () => {
             body: { error: { code: "auth.invalid_credentials", message: "bad", details: null } },
         });
         renderLogin();
-        await submitCredentials("a@b.test", "wrong-password");
-        expect(await screen.findByRole("alert")).toHaveTextContent("Wrong email or password.");
+        await submitCredentials("ada", "wrong-password");
+        expect(await screen.findByRole("alert")).toHaveTextContent("Wrong username or password.");
     });
 
-    it("LoginPage validates email format before submit", async () => {
+    it("LoginPage sends the username as typed, whatever its form", async () => {
         const spy = mockLogin({ status: 200, body: { status: "signed_in", me: meBody } });
         renderLogin();
-        await submitCredentials("not-an-email", "secret");
-        expect(await screen.findByText("Enter a valid email address.")).toBeInTheDocument();
+        await submitCredentials(" a+b@x.test ", "secret");
+        expect(await screen.findByText("Home page")).toBeInTheDocument();
+        const [request] = loginRequests(spy);
+        const body: unknown = JSON.parse(String((request?.[1] as RequestInit).body));
+        expect(body).toEqual({ username: "a+b@x.test", password: "secret" });
+    });
+
+    it("LoginPage asks for the username without phone corrections, and lets saved logins fill", () => {
+        mockLogin({ status: 401 });
+        renderLogin();
+        const field = screen.getByLabelText("Username");
+        expect(field).toHaveAttribute("type", "text");
+        expect(field).toHaveAttribute("autocomplete", "username");
+        expect(field).toHaveAttribute("autocapitalize", "none");
+        expect(field).toHaveAttribute("spellcheck", "false");
+    });
+
+    it("LoginPage asks for a missing username before submit", async () => {
+        const spy = mockLogin({ status: 200, body: { status: "signed_in", me: meBody } });
+        renderLogin();
+        await submitCredentials("  ", "secret");
+        expect(await screen.findByText("Enter your username.")).toBeInTheDocument();
         // The error is announced with its input through aria-describedby.
-        expect(screen.getByLabelText("Email")).toHaveAccessibleDescription(
-            "Enter a valid email address.",
+        expect(screen.getByLabelText("Username")).toHaveAccessibleDescription(
+            "Enter your username.",
         );
         expect(loginRequests(spy)).toHaveLength(0);
     });
@@ -73,7 +93,7 @@ describe("LoginPage", () => {
             },
         });
         renderLogin();
-        await submitCredentials("a@b.test", "secret");
+        await submitCredentials("ada", "secret");
         expect(await screen.findByRole("alert")).toHaveTextContent(
             "Too many attempts. Try again later.",
         );
@@ -87,7 +107,7 @@ describe("LoginPage", () => {
             },
         });
         renderLogin();
-        await submitCredentials("a@b.test", "secret");
+        await submitCredentials("ada", "secret");
         expect(await screen.findByRole("alert")).toHaveTextContent(
             "Too many attempts. Try again later.",
         );
@@ -96,7 +116,7 @@ describe("LoginPage", () => {
     it("LoginPage navigates to / after success", async () => {
         mockLogin({ status: 200, body: { status: "signed_in", me: meBody } });
         const { router, queryClient } = renderLogin();
-        await submitCredentials("a@b.test", "secret");
+        await submitCredentials("ada", "secret");
         expect(await screen.findByText("Home page")).toBeInTheDocument();
         expect(router.state.location.pathname).toBe("/");
         expect(queryClient.getQueryData(["me"])).toMatchObject({ roles: ["owner"] });
@@ -107,7 +127,7 @@ describe("LoginPage", () => {
         const user = userEvent.setup();
         const { queryClient } = renderLogin();
         queryClient.setQueryData(["jobs"], [{ id: "previous-user-job" }]);
-        await user.type(screen.getByLabelText("Email"), "a@b.test");
+        await user.type(screen.getByLabelText("Username"), "ada");
         await user.type(screen.getByLabelText("Password"), "secret");
         await user.click(screen.getByRole("button", { name: "Sign in" }));
         expect(await screen.findByText("Home page")).toBeInTheDocument();
@@ -118,14 +138,14 @@ describe("LoginPage", () => {
     it("LoginPage follows a safe next path", async () => {
         mockLogin({ status: 200, body: { status: "signed_in", me: meBody } });
         renderLogin("/login?next=%2Fjobs");
-        await submitCredentials("a@b.test", "secret");
+        await submitCredentials("ada", "secret");
         expect(await screen.findByText("Jobs page")).toBeInTheDocument();
     });
 
     it("LoginPage ignores an open-redirect next path", async () => {
         mockLogin({ status: 200, body: { status: "signed_in", me: meBody } });
         const { router } = renderLogin("/login?next=%2F%2Fevil.com");
-        await submitCredentials("a@b.test", "secret");
+        await submitCredentials("ada", "secret");
         await waitFor(() => expect(router.state.location.pathname).toBe("/"));
         expect(await screen.findByText("Home page")).toBeInTheDocument();
     });
@@ -158,7 +178,7 @@ describe("LoginPage dev quick login", () => {
         const spy = mockLogin({ status: 200, body: { status: "signed_in", me: meBody } });
         renderLogin();
         await userEvent.setup().click(screen.getByRole("button", { name: "HR admin" }));
-        expect(screen.getByLabelText("Email")).toHaveValue("hr_admin@demo-a.test");
+        expect(screen.getByLabelText("Username")).toHaveValue("hr_admin@demo-a.test");
         expect(screen.getByLabelText("Password")).toHaveValue("pw-test");
         expect(loginRequests(spy)).toHaveLength(0);
     });
@@ -174,7 +194,7 @@ describe("LoginPage dev quick login", () => {
         // mockFetch's spy is typed without parameters; the real call is fetch(url, init).
         const [, init] = (loginRequests(spy)[0] ?? []) as unknown as [RequestInfo, RequestInit?];
         expect(JSON.parse(String(init?.body))).toEqual({
-            email: "owner@demo-a.test",
+            username: "owner@demo-a.test",
             password: "pw-test",
         });
     });
@@ -214,7 +234,7 @@ describe("LoginPage tour card", () => {
         });
         renderLogin();
         await userEvent.setup().click(await screen.findByRole("button", { name: "Evaluator 2" }));
-        expect(screen.getByLabelText("Email")).toHaveValue("evaluator2@demo-a.test");
+        expect(screen.getByLabelText("Username")).toHaveValue("evaluator2@demo-a.test");
         expect(screen.getByLabelText("Password")).toHaveValue("demo-pw");
     });
 

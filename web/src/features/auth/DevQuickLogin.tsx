@@ -1,8 +1,8 @@
-import { SAMPLE_ACCOUNTS, sampleEmail } from "./sampleAccounts";
+import { SAMPLE_ACCOUNTS, sampleUsername } from "./sampleAccounts";
 
 interface DevQuickLoginProps {
     password: string | undefined;
-    onPick: (email: string, password: string) => void;
+    onPick: (username: string, password: string) => void;
     title?: string;
     disabled?: boolean;
 }
@@ -30,7 +30,7 @@ export function DevQuickLogin({
                         key={user.key}
                         type="button"
                         disabled={disabled}
-                        onClick={() => onPick(sampleEmail(user.key), password)}
+                        onClick={() => onPick(sampleUsername(user.key), password)}
                         className="rounded border border-slate-300 bg-white px-2 py-1 text-sm text-slate-700"
                     >
                         {user.label}

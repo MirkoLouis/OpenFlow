@@ -31,7 +31,7 @@ function tryAgain(prefix: string, error: unknown): string {
 // Message for a failed password submission; the code tells wrong credentials from the rest.
 export function describePasswordError(error: unknown): string {
     if (!(error instanceof ApiError)) return GENERIC_MESSAGE;
-    if (error.code === ERROR_CODES.authInvalidCredentials) return "Wrong email or password.";
+    if (error.code === ERROR_CODES.authInvalidCredentials) return "Wrong username or password.";
     // Any 429 is rate limiting, whatever code the server attaches.
     if (error.status === 429) return tryAgain("Too many attempts.", error);
     return GENERIC_MESSAGE;

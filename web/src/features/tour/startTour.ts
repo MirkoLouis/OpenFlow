@@ -1,5 +1,5 @@
 import type { useSwitchUser } from "../auth/useSwitchUser";
-import { sampleEmail } from "../auth/sampleAccounts";
+import { sampleUsername } from "../auth/sampleAccounts";
 import { loadProgress, newProgress, type TourProgress } from "./progress";
 import { SampleDataMissingError, findSampleData } from "./sampleData";
 import { TOUR_STEPS } from "./steps";
@@ -20,7 +20,7 @@ export async function beginTour(
     password: string,
     onReady: (progress: TourProgress) => void,
 ): Promise<void> {
-    await switchUser({ email: sampleEmail("recruiter"), password }, "/jobs", async () => {
+    await switchUser({ username: sampleUsername("recruiter"), password }, "/jobs", async () => {
         const ids = await findSampleData();
         if (!ids) throw new SampleDataMissingError();
         const saved = loadProgress();

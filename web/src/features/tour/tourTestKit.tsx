@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { sampleEmail, type SampleLogin } from "../auth/sampleAccounts";
+import { sampleUsername, type SampleLogin } from "../auth/sampleAccounts";
 import { loadProgress, newProgress, saveProgress } from "./progress";
 import type { SampleIds } from "./steps";
 
@@ -56,7 +56,11 @@ const ORG_NAMES: Record<Org, string> = { "demo-a": "Demo A", "demo-b": "Demo B" 
 // The /me payload of a sample user.
 export function meBodyFor(login: SampleLogin, org: Org) {
     return {
-        user: { id: `user-${login}-${org}`, email: sampleEmail(login, org), display_name: login },
+        user: {
+            id: `user-${login}-${org}`,
+            username: sampleUsername(login, org),
+            display_name: login,
+        },
         org: { id: `org-${org}`, name: ORG_NAMES[org], slug: org },
         roles: [login],
         permissions: { "jobs.view": "all" },
@@ -64,8 +68,8 @@ export function meBodyFor(login: SampleLogin, org: Org) {
 }
 
 // Splits "<login>@<org>.test" back into the sample user it names, or null.
-function parseSample(email: string): { login: SampleLogin; org: Org } | null {
-    const match = /^(.+)@(demo-[ab])\.test$/.exec(email);
+function parseSample(username: string): { login: SampleLogin; org: Org } | null {
+    const match = /^(.+)@(demo-[ab])\.test$/.exec(username);
     if (!match) return null;
     return { login: match[1] as SampleLogin, org: match[2] as Org };
 }
@@ -105,7 +109,7 @@ async function answer(world: World, method: string, path: string, body: unknown)
         if (world.loginNetworkFailure) throw new TypeError("Failed to fetch");
         const reply = world.loginReply ? await world.loginReply : null;
         if (reply) return reply;
-        const sample = parseSample(String((body as { email: string }).email));
+        const sample = parseSample(String((body as { username: string }).username));
         if (!sample) return { status: 401, body: errorBody("auth.invalid_credentials") };
         world.user = sample;
         return ok({ status: "signed_in", me: meBodyFor(sample.login, sample.org) });

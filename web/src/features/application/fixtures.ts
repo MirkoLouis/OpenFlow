@@ -64,7 +64,7 @@ export const applicationFixture = {
 // A /me payload with the given permission keys (all scoped "all").
 export function meFixture(permissionKeys: string[] = []) {
     return {
-        user: { id: "u-1", email: "rita@demo.test", display_name: "Rita Recruiter" },
+        user: { id: "u-1", username: "rita", display_name: "Rita Recruiter" },
         org: { id: "org-1", name: "Demo Org", slug: "demo" },
         roles: ["recruiter"],
         permissions: Object.fromEntries(permissionKeys.map((key) => [key, "all"])),

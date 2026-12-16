@@ -7,7 +7,7 @@ import { OperationsPage } from "./OperationsPage";
 
 // A /me body carrying the given permissions.
 const meBody = (permissions: Record<string, string>) => ({
-    user: { id: "u1", email: "a@b.test", display_name: "Ada" },
+    user: { id: "u1", username: "ada", display_name: "Ada" },
     org: { id: "o1", name: "Acme", slug: "acme" },
     roles: ["owner"],
     permissions,

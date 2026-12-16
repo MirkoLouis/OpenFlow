@@ -4,7 +4,7 @@ import { ERROR_CODES } from "../../lib/apiErrors";
 
 // Mirrors server MeResponse (server/openflow/schemas/auth.py); types derive from it.
 export const meSchema = z.object({
-    user: z.object({ id: z.string(), email: z.string(), display_name: z.string() }),
+    user: z.object({ id: z.string(), username: z.string(), display_name: z.string() }),
     org: z.object({ id: z.string(), name: z.string(), slug: z.string() }),
     roles: z.array(z.string()),
     permissions: z.record(z.string(), z.string()),
@@ -57,9 +57,9 @@ export function parseWith<T>(schema: z.ZodType<T>, payload: unknown): T {
     throw new ApiError(200, ERROR_CODES.unknown, "Unexpected response from the server.");
 }
 
-// Logs in with email and password: a session, or the second step the account needs.
-export async function login(email: string, password: string): Promise<SignInResult> {
-    const payload = await apiClient.post<unknown>("/api/auth/login", { email, password });
+// Logs in with username and password: a session, or the second step the account needs.
+export async function login(username: string, password: string): Promise<SignInResult> {
+    const payload = await apiClient.post<unknown>("/api/auth/login", { username, password });
     return parseWith(signInResultSchema, payload);
 }
 

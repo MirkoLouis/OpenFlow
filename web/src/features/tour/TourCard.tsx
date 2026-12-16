@@ -12,7 +12,7 @@ import { PRIMARY_BUTTON } from "./tourStyles";
 
 interface TourCardProps {
     demo: DemoInfo;
-    onPick: (email: string, password: string) => void;
+    onPick: (username: string, password: string) => void;
     // True while a password sign-in runs: no second attempt may start.
     disabled?: boolean;
 }

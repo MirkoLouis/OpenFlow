@@ -13,7 +13,7 @@ export const SAMPLE_ACCOUNTS: ReadonlyArray<{ key: SampleLogin; label: string }>
     { key: "evaluator2", label: "Evaluator 2" },
 ];
 
-// Email of a sample user (`<login>@<org>.test`); the first demo org by default.
-export function sampleEmail(key: SampleLogin, org: "demo-a" | "demo-b" = "demo-a"): string {
+// Username of a sample user (`<login>@<org>.test`); the first demo org by default.
+export function sampleUsername(key: SampleLogin, org: "demo-a" | "demo-b" = "demo-a"): string {
     return `${key}@${org}.test`;
 }

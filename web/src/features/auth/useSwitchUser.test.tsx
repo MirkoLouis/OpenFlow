@@ -53,7 +53,7 @@ function meBody(name: string) {
     return {
         user: {
             id: "0190a000-0000-7000-8000-000000000001",
-            email: `${name}@b.test`,
+            username: name,
             display_name: name,
         },
         org: { id: "0190a000-0000-7000-8000-000000000002", name: "Acme", slug: "acme" },
@@ -79,7 +79,7 @@ function routes(overrides: Record<string, Scripted[]> = {}): Record<string, Scri
     };
 }
 
-const CREDENTIALS = { email: "new@b.test", password: "pw" };
+const CREDENTIALS = { username: "new", password: "pw" };
 
 // Shell-like layout: its own me and jobs observers, a switch button and an outlet.
 function Shell() {
