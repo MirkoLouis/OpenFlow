@@ -96,7 +96,7 @@ async def tour(
         )
         opened.append(client)
         response = await client.post(
-            "/api/auth/login", json={"email": f"{login}@{org}.test", "password": DEMO_PASSWORD}
+            "/api/auth/login", json={"username": f"{login}@{org}.test", "password": DEMO_PASSWORD}
         )
         assert response.status_code == 200, f"{login}@{org}: {response.text}"
         return client

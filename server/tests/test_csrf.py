@@ -9,7 +9,7 @@ from tests.conftest import TEST_ORIGIN, SeededUser
 async def logged_in_without_origin(client_no_origin: httpx.AsyncClient, user: SeededUser) -> None:
     """Log in (allowed without Origin since no cookie exists yet)."""
     response = await client_no_origin.post(
-        "/api/auth/login", json={"email": user.username, "password": user.password}
+        "/api/auth/login", json={"username": user.username, "password": user.password}
     )
     assert response.status_code == 200
 

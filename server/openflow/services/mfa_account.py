@@ -109,7 +109,7 @@ async def start_enrollment(
 ) -> Enrollment | AppError:
     """Keep a new secret on this session until a code confirms it; nothing changes yet."""
     user_id = account.principal.user_id
-    email = await prove_password(session, account, check)
+    username = await prove_password(session, account, check)
     credential = await mfa_repository.lock_credential(session, user_id)
     # Replacing needs a code from the authenticator in use; turning on has none to ask for.
     if credential is not None:
@@ -124,7 +124,7 @@ async def start_enrollment(
         replaces=credential is not None,
         lifetime_minutes=SETUP_LIFETIME_MINUTES,
     )
-    return Enrollment(secret, qr_data_uri(secret, email))
+    return Enrollment(secret, qr_data_uri(secret, username))
 
 
 async def confirm_enrollment(
@@ -207,7 +207,7 @@ async def turn_off(
 
 
 async def prove_password(session: AsyncSession, account: Account, check: PasswordCheck) -> str:
-    """Check the user's password under the sign-in limits and return their email."""
+    """Check the user's password under the sign-in limits and return their username."""
     profile = await users_repository.get_profile(session, account.principal.user_id)
     # The same keys as at sign-in, so this page gives no extra guesses.
     keys = failure_keys(profile.username, check.client_ip)

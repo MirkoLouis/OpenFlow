@@ -16,7 +16,7 @@ from openflow.core.security import LOGIN_CHALLENGE_COOKIE
 from openflow.services import mfa as mfa_service
 from tests.conftest import SeededUser
 from tests.mfa_helpers import (
-    OWNER_EMAIL,
+    OWNER_USERNAME,
     code_for,
     enroll_with_codes,
     error_code,
@@ -28,10 +28,11 @@ from tests.mfa_helpers import (
 )
 
 
-async def run_reset(email: str) -> Result:
+async def run_reset(username: str) -> Result:
     """Invoke `reset-mfa` in a thread: the command runs its own event loop."""
+    arguments = ["reset-mfa", "--username", username]
     try:
-        return await asyncio.to_thread(CliRunner().invoke, app, ["reset-mfa", "--email", email])
+        return await asyncio.to_thread(CliRunner().invoke, app, arguments)
     finally:
         # The command points logging at the runner's captured stream, which is closed after
         # the call; the app instances of the test log through the global configuration.
@@ -112,11 +113,11 @@ async def test_reset_is_audited(
     assert found[0].data == {"via": "cli"}
 
 
-async def test_reset_unknown_email(cli_database_env: None, owner_engine: AsyncEngine) -> None:
+async def test_reset_unknown_username(cli_database_env: None, owner_engine: AsyncEngine) -> None:
     """An unknown address is a not-found error through fail_with, and nothing is audited."""
     result = await run_reset("nobody@x.test")
     assert result.exit_code == 3
-    assert "Error [auth.user_not_found]: No user has this email address" in result.stderr
+    assert "Error [auth.user_not_found]: No user has this username" in result.stderr
     assert "Traceback" not in result.output
 
 
@@ -153,11 +154,11 @@ async def test_reset_works_without_the_key(
     assert set((await user_rows(owner_engine, org_a)).values()) == {0}
 
 
-async def test_reset_matches_the_email_like_sign_in(
+async def test_reset_matches_the_username_like_sign_in(
     cli_database_env: None, owner_engine: AsyncEngine, org_a: SeededUser
 ) -> None:
     """Case and surrounding spaces do not matter."""
-    result = await run_reset(f"  {OWNER_EMAIL.upper()} ")
+    result = await run_reset(f"  {OWNER_USERNAME.upper()} ")
     assert result.exit_code == 0, result.output
     found = await rows(
         owner_engine, org_a.org_id, "SELECT 1 FROM audit_log WHERE action = 'auth.mfa_reset'"

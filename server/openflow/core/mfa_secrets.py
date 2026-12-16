@@ -87,9 +87,9 @@ def matched_time_step(secret: str, code: str, *, at: datetime | None = None) -> 
         return None
 
 
-def qr_data_uri(secret: str, email: str) -> str:
+def qr_data_uri(secret: str, username: str) -> str:
     """The provisioning QR code for an authenticator app, as an inline SVG data URI."""
-    uri = TOTP(secret).provisioning_uri(name=email, issuer_name=TOTP_ISSUER)
+    uri = TOTP(secret).provisioning_uri(name=username, issuer_name=TOTP_ISSUER)
     return segno.make(uri).svg_data_uri(scale=4)
 
 

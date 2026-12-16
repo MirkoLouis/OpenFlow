@@ -83,7 +83,7 @@ AUTH_NOT_AUTHENTICATED = ErrorSpec(
     "auth.not_authenticated", "permission", 401, "Authentication required", "auth"
 )
 AUTH_INVALID_CREDENTIALS = ErrorSpec(
-    "auth.invalid_credentials", "permission", 401, "Invalid email or password", "auth"
+    "auth.invalid_credentials", "permission", 401, "Invalid username or password", "auth"
 )
 AUTH_TOO_MANY_ATTEMPTS = ErrorSpec(
     "auth.too_many_attempts",
@@ -134,7 +134,7 @@ AUTH_MFA_REQUIRED = ErrorSpec(
     "auth.mfa_required", "conflict", 409, "Your role needs multi-factor sign-in", "auth"
 )
 AUTH_USER_NOT_FOUND = ErrorSpec(
-    "auth.user_not_found", "not_found", 404, "No user has this email address", "auth"
+    "auth.user_not_found", "not_found", 404, "No user has this username", "auth"
 )
 AUTHZ_MISSING_PERMISSION = ErrorSpec(
     "authz.missing_permission", "permission", 403, "You do not have permission to do this", "authz"

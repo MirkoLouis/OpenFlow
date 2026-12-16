@@ -317,7 +317,7 @@ async def test_seed_demo_runs_once(
         assert deped_members == 2
     # The printed password logs the generated users in.
     login = await client.post(
-        "/api/auth/login", json={"email": "recruiter@demo-a.test", "password": password}
+        "/api/auth/login", json={"username": "recruiter@demo-a.test", "password": password}
     )
     assert login.status_code == 200, login.text
     second = await asyncio.to_thread(runner.invoke, app, ["seed-demo"])
@@ -362,7 +362,7 @@ async def test_seed_demo_uses_given_password(
     assert result.exit_code == 0, result.output
     assert "Password: openflow-demo" in result.stdout
     login = await client.post(
-        "/api/auth/login", json={"email": "recruiter@demo-a.test", "password": "openflow-demo"}
+        "/api/auth/login", json={"username": "recruiter@demo-a.test", "password": "openflow-demo"}
     )
     assert login.status_code == 200, login.text
 

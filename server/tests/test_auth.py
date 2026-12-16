@@ -20,7 +20,7 @@ async def login(
     """POST /api/auth/login with the seeded user's credentials (or a given password)."""
     return await client.post(
         "/api/auth/login",
-        json={"email": user.username, "password": password or user.password},
+        json={"username": user.username, "password": password or user.password},
     )
 
 
@@ -40,40 +40,42 @@ async def test_login_sets_cookie_and_me_works(client: httpx.AsyncClient, org_a: 
     body = me_response.json()
     assert body == response.json()["me"]
     assert body["roles"] == ["owner"]
-    assert body["user"]["email"] == "a@x.test"
+    assert body["user"]["username"] == "a@x.test"
     assert body["org"]["slug"] == "org-a"
     assert set(body["permissions"]) == set(REGISTRY)
 
 
-async def test_login_email_case_insensitive(client: httpx.AsyncClient, org_a: SeededUser) -> None:
-    """Email is trimmed and matched case-insensitively."""
+async def test_login_username_case_insensitive(
+    client: httpx.AsyncClient, org_a: SeededUser
+) -> None:
+    """The username is trimmed and matched case-insensitively."""
     response = await client.post(
-        "/api/auth/login", json={"email": "  A@X.TEST ", "password": org_a.password}
+        "/api/auth/login", json={"username": "  A@X.TEST ", "password": org_a.password}
     )
     assert response.status_code == 200
 
 
 async def test_login_rejects_empty_fields(client: httpx.AsyncClient, org_a: SeededUser) -> None:
-    """Blank email or empty password is a 422 validation error."""
-    blank_email = await client.post("/api/auth/login", json={"email": "  ", "password": "x"})
+    """Blank username or empty password is a 422 validation error."""
+    blank_username = await client.post("/api/auth/login", json={"username": "  ", "password": "x"})
     empty_password = await client.post(
-        "/api/auth/login", json={"email": "a@x.test", "password": ""}
+        "/api/auth/login", json={"username": "a@x.test", "password": ""}
     )
-    assert blank_email.status_code == 422
+    assert blank_username.status_code == 422
     assert empty_password.status_code == 422
 
 
-async def test_bad_password_and_unknown_email_same_response(
+async def test_bad_password_and_unknown_username_same_response(
     client: httpx.AsyncClient, org_a: SeededUser
 ) -> None:
-    """Wrong password and unknown email are indistinguishable."""
+    """Wrong password and unknown username are indistinguishable."""
     wrong_password = await login(client, org_a, "not the password")
-    unknown_email = await client.post(
-        "/api/auth/login", json={"email": "nobody@x.test", "password": "whatever1"}
+    unknown_username = await client.post(
+        "/api/auth/login", json={"username": "nobody@x.test", "password": "whatever1"}
     )
-    assert wrong_password.status_code == unknown_email.status_code == 401
+    assert wrong_password.status_code == unknown_username.status_code == 401
     # Identical apart from the per-request id.
-    bodies = [response.json()["error"] for response in (wrong_password, unknown_email)]
+    bodies = [response.json()["error"] for response in (wrong_password, unknown_username)]
     for body in bodies:
         assert body.pop("request_id")
     assert bodies[0] == bodies[1]

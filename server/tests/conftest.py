@@ -361,7 +361,7 @@ async def login_as(test_settings: Settings, org_users: OrgUsers) -> AsyncIterato
         )
         opened.append(http_client)
         response = await http_client.post(
-            "/api/auth/login", json={"email": user.username, "password": user.password}
+            "/api/auth/login", json={"username": user.username, "password": user.password}
         )
         assert response.status_code == 200, response.text
         return http_client

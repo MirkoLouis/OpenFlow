@@ -278,7 +278,7 @@ async def test_rate_limited_kind_and_retry_after(
     client: httpx.AsyncClient, org_a: SeededUser
 ) -> None:
     """The login limiter answers rate_limited, retryable, with Retry-After."""
-    payload = {"email": org_a.username, "password": "wrong"}
+    payload = {"username": org_a.username, "password": "wrong"}
     for _ in range(5):
         await client.post("/api/auth/login", json=payload)
     response = await client.post("/api/auth/login", json=payload)
@@ -412,7 +412,9 @@ async def test_validation_error_never_echoes_the_submitted_value(
 ) -> None:
     """A 422 names the field and the kind of failure but not what was submitted, nor logs it."""
     secret = "S3cr3t-value-" + "x" * 2000
-    response = await client.post("/api/auth/login", json={"email": "a@x.test", "password": secret})
+    response = await client.post(
+        "/api/auth/login", json={"username": "a@x.test", "password": secret}
+    )
     assert response.status_code == 422
     body = response.json()["error"]
     assert body["code"] == "request.validation_error"

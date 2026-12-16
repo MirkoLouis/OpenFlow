@@ -273,7 +273,7 @@ async def record_enabled(session: AsyncSession, org_id: UUID, user_id: UUID) -> 
     )
 
 
-async def reset(session: AsyncSession, email: str) -> None:
+async def reset(session: AsyncSession, username: str) -> None:
     """Remove a user's authenticator, recovery codes, challenge and sessions, and audit it.
 
     Runs as the owner role from the command line, so it never needs the encryption key. An
@@ -281,7 +281,7 @@ async def reset(session: AsyncSession, email: str) -> None:
     back. The caller commits, which makes the deletes and the audit row one transaction.
     """
     # Same match as at sign-in: the column is case-insensitive; stray spaces are dropped.
-    candidate = await users_repository.find_login_candidate(session, email.strip())
+    candidate = await users_repository.find_login_candidate(session, username.strip())
     if candidate is None:
         raise AppError(error_catalog.AUTH_USER_NOT_FOUND)
     user_id = candidate.id

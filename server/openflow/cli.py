@@ -215,24 +215,24 @@ def new_mfa_key_command() -> None:
     typer.echo(new_encryption_key())
 
 
-async def reset_mfa_in_database(url: str, email: str) -> None:
+async def reset_mfa_in_database(url: str, username: str) -> None:
     """Reset the user's MFA in one transaction (the deletes and the audit row go together)."""
     engine = engine_for(url)
     try:
         async with session_factory_for(engine)() as session, session.begin():
-            await reset_mfa(session, email)
+            await reset_mfa(session, username)
     finally:
         await engine.dispose()
 
 
 @app.command("reset-mfa")
 def reset_mfa_command(
-    email: Annotated[str, typer.Option(help="Email of the user who lost the authenticator.")],
+    username: Annotated[str, typer.Option(help="Who lost the authenticator.")],
 ) -> None:
     """Remove a user's authenticator, recovery codes and sessions (needs no encryption key)."""
     url = migration_database_url()
     try:
-        run_command(reset_mfa_in_database(url, email))
+        run_command(reset_mfa_in_database(url, username))
     except AppError as error:
         raise fail_with(error) from error
     typer.echo("MFA reset and all sessions ended; the user sets it up again at the next sign-in.")
