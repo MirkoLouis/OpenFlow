@@ -309,7 +309,7 @@ async def test_seed_demo_runs_once(
             slug,
             "job_team",
             team_of
-            + " AND user_id IN (SELECT id FROM users WHERE email IN (:evaluator, :manager))",
+            + " AND user_id IN (SELECT id FROM users WHERE username IN (:evaluator, :manager))",
             prefix="DepEd%",
             evaluator=f"evaluator@{slug}.test",
             manager=f"hiring_manager@{slug}.test",
@@ -317,7 +317,7 @@ async def test_seed_demo_runs_once(
         assert deped_members == 2
     # The printed password logs the generated users in.
     login = await client.post(
-        "/api/auth/login", json={"email": "recruiter@demo-a.test", "password": password}
+        "/api/auth/login", json={"username": "recruiter@demo-a.test", "password": password}
     )
     assert login.status_code == 200, login.text
     second = await asyncio.to_thread(runner.invoke, app, ["seed-demo"])
@@ -343,10 +343,10 @@ async def test_demo_tech_team_evaluator_is_notified(
     rows = await owner_sql(
         owner_engine,
         org_id,
-        "SELECT users.email, notifications.title FROM notifications "
+        "SELECT users.username, notifications.title FROM notifications "
         "JOIN users ON users.id = notifications.user_id",
     )
-    assert [(row.email, row.title) for row in rows] == [
+    assert [(row.username, row.title) for row in rows] == [
         ("evaluator@demo-a.test", "Yuki Tanaka entered Interview loop")
     ]
 
@@ -362,7 +362,7 @@ async def test_seed_demo_uses_given_password(
     assert result.exit_code == 0, result.output
     assert "Password: openflow-demo" in result.stdout
     login = await client.post(
-        "/api/auth/login", json={"email": "recruiter@demo-a.test", "password": "openflow-demo"}
+        "/api/auth/login", json={"username": "recruiter@demo-a.test", "password": "openflow-demo"}
     )
     assert login.status_code == 200, login.text
 
@@ -407,15 +407,15 @@ async def test_seed_demo_rejects_short_password(
         assert found.first() is None
 
 
-async def test_seed_demo_maps_a_taken_demo_email_to_demo_exists(
+async def test_seed_demo_maps_a_taken_demo_username_to_demo_exists(
     owner_session: AsyncSession,
 ) -> None:
-    """A demo email already registered under another slug gives the same demo_exists error."""
+    """A demo username already taken under another slug gives the same demo_exists error."""
     await create_org(
         owner_session,
         name="Squatter",
         slug="squatter",
-        owner_email="owner@demo-a.test",
+        owner_username="owner@demo-a.test",
         owner_password="correct horse",
         owner_display_name="S",
     )

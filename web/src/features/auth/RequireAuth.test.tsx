@@ -6,7 +6,7 @@ import { renderWithProviders } from "../../test/renderWithProviders";
 import { RequireAuth } from "./RequireAuth";
 
 const meBody = {
-    user: { id: "0190a000-0000-7000-8000-000000000001", email: "a@b.test", display_name: "Ada" },
+    user: { id: "0190a000-0000-7000-8000-000000000001", username: "ada", display_name: "Ada" },
     org: { id: "0190a000-0000-7000-8000-000000000002", name: "Acme", slug: "acme" },
     roles: ["owner"],
     permissions: {},

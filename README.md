@@ -48,7 +48,7 @@ A step is ticked only when it really happened, and every step can be skipped. Th
 
 ## Demo logins
 
-Two organizations, `demo-a` and `demo-b`, each with one user per role: `<role>@demo-a.test` and `<role>@demo-b.test`
+Two organizations, `demo-a` and `demo-b`, each with one user per role. The usernames are `<role>@demo-a.test` and `<role>@demo-b.test`
 (for example `recruiter@demo-a.test`). The password is `openflow-demo`.
 Each organization also has a second evaluator, `evaluator2@<org>.test`, who is on no job team: they see no jobs and get no notifications.
 In `nix run .#dev`, the login page has "Dev quick login" buttons that fill in a `demo-a` user's
@@ -64,6 +64,12 @@ Production never shows either, because `DEMO_TOUR` is off there and the Vite dev
 | `evaluator` | Views assigned jobs and candidates and submits evaluations; sees only their own. |
 | `viewer` | Read-only access to everything viewable. |
 
+## Usernames
+
+Staff sign in with a username; an email address is optional and only contact information.
+Accounts from before usernames existed keep signing in with their email address, which is now their username.
+Design: [ADR 0016](docs/decisions/0016-usernames.md).
+
 ## Multi-factor sign-in
 
 Users whose role can change access or export data sign in with a password and a 6-digit code from an authenticator app (any TOTP app).
@@ -75,7 +81,7 @@ With the preset roles these are `owner`, `hr_admin` and `recruiter`; a custom ro
 - **Lost phone:** "Use a recovery code" on the code step; each works once. Then replace the authenticator on your account page, with another recovery code. Without recovery codes, whoever runs the server resets the user, who then sets up MFA again at the next sign-in (in `deploy/`, with the server running):
 
   ```sh
-  docker compose exec server openflow reset-mfa --email person@example.com
+  docker compose exec server openflow reset-mfa --username ada
   ```
 
 - **Encryption key:** `MFA_ENCRYPTION_KEYS` encrypts the authenticator secrets, and the server does not start without it. Back it up apart from the database: if it is lost, every user with MFA has to be reset, and recovery codes do not help.

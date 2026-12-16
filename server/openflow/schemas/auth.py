@@ -5,15 +5,18 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, StringConstraints
 
-# Email is trimmed and must not be blank; the password is taken verbatim.
-EmailInput = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=320)]
+# Trimmed and not blank. The format is not checked: names from before the username rules may
+# break them. The password is taken verbatim.
+UsernameInput = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=320)
+]
 PasswordInput = Annotated[str, StringConstraints(min_length=1, max_length=1024)]
 
 
 class LoginRequest(BaseModel):
     """Credentials posted to /api/auth/login."""
 
-    email: EmailInput
+    username: UsernameInput
     password: PasswordInput
 
 
@@ -21,7 +24,7 @@ class UserOut(BaseModel):
     """The logged-in user's public fields."""
 
     id: UUID
-    email: str
+    username: str
     display_name: str
 
 

@@ -17,6 +17,7 @@ from openflow.repositories import roles as roles_repository
 from openflow.repositories import users as users_repository
 from openflow.services.pipelines import install_seed_pipelines
 from openflow.services.roles import OWNER_ROLE_KEY, create_preset_roles
+from openflow.services.usernames import normalize_username
 
 SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SLUG_MAX_LENGTH = 63
@@ -25,7 +26,7 @@ PASSWORD_MIN_LENGTH = 8
 # Unique constraint name -> conflict spec; the global unique indexes ignore RLS.
 UNIQUE_CONFLICTS = {
     "orgs_slug_key": error_catalog.ORG_SLUG_TAKEN,
-    "users_email_key": error_catalog.ORG_EMAIL_TAKEN,
+    "users_username_key": error_catalog.USER_USERNAME_TAKEN,
 }
 
 
@@ -51,14 +52,14 @@ def require_password_length(password: str) -> None:
         )
 
 
-def validate_org_input(name: str, slug: str, owner_email: str, owner_password: str) -> None:
-    """Raise the org.invalid_* error for a bad name, slug or email, then check the password."""
+def validate_org_input(name: str, slug: str, owner_email: str | None, owner_password: str) -> None:
+    """Raise the matching error for a bad name, slug or contact email, then check the password."""
     if not name:
         raise AppError(error_catalog.ORG_INVALID_NAME)
     if len(slug) > SLUG_MAX_LENGTH or not SLUG_PATTERN.fullmatch(slug):
         raise AppError(error_catalog.ORG_INVALID_SLUG)
-    if "@" not in owner_email.strip("@"):
-        raise AppError(error_catalog.ORG_INVALID_EMAIL)
+    if owner_email is not None and "@" not in owner_email.strip("@"):
+        raise AppError(error_catalog.USER_INVALID_EMAIL)
     require_password_length(owner_password)
 
 
@@ -76,7 +77,8 @@ async def insert_org_rows(
     org_id: UUID,
     name: str,
     slug: str,
-    owner_email: str,
+    owner_username: str,
+    owner_email: str | None,
     owner_password: str,
     owner_display_name: str,
 ) -> UUID:
@@ -86,6 +88,7 @@ async def insert_org_rows(
     owner_user_id = await users_repository.insert_user(
         session,
         org_id=org_id,
+        username=owner_username,
         email=owner_email,
         display_name=owner_display_name,
         password_hash=hash_password(owner_password),
@@ -113,17 +116,21 @@ async def create_org(
     *,
     name: str,
     slug: str,
-    owner_email: str,
+    owner_username: str,
     owner_password: str,
     owner_display_name: str,
+    owner_email: str | None = None,
 ) -> CreatedOrg:
     """Create an org with preset roles and an owner in the caller's transaction.
 
-    All inserts run inside a SAVEPOINT, so a duplicate slug or email leaves no partial
+    All inserts run inside a SAVEPOINT, so a duplicate slug or username leaves no partial
     rows even if the caller keeps using (and commits) the surrounding transaction.
     """
-    name, slug, owner_email = name.strip(), slug.strip(), owner_email.strip()
+    name, slug = name.strip(), slug.strip()
+    if owner_email is not None:
+        owner_email = owner_email.strip()
     validate_org_input(name, slug, owner_email, owner_password)
+    owner_username = normalize_username(owner_username)
     org_id = new_org_id()
     await set_org_context(session, org_id)
     try:
@@ -133,9 +140,10 @@ async def create_org(
                 org_id=org_id,
                 name=name,
                 slug=slug,
+                owner_username=owner_username,
                 owner_email=owner_email,
                 owner_password=owner_password,
-                owner_display_name=owner_display_name.strip() or owner_email.split("@")[0],
+                owner_display_name=owner_display_name.strip() or owner_username.split("@")[0],
             )
     except IntegrityError as error:
         conflict = conflict_for(error)

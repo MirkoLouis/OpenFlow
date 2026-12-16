@@ -93,7 +93,7 @@ async def login(
     result = await auth_service.login(
         session,
         limiter,
-        email=body.email,
+        username=body.username,
         password=body.password,
         client_ip=client_address(request),
         ttl_hours=settings.session_ttl_hours,

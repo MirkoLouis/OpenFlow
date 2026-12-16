@@ -109,7 +109,7 @@ async def start_enrollment(
 ) -> Enrollment | AppError:
     """Keep a new secret on this session until a code confirms it; nothing changes yet."""
     user_id = account.principal.user_id
-    email = await prove_password(session, account, check)
+    username = await prove_password(session, account, check)
     credential = await mfa_repository.lock_credential(session, user_id)
     # Replacing needs a code from the authenticator in use; turning on has none to ask for.
     if credential is not None:
@@ -124,7 +124,7 @@ async def start_enrollment(
         replaces=credential is not None,
         lifetime_minutes=SETUP_LIFETIME_MINUTES,
     )
-    return Enrollment(secret, qr_data_uri(secret, email))
+    return Enrollment(secret, qr_data_uri(secret, username))
 
 
 async def confirm_enrollment(
@@ -207,17 +207,17 @@ async def turn_off(
 
 
 async def prove_password(session: AsyncSession, account: Account, check: PasswordCheck) -> str:
-    """Check the user's password under the sign-in limits and return their email."""
+    """Check the user's password under the sign-in limits and return their username."""
     profile = await users_repository.get_profile(session, account.principal.user_id)
     # The same keys as at sign-in, so this page gives no extra guesses.
-    keys = failure_keys(profile.email, check.client_ip)
+    keys = failure_keys(profile.username, check.client_ip)
     reserve_attempt(check.limiter, keys)
-    candidate = await users_repository.find_login_candidate(session, profile.email)
+    candidate = await users_repository.find_login_candidate(session, profile.username)
     password_hash = None if candidate is None else candidate.password_hash
     if not await run_in_threadpool(verify_or_dummy, password_hash, check.password):
         raise AppError(error_catalog.AUTH_INVALID_CREDENTIALS)
     check.limiter.reset(keys)
-    return profile.email
+    return profile.username
 
 
 async def prove_code(

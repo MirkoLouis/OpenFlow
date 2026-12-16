@@ -113,6 +113,9 @@ turn off. The last is missing, with the reason, for users who must use MFA.
 
 ## Organization's choice
 
+> Replaced by `2026-12-15-user-management-design.md`: the owner decides per
+> user instead. Kept for the record.
+
 OpenFlow is a template: its admins build their own hiring process, so they
 also decide whether MFA is required. The owner asked for this after trying
 PR 1. It replaces the fixed requirement for real installations.

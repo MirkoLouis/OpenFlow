@@ -23,7 +23,7 @@ from openflow.core.mfa_secrets import (
 from openflow.core.security import LOGIN_CHALLENGE_COOKIE, SESSION_COOKIE
 from tests.conftest import SeededUser, client_with
 from tests.mfa_helpers import (
-    OWNER_EMAIL,
+    OWNER_USERNAME,
     STEP_SECONDS,
     audit_actions,
     code_for,
@@ -89,7 +89,7 @@ async def test_setup_signs_in_and_returns_ten_codes(
     assert set(body) == {"me", "recovery_codes"}
     assert len(body["recovery_codes"]) == 10
     assert len(set(body["recovery_codes"])) == 10
-    assert body["me"]["user"]["email"] == OWNER_EMAIL
+    assert body["me"]["user"]["username"] == OWNER_USERNAME
     assert SESSION_COOKIE in mfa_client.cookies
     # The challenge cookie is gone once a session exists.
     assert LOGIN_CHALLENGE_COOKIE not in mfa_client.cookies
@@ -115,7 +115,7 @@ async def test_enrolled_user_needs_a_code(mfa_client: httpx.AsyncClient, org_a: 
     assert (await mfa_client.get("/api/auth/me")).status_code == 401
     verified = await post_code(mfa_client, "verify", code_for(secret, 1))
     assert verified.status_code == 200
-    assert verified.json()["user"]["email"] == OWNER_EMAIL
+    assert verified.json()["user"]["username"] == OWNER_USERNAME
     assert (await mfa_client.get("/api/auth/me")).status_code == 200
     assert LOGIN_CHALLENGE_COOKIE not in mfa_client.cookies
 
@@ -281,7 +281,9 @@ async def test_challenge_of_another_user_uses_that_users_secret(
     wrong = await post_code(second_client, "verify", code_for(secret_a, 1))
     assert error_code(wrong) == "auth.mfa_invalid_code"
     assert (await post_code(second_client, "verify", code_for(secret_b, 1))).status_code == 200
-    assert (await second_client.get("/api/auth/me")).json()["user"]["email"] == hr_admin_a.email
+    assert (await second_client.get("/api/auth/me")).json()["user"][
+        "username"
+    ] == hr_admin_a.username
 
 
 async def test_challenge_fits_only_its_purpose(
@@ -362,7 +364,7 @@ async def test_optional_user_signs_in_directly(
     response = await login(mfa_client, evaluator_a)
     body = response.json()
     assert body["status"] == "signed_in"
-    assert body["me"]["user"]["email"] == evaluator_a.email
+    assert body["me"]["user"]["username"] == evaluator_a.username
     assert SESSION_COOKIE in mfa_client.cookies
     assert LOGIN_CHALLENGE_COOKIE not in mfa_client.cookies
     assert (await mfa_client.get("/api/auth/me")).status_code == 200
@@ -447,7 +449,7 @@ async def test_responses_are_not_cached(mfa_client: httpx.AsyncClient, org_a: Se
     """Every answer of the three routes says no-store: success, returned and raised errors."""
     seen: dict[str, httpx.Response] = {}
     seen["login wrong password"] = await mfa_client.post(
-        "/api/auth/login", json={"email": org_a.email, "password": "wrong password"}
+        "/api/auth/login", json={"username": org_a.username, "password": "wrong password"}
     )
     seen["login invalid body"] = await mfa_client.post("/api/auth/login", json={})
     seen["verify without challenge"] = await post_code(mfa_client, "verify", "123456")
@@ -497,7 +499,7 @@ async def test_real_clock_accepts_the_current_code(
         ("verify", {"code": "9" * 65}, "code"),
         ("setup", {"code": 98765432}, "code"),
         ("verify", {"code": 98765432}, "code"),
-        ("login", {"email": "a@x.test", "password": "pw-" + "y" * 1100}, "password"),
+        ("login", {"username": "a@x.test", "password": "pw-" + "y" * 1100}, "password"),
     ],
 )
 async def test_invalid_input_is_not_echoed(
@@ -564,7 +566,7 @@ async def test_recovery_code_signs_in_once(
     before = await credential_state(owner_engine, org_a.org_id, org_a.user_id)
     response = await post_code(mfa_client, "verify", codes[0])
     assert response.status_code == 200
-    assert response.json()["user"]["email"] == OWNER_EMAIL
+    assert response.json()["user"]["username"] == OWNER_USERNAME
     assert (await mfa_client.get("/api/roles")).status_code == 200
     after = await credential_state(owner_engine, org_a.org_id, org_a.user_id)
     assert after.last_time_step == before.last_time_step

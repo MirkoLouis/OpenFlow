@@ -112,7 +112,13 @@ def migration_database_url() -> str:
 
 
 async def create_org_in_database(
-    url: str, name: str, slug: str, owner_email: str, owner_name: str, password: str
+    url: str,
+    name: str,
+    slug: str,
+    owner_username: str,
+    owner_email: str | None,
+    owner_name: str,
+    password: str,
 ) -> str:
     """Create the org in one transaction and return its id."""
     engine = engine_for(url)
@@ -122,6 +128,7 @@ async def create_org_in_database(
                 session,
                 name=name,
                 slug=slug,
+                owner_username=owner_username,
                 owner_email=owner_email,
                 owner_password=password,
                 owner_display_name=owner_name,
@@ -145,18 +152,23 @@ async def seed_demo_in_database(url: str, password: str | None = None) -> DemoSu
 def create_org_command(
     name: Annotated[str, typer.Option(help="Organization display name.")],
     slug: Annotated[str, typer.Option(help="URL-safe unique slug, e.g. acme-hr.")],
-    owner_email: Annotated[str, typer.Option(help="Email of the first owner user.")],
+    owner_username: Annotated[str, typer.Option(help="What the first owner signs in with.")],
+    owner_email: Annotated[
+        str | None, typer.Option(help="Contact address of the owner (optional).")
+    ] = None,
     owner_name: Annotated[
-        str | None, typer.Option(help="Owner display name (default: email local part).")
+        str | None, typer.Option(help="Owner display name (default: username before any @).")
     ] = None,
 ) -> None:
     """Create an organization with its preset roles and an owner user."""
     url = migration_database_url()
     password = typer.prompt("Owner password", hide_input=True, confirmation_prompt=True)
-    display_name = owner_name or owner_email.partition("@")[0]
+    display_name = owner_name or owner_username.partition("@")[0]
     try:
         org_id = run_command(
-            create_org_in_database(url, name, slug, owner_email, display_name, password)
+            create_org_in_database(
+                url, name, slug, owner_username, owner_email, display_name, password
+            )
         )
     except AppError as error:
         raise fail_with(error) from error
@@ -192,8 +204,8 @@ def seed_demo_command(
         typer.echo("Demo users (the password is shown once):")
     else:
         typer.echo("Demo users:")
-    for email in summary.emails:
-        typer.echo(f"  {email}")
+    for username in summary.usernames:
+        typer.echo(f"  {username}")
     typer.echo(f"Password: {summary.password}")
 
 
@@ -203,24 +215,24 @@ def new_mfa_key_command() -> None:
     typer.echo(new_encryption_key())
 
 
-async def reset_mfa_in_database(url: str, email: str) -> None:
+async def reset_mfa_in_database(url: str, username: str) -> None:
     """Reset the user's MFA in one transaction (the deletes and the audit row go together)."""
     engine = engine_for(url)
     try:
         async with session_factory_for(engine)() as session, session.begin():
-            await reset_mfa(session, email)
+            await reset_mfa(session, username)
     finally:
         await engine.dispose()
 
 
 @app.command("reset-mfa")
 def reset_mfa_command(
-    email: Annotated[str, typer.Option(help="Email of the user who lost the authenticator.")],
+    username: Annotated[str, typer.Option(help="Who lost the authenticator.")],
 ) -> None:
     """Remove a user's authenticator, recovery codes and sessions (needs no encryption key)."""
     url = migration_database_url()
     try:
-        run_command(reset_mfa_in_database(url, email))
+        run_command(reset_mfa_in_database(url, username))
     except AppError as error:
         raise fail_with(error) from error
     typer.echo("MFA reset and all sessions ended; the user sets it up again at the next sign-in.")

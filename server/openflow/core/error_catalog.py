@@ -40,6 +40,7 @@ AREAS = frozenset(
         "resource",
         "role",
         "submission",
+        "user",
     }
 )
 
@@ -82,7 +83,7 @@ AUTH_NOT_AUTHENTICATED = ErrorSpec(
     "auth.not_authenticated", "permission", 401, "Authentication required", "auth"
 )
 AUTH_INVALID_CREDENTIALS = ErrorSpec(
-    "auth.invalid_credentials", "permission", 401, "Invalid email or password", "auth"
+    "auth.invalid_credentials", "permission", 401, "Invalid username or password", "auth"
 )
 AUTH_TOO_MANY_ATTEMPTS = ErrorSpec(
     "auth.too_many_attempts",
@@ -133,7 +134,7 @@ AUTH_MFA_REQUIRED = ErrorSpec(
     "auth.mfa_required", "conflict", 409, "Your role needs multi-factor sign-in", "auth"
 )
 AUTH_USER_NOT_FOUND = ErrorSpec(
-    "auth.user_not_found", "not_found", 404, "No user has this email address", "auth"
+    "auth.user_not_found", "not_found", 404, "No user has this username", "auth"
 )
 AUTHZ_MISSING_PERMISSION = ErrorSpec(
     "authz.missing_permission", "permission", 403, "You do not have permission to do this", "authz"
@@ -265,17 +266,24 @@ ORG_INVALID_SLUG = ErrorSpec(
     "Slug must be lowercase letters, digits and single hyphens (max 63 characters)",
     "org",
 )
-ORG_INVALID_EMAIL = ErrorSpec(
-    "org.invalid_email", "validation", 422, "Owner email address is not valid", "org"
-)
 ORG_PASSWORD_TOO_SHORT = ErrorSpec(
     "org.password_too_short", "validation", 422, "Password is too short", "org"
 )
 ORG_SLUG_TAKEN = ErrorSpec(
     "org.slug_taken", "conflict", 409, "That organization slug is already taken", "org"
 )
-ORG_EMAIL_TAKEN = ErrorSpec(
-    "org.email_taken", "conflict", 409, "That email address is already registered", "org"
+USER_INVALID_USERNAME = ErrorSpec(
+    "user.invalid_username",
+    "validation",
+    422,
+    "Username must be 3 to 64 letters, digits or . _ - @",
+    "user",
+)
+USER_INVALID_EMAIL = ErrorSpec(
+    "user.invalid_email", "validation", 422, "Email address is not valid", "user"
+)
+USER_USERNAME_TAKEN = ErrorSpec(
+    "user.username_taken", "conflict", 409, "That username is already taken", "user"
 )
 DEMO_EXISTS = ErrorSpec(
     "demo.exists", "conflict", 409, "Demo data already exists; seed-demo only runs once", "demo"

@@ -11,7 +11,7 @@ from openflow.models.base import Base, created_at_column, org_id_column, uuid_pr
 
 
 class User(Base):
-    """A person belonging to one org; email is globally unique and case-insensitive."""
+    """A person belonging to one org; the username is globally unique and case-insensitive."""
 
     __tablename__ = "users"
     # Target of composite same-org foreign keys; also serves org_id lookups.
@@ -19,7 +19,9 @@ class User(Base):
 
     id: Mapped[UUID] = uuid_primary_key()
     org_id: Mapped[UUID] = org_id_column(index=False)
-    email: Mapped[str] = mapped_column(CITEXT, unique=True)
+    username: Mapped[str] = mapped_column(CITEXT, unique=True)
+    # Contact information only; never used for signing in.
+    email: Mapped[str | None] = mapped_column(CITEXT)
     display_name: Mapped[str]
     password_hash: Mapped[str]
     is_active: Mapped[bool] = mapped_column(server_default=text("true"))

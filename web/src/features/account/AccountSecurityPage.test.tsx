@@ -9,7 +9,7 @@ const PASSWORD = "pw-never-cached";
 const SECRET = "JBSWY3DPEHPK3PXP";
 const CODES = Array.from({ length: 10 }, (_, index) => `RCVR-000${index}-ZZZZ-YYYY`);
 const ME = {
-    user: { id: "0190a000-0000-7000-8000-000000000001", email: "a@b.test", display_name: "Ada" },
+    user: { id: "0190a000-0000-7000-8000-000000000001", username: "ada", display_name: "Ada" },
     org: { id: "0190a000-0000-7000-8000-000000000002", name: "Acme", slug: "acme" },
     roles: ["evaluator"],
     permissions: {},
@@ -64,10 +64,7 @@ afterEach(() => {
 describe("AccountSecurityPage overview", () => {
     it("is linked from the user's name in the header", async () => {
         await openAccount([OFF]);
-        expect(screen.getByRole("link", { name: "Ada (a@b.test)" })).toHaveAttribute(
-            "href",
-            "/account",
-        );
+        expect(screen.getByRole("link", { name: "Ada (ada)" })).toHaveAttribute("href", "/account");
         expect(screen.getByRole("heading", { name: "Account security" })).toBeInTheDocument();
     });
 

@@ -13,7 +13,7 @@ from openflow.core.db import session_factory_for, set_org_context
 from tests.conftest import FIXED_NOW, SeededUser
 
 STEP_SECONDS = 30
-OWNER_EMAIL = "a@x.test"
+OWNER_USERNAME = "a@x.test"
 USER_TABLES = ("mfa_credentials", "mfa_recovery_codes", "login_challenges", "sessions")
 
 
@@ -45,7 +45,7 @@ async def rows(
 async def login(client: httpx.AsyncClient, user: SeededUser) -> httpx.Response:
     """POST the user's credentials to /api/auth/login."""
     return await client.post(
-        "/api/auth/login", json={"email": user.email, "password": user.password}
+        "/api/auth/login", json={"username": user.username, "password": user.password}
     )
 
 

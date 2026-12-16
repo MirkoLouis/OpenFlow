@@ -148,8 +148,8 @@ WRITABLE_TABLES = [table for table in ORG_SCOPED_TABLES if table not in APPEND_O
 INSERT_FOR_OTHER_ORG = {
     "orgs": "INSERT INTO orgs (id, name, slug) VALUES (:new_org, 'x', 'x-other')",
     "users": (
-        "INSERT INTO users (org_id, email, display_name, password_hash) "
-        "VALUES (:b, 'x@example.com', 'X', 'hash')"
+        "INSERT INTO users (org_id, username, display_name, password_hash) "
+        "VALUES (:b, 'x-user', 'X', 'hash')"
     ),
     "roles": "INSERT INTO roles (org_id, key, name) VALUES (:b, 'x', 'x')",
     "role_grants": (
@@ -378,19 +378,17 @@ async def test_audit_log_rejects_delete(app_conn: AsyncConnection, two_orgs: Two
 async def test_auth_find_user_works_without_context(
     app_conn: AsyncConnection, two_orgs: TwoOrgs
 ) -> None:
-    """auth_find_user bypasses RLS narrowly and matches the email case-insensitively."""
-    row = (
-        await app_conn.execute(text("SELECT * FROM auth_find_user('A-OWNER@example.com')"))
-    ).one()
+    """auth_find_user bypasses RLS narrowly and matches the username case-insensitively."""
+    row = (await app_conn.execute(text("SELECT * FROM auth_find_user('A-OWNER')"))).one()
     assert row.org_id == two_orgs.a
     assert row.is_active is True
 
 
-async def test_auth_find_user_unknown_email_returns_nothing(
+async def test_auth_find_user_unknown_username_returns_nothing(
     app_conn: AsyncConnection, two_orgs: TwoOrgs
 ) -> None:
-    """An unknown email yields no row."""
-    result = await app_conn.execute(text("SELECT * FROM auth_find_user('nobody@example.com')"))
+    """An unknown username yields no row."""
+    result = await app_conn.execute(text("SELECT * FROM auth_find_user('nobody')"))
     assert result.all() == []
 
 
@@ -401,9 +399,7 @@ async def test_auth_find_user_returns_inactive_users(
     async with owner_engine.begin() as connection:
         await set_context(connection, two_orgs.a)
         await connection.execute(text("UPDATE users SET is_active = false"))
-    row = (
-        await app_conn.execute(text("SELECT * FROM auth_find_user('a-owner@example.com')"))
-    ).one()
+    row = (await app_conn.execute(text("SELECT * FROM auth_find_user('a-owner')"))).one()
     assert row.is_active is False
 
 

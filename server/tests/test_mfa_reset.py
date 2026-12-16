@@ -16,7 +16,7 @@ from openflow.core.security import LOGIN_CHALLENGE_COOKIE
 from openflow.services import mfa as mfa_service
 from tests.conftest import SeededUser
 from tests.mfa_helpers import (
-    OWNER_EMAIL,
+    OWNER_USERNAME,
     code_for,
     enroll_with_codes,
     error_code,
@@ -28,10 +28,11 @@ from tests.mfa_helpers import (
 )
 
 
-async def run_reset(email: str) -> Result:
+async def run_reset(username: str) -> Result:
     """Invoke `reset-mfa` in a thread: the command runs its own event loop."""
+    arguments = ["reset-mfa", "--username", username]
     try:
-        return await asyncio.to_thread(CliRunner().invoke, app, ["reset-mfa", "--email", email])
+        return await asyncio.to_thread(CliRunner().invoke, app, arguments)
     finally:
         # The command points logging at the runner's captured stream, which is closed after
         # the call; the app instances of the test log through the global configuration.
@@ -58,7 +59,7 @@ async def test_reset_removes_mfa_and_sessions(
         "login_challenges": 1,
         "sessions": 1,
     }
-    result = await run_reset(org_a.email)
+    result = await run_reset(org_a.username)
     assert result.exit_code == 0, result.output
     assert set((await user_rows(owner_engine, org_a)).values()) == {0}
     # The old session is dead, the waiting challenge is useless, and setup starts again.
@@ -87,7 +88,7 @@ async def test_reset_touches_nobody_else(
     await sign_in_with_mfa(await clients(), org_a)
     colleague_before = await user_rows(owner_engine, hr_admin_a)
     other_org_before = await user_rows(owner_engine, org_b)
-    assert (await run_reset(org_a.email)).exit_code == 0
+    assert (await run_reset(org_a.username)).exit_code == 0
     assert await user_rows(owner_engine, hr_admin_a) == colleague_before
     assert await user_rows(owner_engine, org_b) == other_org_before
     assert colleague_before["sessions"] == 1
@@ -99,7 +100,7 @@ async def test_reset_is_audited(
     cli_database_env: None, owner_engine: AsyncEngine, org_a: SeededUser
 ) -> None:
     """One auth.mfa_reset row: no actor, marked as from the command line, no secret."""
-    assert (await run_reset(org_a.email)).exit_code == 0
+    assert (await run_reset(org_a.username)).exit_code == 0
     found = await rows(
         owner_engine,
         org_a.org_id,
@@ -112,11 +113,11 @@ async def test_reset_is_audited(
     assert found[0].data == {"via": "cli"}
 
 
-async def test_reset_unknown_email(cli_database_env: None, owner_engine: AsyncEngine) -> None:
+async def test_reset_unknown_username(cli_database_env: None, owner_engine: AsyncEngine) -> None:
     """An unknown address is a not-found error through fail_with, and nothing is audited."""
     result = await run_reset("nobody@x.test")
     assert result.exit_code == 3
-    assert "Error [auth.user_not_found]: No user has this email address" in result.stderr
+    assert "Error [auth.user_not_found]: No user has this username" in result.stderr
     assert "Traceback" not in result.output
 
 
@@ -124,7 +125,7 @@ async def test_reset_user_without_mfa(
     cli_database_env: None, owner_engine: AsyncEngine, org_a: SeededUser
 ) -> None:
     """Resetting a user who never set MFA up succeeds and is still audited."""
-    result = await run_reset(org_a.email)
+    result = await run_reset(org_a.username)
     assert result.exit_code == 0, result.output
     found = await rows(
         owner_engine, org_a.org_id, "SELECT 1 FROM audit_log WHERE action = 'auth.mfa_reset'"
@@ -148,16 +149,16 @@ async def test_reset_works_without_the_key(
     else:
         value = new_encryption_key() if key_setting == "other-valid-key" else key_setting
         monkeypatch.setenv("MFA_ENCRYPTION_KEYS", value)
-    result = await run_reset(org_a.email)
+    result = await run_reset(org_a.username)
     assert result.exit_code == 0, result.output
     assert set((await user_rows(owner_engine, org_a)).values()) == {0}
 
 
-async def test_reset_matches_the_email_like_sign_in(
+async def test_reset_matches_the_username_like_sign_in(
     cli_database_env: None, owner_engine: AsyncEngine, org_a: SeededUser
 ) -> None:
     """Case and surrounding spaces do not matter."""
-    result = await run_reset(f"  {OWNER_EMAIL.upper()} ")
+    result = await run_reset(f"  {OWNER_USERNAME.upper()} ")
     assert result.exit_code == 0, result.output
     found = await rows(
         owner_engine, org_a.org_id, "SELECT 1 FROM audit_log WHERE action = 'auth.mfa_reset'"
@@ -180,7 +181,7 @@ async def test_reset_works_for_a_deactivated_user(
         "UPDATE users SET is_active = false WHERE id = :user_id",
         user_id=hr_admin_a.user_id,
     )
-    result = await run_reset(hr_admin_a.email)
+    result = await run_reset(hr_admin_a.username)
     assert result.exit_code == 0, result.output
     assert set((await user_rows(owner_engine, hr_admin_a)).values()) == {0}
 
@@ -202,7 +203,7 @@ async def test_failed_audit_undoes_the_deletes(
     monkeypatch.setattr(mfa_service.audit, "record", failing_record)
     with pytest.raises(RuntimeError, match="audit unavailable"):
         async with session_factory_for(owner_engine)() as session, session.begin():
-            await mfa_service.reset(session, org_a.email)
+            await mfa_service.reset(session, org_a.username)
     assert await user_rows(owner_engine, org_a) == before
 
 
@@ -239,7 +240,7 @@ async def test_reset_waits_for_a_verify_and_ends_its_session(
         async def reset_in_own_transaction() -> None:
             """Run the service the way the command does."""
             async with session_factory_for(owner_engine)() as session, session.begin():
-                await mfa_service.reset(session, org_a.email)
+                await mfa_service.reset(session, org_a.username)
 
         resetting = asyncio.create_task(reset_in_own_transaction())
         await wait_for_lock_waiter(owner_engine)

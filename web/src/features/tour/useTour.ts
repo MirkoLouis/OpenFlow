@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router";
 import { subscribeToResponses } from "../../lib/apiClient";
 import { useApplication, useSubmissions } from "../application/queries";
-import { sampleEmail } from "../auth/sampleAccounts";
+import { sampleUsername } from "../auth/sampleAccounts";
 import { useMe } from "../auth/useMe";
 import { SessionLostError, forgetSession, useSwitchUser } from "../auth/useSwitchUser";
 import { useApplicationDocuments } from "../documents/queries";
@@ -159,7 +159,7 @@ export function useTour(demo: DemoInfo): TourState {
         setFailure(null);
         // Another user gets a new panel (keyed by user id), which takes focus when it mounts;
         // the same user keeps this panel, which is asked directly.
-        const isNewPanel = me?.user.email !== sampleEmail(account.login, account.org);
+        const isNewPanel = me?.user.username !== sampleUsername(account.login, account.org);
         if (isNewPanel) requestStepFocus();
         try {
             await work();
@@ -222,7 +222,7 @@ export function useTour(demo: DemoInfo): TourState {
                 void runSwitch(step.account, () =>
                     switchUser(
                         {
-                            email: sampleEmail(step.account.login, step.account.org),
+                            username: sampleUsername(step.account.login, step.account.org),
                             password: demo.password,
                         },
                         target,
@@ -246,8 +246,11 @@ export function useTour(demo: DemoInfo): TourState {
 
 // Whether the signed-in user is exactly this step's sample user, in its organization.
 function isAccount(
-    me: { user: { email: string }; org: { slug: string } },
+    me: { user: { username: string }; org: { slug: string } },
     account: StepAccount,
 ): boolean {
-    return me.user.email === sampleEmail(account.login, account.org) && me.org.slug === account.org;
+    return (
+        me.user.username === sampleUsername(account.login, account.org) &&
+        me.org.slug === account.org
+    );
 }

@@ -13,7 +13,7 @@ const PASSWORD = "pw-never-cached";
 const SECRET = "JBSWY3DPEHPK3PXP";
 const CODES = Array.from({ length: 10 }, (_, index) => `RCVR-000${index}-ZZZZ-YYYY`);
 const ME = {
-    user: { id: "0190a000-0000-7000-8000-000000000001", email: "a@b.test", display_name: "Ada" },
+    user: { id: "0190a000-0000-7000-8000-000000000001", username: "ada", display_name: "Ada" },
     org: { id: "0190a000-0000-7000-8000-000000000002", name: "Acme", slug: "acme" },
     roles: ["owner"],
     permissions: { "job.view": "all" },
@@ -40,7 +40,7 @@ function renderLogin(initialPath = "/login") {
 
 // Types the password and submits; leaves the page on whatever step the server asks for.
 async function passPasswordStep(user = userEvent.setup()) {
-    await user.type(screen.getByLabelText("Email"), "a@b.test");
+    await user.type(screen.getByLabelText("Username"), "ada");
     await user.type(screen.getByLabelText("Password"), PASSWORD);
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     return user;
@@ -138,7 +138,7 @@ describe("LoginPage code step", () => {
         const user = await passPasswordStep();
         await user.click(await screen.findByRole("button", { name: "Back to sign in" }));
         expect(screen.getByLabelText("Password")).toHaveValue("");
-        expect(screen.getByLabelText("Email")).toHaveValue("");
+        expect(screen.getByLabelText("Username")).toHaveValue("");
     });
 
     it("a wrong code keeps the step, clears the field and focuses it", async () => {
@@ -589,7 +589,7 @@ describe("LoginPage requests in flight", () => {
         expect(screen.getByRole("button", { name: "Evaluator 2" })).toBeDisabled();
         expect(screen.getByRole("button", { name: "Start the tour" })).toBeDisabled();
         await user.click(screen.getByRole("button", { name: "Evaluator 2" }));
-        expect(screen.getByLabelText("Email")).toHaveValue("a@b.test");
+        expect(screen.getByLabelText("Username")).toHaveValue("ada");
         login.release(CODE_STEP);
         await screen.findByRole("heading", { name: "Enter your code" });
     });

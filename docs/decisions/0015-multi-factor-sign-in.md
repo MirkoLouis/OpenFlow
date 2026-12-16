@@ -55,7 +55,7 @@ owner. Design: `docs/superpowers/specs/2026-12-15-mfa-design.md`.
   `auth.mfa_disabled`, `auth.recovery_codes_created`, `auth.mfa_failed`,
   `auth.mfa_locked`, `auth.recovery_code_used` and `auth.mfa_reset`.
 - **A lost phone needs a recovery code or server access.**
-  `openflow reset-mfa --email <address>` removes the authenticator, recovery
+  `openflow reset-mfa --username <name>` removes the authenticator, recovery
   codes, challenge and sessions of one user. It connects as the owner role
   and does not need the key.
 - **Users manage their own MFA on the account page** (`/api/auth/mfa`).

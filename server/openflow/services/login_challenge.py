@@ -46,7 +46,7 @@ async def issue_code_challenge(
 
 
 async def issue_setup_challenge(
-    session: AsyncSession, *, org_id: UUID, user_id: UUID, email: str, cipher: SecretCipher
+    session: AsyncSession, *, org_id: UUID, user_id: UUID, username: str, cipher: SecretCipher
 ) -> ChallengeIssued:
     """Start an authenticator setup; the new secret is stored encrypted until it is confirmed."""
     token = secrets.token_urlsafe(TOKEN_BYTES)
@@ -65,5 +65,5 @@ async def issue_setup_challenge(
         "setup",
         SETUP_LIFETIME_MINUTES * 60,
         secret=secret,
-        qr_data_uri=qr_data_uri(secret, email),
+        qr_data_uri=qr_data_uri(secret, username),
     )

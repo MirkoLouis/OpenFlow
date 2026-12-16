@@ -35,8 +35,8 @@ class LoginResult:
     me: MeResponse
 
 
-# Computed once at import (not in the first unknown-email request); verified against when the
-# email is unknown so that response timing matches a real user.
+# Computed once at import (not in the first unknown-username request); verified against when the
+# username is unknown so that response timing matches a real user.
 DUMMY_PASSWORD_HASH = hash_password(secrets.token_urlsafe(16))
 
 
@@ -48,9 +48,9 @@ def verify_or_dummy(password_hash: str | None, password: str) -> bool:
     return verify_password(password_hash, password)
 
 
-def failure_keys(email: str, client_ip: str) -> list[str]:
-    """Rate limiter keys for one attempt: normalized email and client address."""
-    return [f"email:{email.strip().lower()}", f"ip:{client_ip}"]
+def failure_keys(username: str, client_ip: str) -> list[str]:
+    """Rate limiter keys for one attempt: normalized username and client address."""
+    return [f"user:{username.strip().lower()}", f"ip:{client_ip}"]
 
 
 def reserve_attempt(limiter: LoginRateLimiter, keys: list[str]) -> None:
@@ -70,7 +70,7 @@ async def build_me(session: AsyncSession, principal: Principal) -> MeResponse:
     profile = await users_repository.get_profile(session, principal.user_id)
     org = await orgs_repository.get_org(session, principal.org_id)
     return MeResponse(
-        user=UserOut(id=profile.id, email=profile.email, display_name=profile.display_name),
+        user=UserOut(id=profile.id, username=profile.username, display_name=profile.display_name),
         org=OrgOut(id=org.id, name=org.name, slug=org.slug),
         roles=sorted(principal.role_keys),
         permissions=dict(principal.grants),
@@ -122,7 +122,7 @@ async def start_second_step(
             session,
             org_id=principal.org_id,
             user_id=principal.user_id,
-            email=profile.email,
+            username=profile.username,
             cipher=cipher,
         )
     return await open_session(session, principal, ttl_hours=ttl_hours, second_factor="none")
@@ -132,7 +132,7 @@ async def login(
     session: AsyncSession,
     limiter: LoginRateLimiter,
     *,
-    email: str,
+    username: str,
     password: str,
     client_ip: str,
     ttl_hours: int,
@@ -140,10 +140,10 @@ async def login(
     cipher: SecretCipher,
 ) -> LoginResult | ChallengeIssued:
     """Check credentials (rate limited, uniform failure), then open a session or a challenge."""
-    keys = failure_keys(email, client_ip)
+    keys = failure_keys(username, client_ip)
     # Before any await: a blocked caller learns nothing about the password.
     reserve_attempt(limiter, keys)
-    candidate = await users_repository.find_login_candidate(session, email)
+    candidate = await users_repository.find_login_candidate(session, username)
     password_ok = await run_in_threadpool(
         verify_or_dummy, None if candidate is None else candidate.password_hash, password
     )

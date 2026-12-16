@@ -40,10 +40,10 @@ async def seed_session(
         )
         await connection.execute(
             text(
-                "INSERT INTO users (id, org_id, email, display_name, password_hash) "
-                "VALUES (:id, :org_id, :email, 'Test User', 'x')"
+                "INSERT INTO users (id, org_id, username, display_name, password_hash) "
+                "VALUES (:id, :org_id, :username, 'Test User', 'x')"
             ),
-            {"id": user_id, "org_id": org_id, "email": f"{user_id}@example.test"},
+            {"id": user_id, "org_id": org_id, "username": str(user_id)},
         )
         await connection.execute(
             text("INSERT INTO roles (id, org_id, key, name) VALUES (:id, :org_id, 'tester', 'T')"),
