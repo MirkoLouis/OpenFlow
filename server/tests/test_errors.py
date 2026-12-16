@@ -278,7 +278,7 @@ async def test_rate_limited_kind_and_retry_after(
     client: httpx.AsyncClient, org_a: SeededUser
 ) -> None:
     """The login limiter answers rate_limited, retryable, with Retry-After."""
-    payload = {"email": org_a.email, "password": "wrong"}
+    payload = {"email": org_a.username, "password": "wrong"}
     for _ in range(5):
         await client.post("/api/auth/login", json=payload)
     response = await client.post("/api/auth/login", json=payload)
@@ -357,7 +357,7 @@ def test_new_business_codes_registered() -> None:
         "job.invalid_schedule",
         "org.invalid_name",
         "org.invalid_slug",
-        "org.invalid_email",
+        "user.invalid_email",
         "org.password_too_short",
     ):
         assert CATALOG[code].kind == "validation" and CATALOG[code].http_status == 422

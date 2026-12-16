@@ -143,7 +143,7 @@ async def test_evaluator_off_team_gets_none(
 ) -> None:
     """A second evaluator who is not on the team is out of scope and gets nothing."""
     await seed_user_with_role(
-        owner_engine, org_id=jobs_a.org_id, email="off-team@x.test", role_key="evaluator"
+        owner_engine, org_id=jobs_a.org_id, username="off-team@x.test", role_key="evaluator"
     )
     await enter_interview_loop(login_as, owner_engine, jobs_a)
     await make_worker(app_engine).drain()

@@ -37,7 +37,7 @@ COUNTED_TABLES = (
 async def make_org(
     session: AsyncSession,
     slug: str = "org-a",
-    email: str = "a@x.test",
+    username: str = "a@x.test",
     name: str = "Org A",
 ) -> CreatedOrg:
     """Create an org through the service with fixed valid defaults."""
@@ -45,7 +45,7 @@ async def make_org(
         session,
         name=name,
         slug=slug,
-        owner_email=email,
+        owner_username=username,
         owner_password="correct horse",
         owner_display_name="A",
     )
@@ -95,10 +95,10 @@ async def test_owner_role_locked_and_has_every_permission(owner_session: AsyncSe
 
 
 async def test_owner_user_has_owner_role_and_argon2_hash(owner_session: AsyncSession) -> None:
-    created = await make_org(owner_session, email="Owner@X.test")
+    created = await make_org(owner_session, username="Owner@X.test")
     result = await owner_session.execute(
         text(
-            "SELECT u.email, u.password_hash, u.is_active, r.key FROM users u "
+            "SELECT u.username, u.email, u.password_hash, u.is_active, r.key FROM users u "
             "JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id "
             "WHERE u.id = :id"
         ),
@@ -106,7 +106,8 @@ async def test_owner_user_has_owner_role_and_argon2_hash(owner_session: AsyncSes
     )
     row = result.one()
     assert row.key == "owner" and row.is_active
-    assert row.email == "Owner@X.test"  # citext keeps the case, compares insensitively
+    assert row.username == "Owner@X.test"  # citext keeps the case, compares insensitively
+    assert row.email is None
     assert row.password_hash.startswith("$argon2id$")
     assert verify_password(row.password_hash, "correct horse")
 
@@ -228,7 +229,7 @@ async def test_create_org_duplicate_is_atomic(
     second_id = uuid.uuid4()
     monkeypatch.setattr(orgs_service, "new_org_id", lambda: second_id)
     with pytest.raises(AppError) as raised:
-        await make_org(owner_session, slug="org-a", email="b@x.test")
+        await make_org(owner_session, slug="org-a", username="b@x.test")
     assert raised.value.code == "org.slug_taken"
     # Nothing of the failed attempt remains, and the first org is untouched.
     for table in COUNTED_TABLES:
@@ -262,21 +263,21 @@ async def test_create_org_rolls_back_when_seed_install_fails(
         assert await count_rows(owner_session, failed_id, table) == 0, table
 
 
-async def test_create_org_duplicate_email_other_slug(
+async def test_create_org_duplicate_username_other_slug(
     owner_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first = await make_org(owner_session)
     second_id = uuid.uuid4()
     monkeypatch.setattr(orgs_service, "new_org_id", lambda: second_id)
     with pytest.raises(AppError) as raised:
-        await make_org(owner_session, slug="org-b", email="A@X.test")
-    assert raised.value.code == "org.email_taken"
+        await make_org(owner_session, slug="org-b", username="A@X.test")
+    assert raised.value.code == "user.username_taken"
     assert raised.value.status == 409
     assert await count_rows(owner_session, first.org_id, "users") == 1
     assert await count_rows(owner_session, second_id, "orgs") == 0
     monkeypatch.undo()
     # The session stays usable after the savepoint rollback.
-    third = await make_org(owner_session, slug="org-c", email="c@x.test")
+    third = await make_org(owner_session, slug="org-c", username="c@x.test")
     assert await role_keys(owner_session, third.org_id) == PRESET_KEYS
 
 
@@ -288,6 +289,7 @@ async def test_create_org_duplicate_email_other_slug(
         ({"slug": "a" * 64}, "slug"),
         ({"slug": ""}, "slug"),
         ({"name": "   "}, "name"),
+        ({"username": "a b"}, "username"),
         ({"email": "no-at-sign"}, "email"),
         ({"password": "short"}, "password"),
     ],
@@ -298,6 +300,7 @@ async def test_create_org_validates_input(
     arguments = {
         "name": "Org A",
         "slug": "org-a",
+        "username": "ada",
         "email": "a@x.test",
         "password": "correct horse",
     } | overrides
@@ -306,6 +309,7 @@ async def test_create_org_validates_input(
             owner_session,
             name=arguments["name"],
             slug=arguments["slug"],
+            owner_username=arguments["username"],
             owner_email=arguments["email"],
             owner_password=arguments["password"],
             owner_display_name="A",
@@ -313,7 +317,8 @@ async def test_create_org_validates_input(
     expected = {
         "slug": "org.invalid_slug",
         "name": "org.invalid_name",
-        "email": "org.invalid_email",
+        "username": "user.invalid_username",
+        "email": "user.invalid_email",
         "password": "org.password_too_short",
     }
     assert raised.value.code == expected[fragment]
@@ -331,7 +336,7 @@ def test_password_hash_roundtrip_and_bad_hash() -> None:
 def test_cli_create_org(cli_database_env: None) -> None:
     result = CliRunner().invoke(
         app,
-        ["create-org", "--name", "CLI Org", "--slug", "cli-org", "--owner-email", "cli@x.test"],
+        ["create-org", "--name", "CLI Org", "--slug", "cli-org", "--owner-username", "cli@x.test"],
         input="pw-long-enough\npw-long-enough\n",
     )
     assert result.exit_code == 0, result.output
@@ -339,8 +344,19 @@ def test_cli_create_org(cli_database_env: None) -> None:
     assert UUID(result.stdout.strip().splitlines()[-1]).version == 7
 
 
+def test_cli_create_org_with_an_email(cli_database_env: None) -> None:
+    """The contact address is optional, but a wrong one is refused."""
+    arguments = ["create-org", "--name", "X", "--slug", "x", "--owner-username", "ada"]
+    password = "pw-long-enough\npw-long-enough\n"
+    refused = CliRunner().invoke(app, [*arguments, "--owner-email", "nope"], input=password)
+    assert refused.exit_code != 0
+    assert "user.invalid_email" in refused.stderr
+    accepted = CliRunner().invoke(app, [*arguments, "--owner-email", "a@x.test"], input=password)
+    assert accepted.exit_code == 0, accepted.output
+
+
 def test_cli_create_org_duplicate_exits_conflict(cli_database_env: None) -> None:
-    arguments = ["create-org", "--name", "X", "--slug", "dup", "--owner-email", "dup@x.test"]
+    arguments = ["create-org", "--name", "X", "--slug", "dup", "--owner-username", "dup@x.test"]
     runner = CliRunner()
     first = runner.invoke(app, arguments, input="pw-long-enough\npw-long-enough\n")
     assert first.exit_code == 0, first.output
@@ -358,7 +374,7 @@ def test_cli_requires_migration_database_url(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.delenv("MIGRATION_DATABASE_URL", raising=False)
     result = CliRunner().invoke(
         app,
-        ["create-org", "--name", "X", "--slug", "x", "--owner-email", "x@x.test"],
+        ["create-org", "--name", "X", "--slug", "x", "--owner-username", "x@x.test"],
         input="pw-long-enough\npw-long-enough\n",
     )
     assert result.exit_code == 1
@@ -374,7 +390,7 @@ def test_cli_unreachable_database_exits_dependency_without_traceback(
     )
     result = CliRunner().invoke(
         app,
-        ["create-org", "--name", "X", "--slug", "x", "--owner-email", "x@x.test"],
+        ["create-org", "--name", "X", "--slug", "x", "--owner-username", "x@x.test"],
         input="pw-long-enough\npw-long-enough\n",
     )
     assert result.exit_code == 6

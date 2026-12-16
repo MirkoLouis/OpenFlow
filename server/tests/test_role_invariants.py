@@ -20,7 +20,7 @@ async def make_org(session: AsyncSession) -> CreatedOrg:
         session,
         name="Org A",
         slug="org-a",
-        owner_email="a@x.test",
+        owner_username="a@x.test",
         owner_password="correct horse",
         owner_display_name="A",
     )

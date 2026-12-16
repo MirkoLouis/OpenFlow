@@ -20,7 +20,7 @@ async def login(
     """POST /api/auth/login with the seeded user's credentials (or a given password)."""
     return await client.post(
         "/api/auth/login",
-        json={"email": user.email, "password": password or user.password},
+        json={"email": user.username, "password": password or user.password},
     )
 
 

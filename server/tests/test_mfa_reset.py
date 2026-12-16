@@ -58,7 +58,7 @@ async def test_reset_removes_mfa_and_sessions(
         "login_challenges": 1,
         "sessions": 1,
     }
-    result = await run_reset(org_a.email)
+    result = await run_reset(org_a.username)
     assert result.exit_code == 0, result.output
     assert set((await user_rows(owner_engine, org_a)).values()) == {0}
     # The old session is dead, the waiting challenge is useless, and setup starts again.
@@ -87,7 +87,7 @@ async def test_reset_touches_nobody_else(
     await sign_in_with_mfa(await clients(), org_a)
     colleague_before = await user_rows(owner_engine, hr_admin_a)
     other_org_before = await user_rows(owner_engine, org_b)
-    assert (await run_reset(org_a.email)).exit_code == 0
+    assert (await run_reset(org_a.username)).exit_code == 0
     assert await user_rows(owner_engine, hr_admin_a) == colleague_before
     assert await user_rows(owner_engine, org_b) == other_org_before
     assert colleague_before["sessions"] == 1
@@ -99,7 +99,7 @@ async def test_reset_is_audited(
     cli_database_env: None, owner_engine: AsyncEngine, org_a: SeededUser
 ) -> None:
     """One auth.mfa_reset row: no actor, marked as from the command line, no secret."""
-    assert (await run_reset(org_a.email)).exit_code == 0
+    assert (await run_reset(org_a.username)).exit_code == 0
     found = await rows(
         owner_engine,
         org_a.org_id,
@@ -124,7 +124,7 @@ async def test_reset_user_without_mfa(
     cli_database_env: None, owner_engine: AsyncEngine, org_a: SeededUser
 ) -> None:
     """Resetting a user who never set MFA up succeeds and is still audited."""
-    result = await run_reset(org_a.email)
+    result = await run_reset(org_a.username)
     assert result.exit_code == 0, result.output
     found = await rows(
         owner_engine, org_a.org_id, "SELECT 1 FROM audit_log WHERE action = 'auth.mfa_reset'"
@@ -148,7 +148,7 @@ async def test_reset_works_without_the_key(
     else:
         value = new_encryption_key() if key_setting == "other-valid-key" else key_setting
         monkeypatch.setenv("MFA_ENCRYPTION_KEYS", value)
-    result = await run_reset(org_a.email)
+    result = await run_reset(org_a.username)
     assert result.exit_code == 0, result.output
     assert set((await user_rows(owner_engine, org_a)).values()) == {0}
 
@@ -180,7 +180,7 @@ async def test_reset_works_for_a_deactivated_user(
         "UPDATE users SET is_active = false WHERE id = :user_id",
         user_id=hr_admin_a.user_id,
     )
-    result = await run_reset(hr_admin_a.email)
+    result = await run_reset(hr_admin_a.username)
     assert result.exit_code == 0, result.output
     assert set((await user_rows(owner_engine, hr_admin_a)).values()) == {0}
 
@@ -202,7 +202,7 @@ async def test_failed_audit_undoes_the_deletes(
     monkeypatch.setattr(mfa_service.audit, "record", failing_record)
     with pytest.raises(RuntimeError, match="audit unavailable"):
         async with session_factory_for(owner_engine)() as session, session.begin():
-            await mfa_service.reset(session, org_a.email)
+            await mfa_service.reset(session, org_a.username)
     assert await user_rows(owner_engine, org_a) == before
 
 
@@ -239,7 +239,7 @@ async def test_reset_waits_for_a_verify_and_ends_its_session(
         async def reset_in_own_transaction() -> None:
             """Run the service the way the command does."""
             async with session_factory_for(owner_engine)() as session, session.begin():
-                await mfa_service.reset(session, org_a.email)
+                await mfa_service.reset(session, org_a.username)
 
         resetting = asyncio.create_task(reset_in_own_transaction())
         await wait_for_lock_waiter(owner_engine)

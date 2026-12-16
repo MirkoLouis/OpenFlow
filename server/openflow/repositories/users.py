@@ -11,18 +11,20 @@ async def insert_user(
     session: AsyncSession,
     *,
     org_id: UUID,
-    email: str,
+    username: str,
     display_name: str,
     password_hash: str,
+    email: str | None = None,
 ) -> UUID:
     """Insert an active user and return its id (the tenant context must already be set)."""
     result = await session.execute(
         text(
-            "INSERT INTO users (org_id, email, display_name, password_hash) "
-            "VALUES (:org_id, :email, :display_name, :password_hash) RETURNING id"
+            "INSERT INTO users (org_id, username, email, display_name, password_hash) "
+            "VALUES (:org_id, :username, :email, :display_name, :password_hash) RETURNING id"
         ),
         {
             "org_id": org_id,
+            "username": username,
             "email": email,
             "display_name": display_name,
             "password_hash": password_hash,
@@ -33,7 +35,7 @@ async def insert_user(
 
 @dataclass(frozen=True)
 class LoginCandidate:
-    """What the login check needs to know about the user behind an email."""
+    """What the login check needs to know about the user behind a username."""
 
     id: UUID
     org_id: UUID
@@ -46,15 +48,15 @@ class UserProfile:
     """Public profile fields of a user."""
 
     id: UUID
-    email: str
+    username: str
     display_name: str
 
 
-async def find_login_candidate(session: AsyncSession, email: str) -> LoginCandidate | None:
-    """Look the user up by email through the RLS-bypassing auth function (no org context)."""
+async def find_login_candidate(session: AsyncSession, username: str) -> LoginCandidate | None:
+    """Look the user up by username through the RLS-bypassing auth function (no org context)."""
     result = await session.execute(
-        text("SELECT id, org_id, password_hash, is_active FROM auth_find_user(:email)"),
-        {"email": email},
+        text("SELECT id, org_id, password_hash, is_active FROM auth_find_user(:username)"),
+        {"username": username},
     )
     row = result.first()
     if row is None:
@@ -63,10 +65,10 @@ async def find_login_candidate(session: AsyncSession, email: str) -> LoginCandid
 
 
 async def get_profile(session: AsyncSession, user_id: UUID) -> UserProfile:
-    """Load id, email and display name (the tenant context must already be set)."""
+    """Load id, username and display name (the tenant context must already be set)."""
     result = await session.execute(
-        text("SELECT id, email, display_name FROM users WHERE id = :user_id"),
+        text("SELECT id, username, display_name FROM users WHERE id = :user_id"),
         {"user_id": user_id},
     )
     row = result.one()
-    return UserProfile(row.id, row.email, row.display_name)
+    return UserProfile(row.id, row.username, row.display_name)

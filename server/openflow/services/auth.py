@@ -70,7 +70,7 @@ async def build_me(session: AsyncSession, principal: Principal) -> MeResponse:
     profile = await users_repository.get_profile(session, principal.user_id)
     org = await orgs_repository.get_org(session, principal.org_id)
     return MeResponse(
-        user=UserOut(id=profile.id, email=profile.email, display_name=profile.display_name),
+        user=UserOut(id=profile.id, email=profile.username, display_name=profile.display_name),
         org=OrgOut(id=org.id, name=org.name, slug=org.slug),
         roles=sorted(principal.role_keys),
         permissions=dict(principal.grants),
@@ -122,7 +122,7 @@ async def start_second_step(
             session,
             org_id=principal.org_id,
             user_id=principal.user_id,
-            email=profile.email,
+            email=profile.username,
             cipher=cipher,
         )
     return await open_session(session, principal, ttl_hours=ttl_hours, second_factor="none")

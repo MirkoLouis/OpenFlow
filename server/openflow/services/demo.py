@@ -39,16 +39,16 @@ REJECT_STAGE = "not_selected"
 HIRED_STAGE = "hired"
 # create_org conflicts that mean "the demo data is already there".
 DEMO_CONFLICT_CODES = frozenset(
-    {error_catalog.ORG_SLUG_TAKEN.code, error_catalog.ORG_EMAIL_TAKEN.code}
+    {error_catalog.ORG_SLUG_TAKEN.code, error_catalog.USER_USERNAME_TAKEN.code}
 )
 
 
 @dataclass(frozen=True)
 class DemoSummary:
-    """What the command prints: the org slugs and the emails of the created users."""
+    """What the command prints: the usernames of the created users and their password."""
 
     password: str
-    emails: list[str]
+    usernames: list[str]
 
 
 def new_demo_password() -> str:
@@ -56,8 +56,8 @@ def new_demo_password() -> str:
     return secrets.token_urlsafe(12)
 
 
-def demo_email(login: str, slug: str) -> str:
-    """The email of a demo login in an org, e.g. recruiter@demo-a.test."""
+def demo_username(login: str, slug: str) -> str:
+    """The username of a demo login in an org, e.g. recruiter@demo-a.test."""
     return f"{login}@{slug}.test"
 
 
@@ -77,7 +77,7 @@ async def create_demo_users(
         user_id = await users_repository.insert_user(
             session,
             org_id=org_id,
-            email=demo_email(demo_user.login, slug),
+            username=demo_username(demo_user.login, slug),
             display_name=demo_user.display_name or PRESET_ROLES[demo_user.role_key].name,
             password_hash=password_hash,
         )
@@ -191,12 +191,11 @@ async def seed_candidate(
 
 async def seed_demo_org(session: AsyncSession, slug: str, password: str) -> list[str]:
     """Create one demo org with users, one open job per seed and the demo candidates."""
-    owner_email = demo_email(OWNER_ROLE, slug)
     created = await create_org(
         session,
         name=f"Demo {slug[-1].upper()}",
         slug=slug,
-        owner_email=owner_email,
+        owner_username=demo_username(OWNER_ROLE, slug),
         owner_password=password,
         owner_display_name=PRESET_ROLES[OWNER_ROLE].name,
     )
@@ -209,7 +208,7 @@ async def seed_demo_org(session: AsyncSession, slug: str, password: str) -> list
         pipeline = DEMO_PIPELINES[seed.slug]
         for demo in pipeline.candidates:
             await seed_candidate(session, principals, pipeline, job_id, demo)
-    return [demo_email(demo_user.login, slug) for demo_user in DEMO_USERS]
+    return [demo_username(demo_user.login, slug) for demo_user in DEMO_USERS]
 
 
 async def seed_demo(session: AsyncSession, password: str | None = None) -> DemoSummary:
@@ -221,18 +220,18 @@ async def seed_demo(session: AsyncSession, password: str | None = None) -> DemoS
     if password is None:
         password = new_demo_password()
     require_password_length(password)
-    emails: list[str] = []
+    usernames: list[str] = []
     # Both orgs share one password and one transaction, so a clash leaves nothing behind.
     for slug in DEMO_ORG_SLUGS:
         try:
-            emails.extend(await seed_demo_org(session, slug, password))
+            usernames.extend(await seed_demo_org(session, slug, password))
         except AppError as error:
-            # Both a taken slug and a taken demo email mean the demo data is already there.
+            # Both a taken slug and a taken demo username mean the demo data is already there.
             if error.code not in DEMO_CONFLICT_CODES:
                 raise
             raise AppError(
                 error_catalog.DEMO_EXISTS,
-                f"Demo organization {slug} already exists or its users' email addresses are "
+                f"Demo organization {slug} already exists or its usernames are "
                 "taken; seed-demo only runs once",
             ) from error
-    return DemoSummary(password=password, emails=emails)
+    return DemoSummary(password=password, usernames=usernames)

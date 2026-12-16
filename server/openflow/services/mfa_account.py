@@ -210,14 +210,14 @@ async def prove_password(session: AsyncSession, account: Account, check: Passwor
     """Check the user's password under the sign-in limits and return their email."""
     profile = await users_repository.get_profile(session, account.principal.user_id)
     # The same keys as at sign-in, so this page gives no extra guesses.
-    keys = failure_keys(profile.email, check.client_ip)
+    keys = failure_keys(profile.username, check.client_ip)
     reserve_attempt(check.limiter, keys)
-    candidate = await users_repository.find_login_candidate(session, profile.email)
+    candidate = await users_repository.find_login_candidate(session, profile.username)
     password_hash = None if candidate is None else candidate.password_hash
     if not await run_in_threadpool(verify_or_dummy, password_hash, check.password):
         raise AppError(error_catalog.AUTH_INVALID_CREDENTIALS)
     check.limiter.reset(keys)
-    return profile.email
+    return profile.username
 
 
 async def prove_code(

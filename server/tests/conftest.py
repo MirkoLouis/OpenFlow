@@ -202,22 +202,22 @@ class SeededUser:
 
     org_id: UUID
     user_id: UUID
-    email: str
+    username: str
     password: str = TEST_PASSWORD
 
 
-async def seed_org(owner_engine: AsyncEngine, *, slug: str, email: str) -> SeededUser:
+async def seed_org(owner_engine: AsyncEngine, *, slug: str, username: str) -> SeededUser:
     """Create and commit an org with preset roles and an owner."""
     async with session_factory_for(owner_engine)() as session, session.begin():
         created = await create_org(
             session,
             name=slug,
             slug=slug,
-            owner_email=email,
+            owner_username=username,
             owner_password=TEST_PASSWORD,
             owner_display_name="Owner",
         )
-    return SeededUser(created.org_id, created.owner_user_id, email)
+    return SeededUser(created.org_id, created.owner_user_id, username)
 
 
 @cache
@@ -227,7 +227,7 @@ def cached_test_password_hash() -> str:
 
 
 async def seed_user_with_role(
-    owner_engine: AsyncEngine, *, org_id: UUID, email: str, role_key: str
+    owner_engine: AsyncEngine, *, org_id: UUID, username: str, role_key: str
 ) -> SeededUser:
     """Add an active user holding exactly one preset role to an existing org."""
     async with session_factory_for(owner_engine)() as session, session.begin():
@@ -235,7 +235,7 @@ async def seed_user_with_role(
         user_id = await users_repository.insert_user(
             session,
             org_id=org_id,
-            email=email,
+            username=username,
             display_name="Seeded",
             password_hash=cached_test_password_hash(),
         )
@@ -246,26 +246,26 @@ async def seed_user_with_role(
             )
         ).scalar_one()
         await roles_repository.assign_role(session, org_id=org_id, user_id=user_id, role_id=role_id)
-    return SeededUser(org_id, user_id, email)
+    return SeededUser(org_id, user_id, username)
 
 
 @pytest_asyncio.fixture
 async def org_a(owner_engine: AsyncEngine) -> SeededUser:
     """Committed org A with its owner."""
-    return await seed_org(owner_engine, slug="org-a", email="a@x.test")
+    return await seed_org(owner_engine, slug="org-a", username="a@x.test")
 
 
 @pytest_asyncio.fixture
 async def org_b(owner_engine: AsyncEngine) -> SeededUser:
-    """Committed org B with its owner (distinct email and slug)."""
-    return await seed_org(owner_engine, slug="org-b", email="b@x.test")
+    """Committed org B with its owner (distinct username and slug)."""
+    return await seed_org(owner_engine, slug="org-b", username="b@x.test")
 
 
 @pytest_asyncio.fixture
 async def evaluator_a(owner_engine: AsyncEngine, org_a: SeededUser) -> SeededUser:
     """A user of org A who holds only the evaluator preset role."""
     return await seed_user_with_role(
-        owner_engine, org_id=org_a.org_id, email="eval@x.test", role_key="evaluator"
+        owner_engine, org_id=org_a.org_id, username="eval@x.test", role_key="evaluator"
     )
 
 
@@ -304,7 +304,7 @@ def mfa_settings(test_settings: Settings) -> Settings:
 async def hr_admin_a(owner_engine: AsyncEngine, org_a: SeededUser) -> SeededUser:
     """A second privileged user of org A."""
     return await seed_user_with_role(
-        owner_engine, org_id=org_a.org_id, email="hr@x.test", role_key="hr_admin"
+        owner_engine, org_id=org_a.org_id, username="hr@x.test", role_key="hr_admin"
     )
 
 
@@ -335,7 +335,7 @@ async def org_users(owner_engine: AsyncEngine, org_a: SeededUser, org_b: SeededU
             users[(letter, role_key)] = await seed_user_with_role(
                 owner_engine,
                 org_id=org.org_id,
-                email=f"{role_key}@{letter}.test",
+                username=f"{role_key}@{letter}.test",
                 role_key=role_key,
             )
     return users
@@ -361,7 +361,7 @@ async def login_as(test_settings: Settings, org_users: OrgUsers) -> AsyncIterato
         )
         opened.append(http_client)
         response = await http_client.post(
-            "/api/auth/login", json={"email": user.email, "password": user.password}
+            "/api/auth/login", json={"email": user.username, "password": user.password}
         )
         assert response.status_code == 200, response.text
         return http_client
@@ -738,8 +738,8 @@ async def seed_one_org(
     user_id = (
         await connection.execute(
             text(
-                "INSERT INTO users (org_id, email, display_name, password_hash) "
-                "VALUES (:org, :slug || '-owner@example.com', 'Owner', 'hash') RETURNING id"
+                "INSERT INTO users (org_id, username, display_name, password_hash) "
+                "VALUES (:org, :slug || '-owner', 'Owner', 'hash') RETURNING id"
             ),
             params,
         )

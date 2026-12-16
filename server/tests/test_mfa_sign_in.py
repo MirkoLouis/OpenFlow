@@ -281,7 +281,7 @@ async def test_challenge_of_another_user_uses_that_users_secret(
     wrong = await post_code(second_client, "verify", code_for(secret_a, 1))
     assert error_code(wrong) == "auth.mfa_invalid_code"
     assert (await post_code(second_client, "verify", code_for(secret_b, 1))).status_code == 200
-    assert (await second_client.get("/api/auth/me")).json()["user"]["email"] == hr_admin_a.email
+    assert (await second_client.get("/api/auth/me")).json()["user"]["email"] == hr_admin_a.username
 
 
 async def test_challenge_fits_only_its_purpose(
@@ -362,7 +362,7 @@ async def test_optional_user_signs_in_directly(
     response = await login(mfa_client, evaluator_a)
     body = response.json()
     assert body["status"] == "signed_in"
-    assert body["me"]["user"]["email"] == evaluator_a.email
+    assert body["me"]["user"]["email"] == evaluator_a.username
     assert SESSION_COOKIE in mfa_client.cookies
     assert LOGIN_CHALLENGE_COOKIE not in mfa_client.cookies
     assert (await mfa_client.get("/api/auth/me")).status_code == 200
@@ -447,7 +447,7 @@ async def test_responses_are_not_cached(mfa_client: httpx.AsyncClient, org_a: Se
     """Every answer of the three routes says no-store: success, returned and raised errors."""
     seen: dict[str, httpx.Response] = {}
     seen["login wrong password"] = await mfa_client.post(
-        "/api/auth/login", json={"email": org_a.email, "password": "wrong password"}
+        "/api/auth/login", json={"email": org_a.username, "password": "wrong password"}
     )
     seen["login invalid body"] = await mfa_client.post("/api/auth/login", json={})
     seen["verify without challenge"] = await post_code(mfa_client, "verify", "123456")

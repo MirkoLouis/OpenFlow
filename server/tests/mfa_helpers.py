@@ -45,7 +45,7 @@ async def rows(
 async def login(client: httpx.AsyncClient, user: SeededUser) -> httpx.Response:
     """POST the user's credentials to /api/auth/login."""
     return await client.post(
-        "/api/auth/login", json={"email": user.email, "password": user.password}
+        "/api/auth/login", json={"email": user.username, "password": user.password}
     )
 
 
