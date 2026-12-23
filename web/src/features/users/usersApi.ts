@@ -46,6 +46,10 @@ const formOptionsSchema = z.object({
     areas: z.array(permissionAreaSchema),
 });
 
+// Mirrors server CreatedUserOut and TemporaryPasswordOut (server/openflow/schemas/users.py).
+const temporaryPasswordSchema = z.object({ temporary_password: z.string() });
+const createdUserSchema = temporaryPasswordSchema.extend({ user: managedUserSchema });
+
 export type Scope = z.infer<typeof scopeSchema>;
 export type Grants = z.infer<typeof grantsSchema>;
 export type ManagedUser = z.infer<typeof managedUserSchema>;
@@ -64,4 +68,46 @@ export async function fetchUsers(): Promise<ManagedUser[]> {
 export async function fetchFormOptions(): Promise<UserFormOptions> {
     const payload = await apiClient.get<unknown>("/api/users/form-options");
     return parseWith(formOptionsSchema, payload);
+}
+
+// Mirrors server UserCreate without the admin's password.
+export interface UserProfile {
+    username: string;
+    display_name: string;
+    email: string | null;
+    role_keys: string[];
+}
+
+// Creates a user; the temporary password comes only in this answer.
+export async function createUser(profile: UserProfile, password: string) {
+    const payload = await apiClient.post<unknown>("/api/users", { ...profile, password });
+    return parseWith(createdUserSchema, payload);
+}
+
+// Changes a user; expectedRoleKeys are the roles the form was opened with.
+export async function updateUser(
+    userId: string,
+    profile: UserProfile,
+    expectedRoleKeys: string[],
+    password: string,
+): Promise<ManagedUser> {
+    const body = { ...profile, expected_role_keys: expectedRoleKeys, password };
+    return parseWith(managedUserSchema, await apiClient.put<unknown>(`/api/users/${userId}`, body));
+}
+
+// Signs the user out and returns their new temporary password, which comes only here.
+export async function giveTemporaryPassword(userId: string, password: string): Promise<string> {
+    const path = `/api/users/${userId}/temporary-password`;
+    const payload = await apiClient.post<unknown>(path, { password });
+    return parseWith(temporaryPasswordSchema, payload).temporary_password;
+}
+
+// Turns a user off or on again.
+export async function setUserActive(
+    userId: string,
+    active: boolean,
+    password: string,
+): Promise<void> {
+    const action = active ? "reactivate" : "deactivate";
+    await apiClient.post<void>(`/api/users/${userId}/${action}`, { password });
 }

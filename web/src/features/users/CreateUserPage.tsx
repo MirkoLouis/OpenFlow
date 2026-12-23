@@ -1,0 +1,285 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { Link } from "react-router";
+import { QueryStatus } from "../../components/QueryStatus";
+import { useMe } from "../auth/useMe";
+import { AccountFields } from "./AccountFields";
+import { RoleFields, RolePrivileges, roleNames } from "./RoleFields";
+import { TemporaryPassword } from "./TemporaryPassword";
+import { refreshUsers } from "./userCache";
+import type { UserFailure } from "./userErrors";
+import {
+    EMPTY_FORM,
+    checkAccount,
+    checkRoles,
+    profileFromForm,
+    type FormError,
+    type UserFormValues,
+} from "./userForm";
+import { createUser, fetchFormOptions, FORM_OPTIONS_KEY, type UserFormOptions } from "./usersApi";
+import { UserStepUp } from "./UserStepUp";
+import { useStepFocus } from "./useStepFocus";
+
+const STEPS = ["Account", "Roles", "Confirm"] as const;
+
+type Step = (typeof STEPS)[number];
+
+// What the page shows. The temporary password is here and nowhere else.
+type View =
+    | { kind: "step"; step: Step; error: FormError | null }
+    | { kind: "message"; text: string }
+    | { kind: "done"; username: string; password: string };
+
+// A step, with the error that led there if there is one.
+const atStep = (step: Step, error: FormError | null = null): View => ({
+    kind: "step",
+    step,
+    error,
+});
+
+const PRIMARY = "rounded bg-slate-900 px-3 py-2 text-white";
+const SECONDARY = "rounded border border-slate-300 px-3 py-2 text-slate-700";
+
+// The names of the three steps with the current one marked.
+function StepList({ current }: { current: Step }) {
+    return (
+        <ol aria-label="Steps" className="flex gap-4 text-sm text-slate-500">
+            {STEPS.map((step, index) => (
+                <li
+                    key={step}
+                    aria-current={step === current ? "step" : undefined}
+                    className={step === current ? "font-semibold text-slate-900" : undefined}
+                >
+                    {index + 1} {step}
+                </li>
+            ))}
+        </ol>
+    );
+}
+
+interface StepFormProps {
+    title: string;
+    onNext: () => void;
+    // The way back: a link or a button.
+    back: ReactNode;
+    children: ReactNode;
+}
+
+// The card of steps 1 and 2; Enter goes on like the Next button.
+function StepForm({ title, onNext, back, children }: StepFormProps) {
+    // Keeps the browser from loading the page again.
+    const submit = (event: FormEvent) => {
+        event.preventDefault();
+        onNext();
+    };
+
+    return (
+        <form
+            onSubmit={submit}
+            noValidate
+            className="w-full max-w-sm space-y-4 rounded-lg bg-white p-6 shadow"
+        >
+            <h1 tabIndex={-1} className="text-xl font-semibold text-slate-900 outline-none">
+                {title}
+            </h1>
+            {children}
+            <div className="flex items-center gap-2">
+                {back}
+                <button type="submit" className={PRIMARY}>
+                    Next
+                </button>
+            </div>
+        </form>
+    );
+}
+
+interface SummaryProps {
+    values: UserFormValues;
+    options: UserFormOptions;
+}
+
+// What is about to be created, repeated before the password.
+function Summary({ values, options }: SummaryProps) {
+    const profile = profileFromForm(values);
+    return (
+        <dl className="space-y-2 text-sm text-slate-700">
+            <div>
+                <dt className="font-medium">Name</dt>
+                <dd>{profile.display_name}</dd>
+            </div>
+            <div>
+                <dt className="font-medium">Username</dt>
+                <dd>{profile.username}</dd>
+            </div>
+            <div>
+                <dt className="font-medium">Roles</dt>
+                <dd>{roleNames(options, profile.role_keys)}</dd>
+            </div>
+            <div>
+                <dt className="font-medium">Privileges</dt>
+                <dd>
+                    <RolePrivileges
+                        options={options}
+                        roleKeys={profile.role_keys}
+                        userName={profile.display_name}
+                    />
+                </dd>
+            </div>
+        </dl>
+    );
+}
+
+// The three steps of a new user, then the temporary password.
+function CreateUser({ options }: { options: UserFormOptions }) {
+    const queryClient = useQueryClient();
+    const [values, setValues] = useState(EMPTY_FORM);
+    const [view, setView] = useState<View>(atStep("Account"));
+    const focusRef = useStepFocus(view);
+
+    // Goes on unless the check finds something wrong with this step.
+    const next = (check: typeof checkAccount, current: Step, following: Step) => {
+        const error = check(values);
+        setView(error ? atStep(current, error) : atStep(following));
+    };
+
+    // Creates the user once; the password shown next is kept in this component only.
+    const create = async (adminPassword: string) => {
+        const created = await createUser(profileFromForm(values), adminPassword);
+        refreshUsers(queryClient);
+        setView({
+            kind: "done",
+            username: created.user.username,
+            password: created.temporary_password,
+        });
+    };
+
+    // Leads to where the failure can be put right.
+    const handleFailure = (failure: Exclude<UserFailure, { kind: "password" }>) => {
+        if (failure.kind === "form") {
+            const step = failure.error.field === "roles" ? "Roles" : "Account";
+            // The roles may have changed since they were loaded.
+            if (step === "Roles") {
+                void queryClient.invalidateQueries({ queryKey: FORM_OPTIONS_KEY });
+            }
+            return setView(atStep(step, failure.error));
+        }
+        // Creating cannot be refused because the user changed meanwhile.
+        if (failure.kind === "changed") return;
+        refreshUsers(queryClient, failure.kind === "refused");
+        setView({ kind: "message", text: failure.message });
+    };
+
+    if (view.kind === "done") {
+        return (
+            <TemporaryPassword username={view.username} password={view.password}>
+                <Link to="/users" className="inline-block underline">
+                    Done
+                </Link>
+            </TemporaryPassword>
+        );
+    }
+    if (view.kind === "message") {
+        return (
+            <div ref={focusRef} className="max-w-sm space-y-4">
+                <h1 tabIndex={-1} className="text-xl font-semibold text-slate-900 outline-none">
+                    Create user
+                </h1>
+                <p role="alert" className="rounded bg-amber-50 p-2 text-sm text-amber-900">
+                    {view.text}
+                </p>
+                <div className="flex items-center gap-4 text-sm">
+                    <Link to="/users" className="underline">
+                        Go to the users list
+                    </Link>
+                    <button
+                        type="button"
+                        onClick={() => setView(atStep("Confirm"))}
+                        className={SECONDARY}
+                    >
+                        Back to the form
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
+    const { step, error } = view;
+    return (
+        <div ref={focusRef} className="space-y-4">
+            <StepList current={step} />
+            {step === "Account" && (
+                <StepForm
+                    title={step}
+                    onNext={() => next(checkAccount, "Account", "Roles")}
+                    back={
+                        <Link to="/users" className={SECONDARY}>
+                            Cancel
+                        </Link>
+                    }
+                >
+                    <AccountFields values={values} error={error} onChange={setValues} />
+                </StepForm>
+            )}
+            {step === "Roles" && (
+                <StepForm
+                    title={step}
+                    onNext={() => next(checkRoles, "Roles", "Confirm")}
+                    back={
+                        <button
+                            type="button"
+                            onClick={() => setView(atStep("Account"))}
+                            className={SECONDARY}
+                        >
+                            Back
+                        </button>
+                    }
+                >
+                    <RoleFields
+                        options={options}
+                        selected={values.roleKeys}
+                        held={[]}
+                        own={false}
+                        error={error?.message ?? null}
+                        hideLegend
+                        onChange={(roleKeys) => setValues({ ...values, roleKeys })}
+                    />
+                </StepForm>
+            )}
+            {step === "Confirm" && (
+                // Leaving this step unmounts the form, and the typed password with it.
+                <UserStepUp
+                    title={step}
+                    submitLabel="Create user"
+                    cancelLabel="Back"
+                    onCancel={() => setView(atStep("Roles"))}
+                    onSubmit={create}
+                    onFailure={handleFailure}
+                    onSessionChanged={() =>
+                        setView({ kind: "message", text: "Your session changed. Try again." })
+                    }
+                >
+                    <Summary values={values} options={options} />
+                </UserStepUp>
+            )}
+        </div>
+    );
+}
+
+// Create user: nothing is requested for someone who may not.
+export function CreateUserPage() {
+    const meQuery = useMe();
+    const permissions = meQuery.data?.permissions;
+    const canCreate = Boolean(permissions?.["user.invite"]);
+    const options = useQuery({
+        queryKey: FORM_OPTIONS_KEY,
+        queryFn: fetchFormOptions,
+        enabled: canCreate,
+    });
+
+    if (!permissions) return <QueryStatus query={meQuery} what="your account" />;
+    if (!canCreate) {
+        return <p className="text-slate-500">You do not have permission to create users.</p>;
+    }
+    if (!options.data) return <QueryStatus query={options} what="roles and permissions" />;
+    return <CreateUser options={options.data} />;
+}
