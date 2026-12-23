@@ -199,9 +199,17 @@ async def resolve_roles(
     return {key: by_key[key].id for key in wanted}
 
 
-def checked_profile(fields: UserCreate) -> Profile:
+def checked_username(raw: str, stored: str | None) -> str:
+    """The username to keep: the stored one as it is, else a new one in today's format."""
+    # Names from before the format rules may break them and stay usable.
+    if raw.strip() == stored:
+        return stored
+    return normalize_username(raw)
+
+
+def checked_profile(fields: UserCreate, stored_username: str | None = None) -> Profile:
     """Normalize the profile fields, or raise the matching validation error."""
-    username = normalize_username(fields.username)
+    username = checked_username(fields.username, stored_username)
     display_name = fields.display_name.strip()
     # Postgres text cannot hold NUL.
     if not display_name or "\x00" in display_name:
@@ -312,7 +320,7 @@ async def update_user(
     roles_change = set(fields.role_keys) != current_keys
     if roles_change and user_id == principal.user_id:
         raise AppError(error_catalog.USER_OWN_ACCOUNT)
-    profile = checked_profile(fields)
+    profile = checked_profile(fields, change.user.username)
     role_ids = await resolve_roles(session, principal.org_id, change.admin_grants, fields.role_keys)
     async with unique_conflicts(session):
         await users_repository.update_profile(

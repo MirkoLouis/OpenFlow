@@ -1,6 +1,7 @@
 """Transaction semantics of the session dependency, and 500 handling on a test-only app."""
 
 from collections.abc import AsyncIterator
+from io import StringIO
 
 import httpx
 import pytest_asyncio
@@ -11,8 +12,11 @@ from openflow.core import error_catalog
 from openflow.core.config import Settings
 from openflow.core.db import DbSession
 from openflow.core.errors import AppError
+from openflow.core.logging import configure_logging
 from openflow.main import create_app
 from tests.conftest import TEST_ORIGIN
+
+SECRET_PARAMETER = "person@secret.example"
 
 
 def build_test_app(settings: Settings) -> FastAPI:
@@ -42,6 +46,13 @@ def build_test_app(settings: Settings) -> FastAPI:
         """Raise an unexpected exception."""
         raise RuntimeError("secret internals")
 
+    async def failing_statement(session: DbSession) -> None:
+        """Fail in the database while carrying a value that must not be logged."""
+        await session.execute(
+            text("SELECT 1 / 0 WHERE CAST(:value AS text) <> ''"), {"value": SECRET_PARAMETER}
+        )
+
+    app.add_api_route("/api/test/failing-statement", failing_statement, methods=["GET"])
     app.add_api_route("/api/test/commit-failure", commit_failure, methods=["GET"])
     app.add_api_route("/api/test/write-then-raise", write_then_raise, methods=["GET"])
     app.add_api_route("/api/test/probe", probe_exists, methods=["GET"])
@@ -83,3 +94,16 @@ async def test_500_carries_request_id_and_hides_internals(test_client: httpx.Asy
     assert response.status_code == 500
     assert response.headers["X-Request-ID"] == "req-500"
     assert "secret internals" not in response.text
+
+
+async def test_logged_database_errors_leave_the_parameters_out(
+    test_client: httpx.AsyncClient,
+) -> None:
+    """The rendered traceback names the statement, never the values bound to it."""
+    # The real renderer: capture_logs keeps the exception object, whose repr never has them.
+    log = StringIO()
+    configure_logging("INFO", stream=log)
+    response = await test_client.get("/api/test/failing-statement")
+    assert response.status_code == 500
+    assert "division by zero" in log.getvalue() and "SELECT 1 / 0" in log.getvalue()
+    assert SECRET_PARAMETER not in log.getvalue()

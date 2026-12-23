@@ -768,3 +768,45 @@ async def test_editing_does_not_block_a_new_session(
         resume.set()
         response = await editing
     assert response.status_code == 200, response.text
+
+
+async def test_a_username_from_before_the_format_rules_can_stay(
+    login_as: LoginAs, owner_engine: AsyncEngine, org_users: OrgUsers
+) -> None:
+    """Migrated email addresses keep working; only a newly chosen name is checked."""
+    target = org_users[("a", "recruiter")]
+    await rows(
+        owner_engine,
+        target.org_id,
+        "UPDATE users SET username = 'a+b@x.test' WHERE id = :user_id",
+        user_id=target.user_id,
+    )
+    admin = await login_as("hr_admin")
+    kept = await edit(admin, target.user_id, role_keys=["viewer"])
+    assert kept.status_code == 200, kept.text
+    assert (kept.json()["username"], kept.json()["role_keys"]) == ("a+b@x.test", ["viewer"])
+    before = await stored_state(owner_engine, target.org_id)
+    # Another name, and the same one in other letter case, are new names.
+    for username in ("a+c@x.test", "A+b@x.test"):
+        refused = await edit(admin, target.user_id, username=username)
+        assert refusal(refused) == (422, "user.invalid_username"), username
+    assert await stored_state(owner_engine, target.org_id) == before
+
+
+async def test_editing_an_inactive_user_does_not_reactivate_them(
+    login_as: LoginAs, owner_engine: AsyncEngine, org_users: OrgUsers
+) -> None:
+    """Roles of a deactivated user may change; they stay deactivated."""
+    target = org_users[("a", "evaluator")]
+    query = "SELECT is_active FROM users WHERE id = :user_id"
+    await rows(
+        owner_engine,
+        target.org_id,
+        "UPDATE users SET is_active = false WHERE id = :user_id",
+        user_id=target.user_id,
+    )
+    response = await edit(await login_as("hr_admin"), target.user_id, role_keys=["viewer"])
+    assert response.status_code == 200, response.text
+    assert (response.json()["role_keys"], response.json()["is_active"]) == (["viewer"], False)
+    stored = await rows(owner_engine, target.org_id, query, user_id=target.user_id)
+    assert stored[0].is_active is False
