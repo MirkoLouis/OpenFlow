@@ -32,6 +32,18 @@ class UserUpdate(UserCreate):
     expected_role_keys: RoleKeys
 
 
+class PasswordStepUpRequest(BaseModel):
+    """Body of the actions on one user: the admin's own password."""
+
+    password: PasswordInput
+
+
+class TemporaryPasswordOut(BaseModel):
+    """A new temporary password, shown only this once."""
+
+    temporary_password: str
+
+
 class ManagedUserOut(BaseModel):
     """A user of the caller's org, with what the caller may do with them."""
 

@@ -1,4 +1,4 @@
-"""The users routes: who sees the list, who may create or edit whom, and what is recorded."""
+"""The users routes: who sees the list, who may change whom, and what is recorded."""
 
 import asyncio
 import json
@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from openflow.core.authz import covers
 from openflow.core.db import session_factory_for, set_org_context
 from openflow.core.permissions import REGISTRY, Scope
+from openflow.repositories import login_challenges as challenges_repository
 from openflow.repositories import orgs as orgs_repository
 from openflow.repositories import roles as roles_repository
 from openflow.repositories import sessions as sessions_repository
@@ -28,9 +29,22 @@ from tests.conftest import (
     OrgUsers,
     SeededUser,
 )
-from tests.mfa_helpers import audit_actions, error_code, login, rows, sign_in_with_mfa
+from tests.mfa_helpers import (
+    audit_actions,
+    code_for,
+    enroll,
+    error_code,
+    login,
+    post_code,
+    rows,
+    sign_in_with_mfa,
+    user_rows,
+)
+from tests.test_temporary_password import choose, make_temporary
 
 BASE = "/api/users"
+ACTIONS = ("temporary-password", "deactivate", "reactivate")
+ACTION_AUDITS = ("user.temporary_password_set", "user.deactivated", "user.reactivated")
 
 
 async def add_custom_role(
@@ -72,11 +86,16 @@ async def stored_state(owner_engine: AsyncEngine, org_id: UUID) -> Any:
         owner_engine,
         org_id,
         "SELECT u.id, u.username, u.display_name, u.email, u.password_hash, "
+        "u.password_expires_at, u.is_active, "
         "ARRAY(SELECT r.key FROM user_roles ur JOIN roles r ON r.id = ur.role_id "
         "WHERE ur.user_id = u.id ORDER BY r.key) AS roles FROM users u ORDER BY u.id",
     )
-    audited = await audit_actions(owner_engine, org_id, "user.created", "user.updated")
-    return users, audited
+    signed_in = await rows(owner_engine, org_id, "SELECT token_hash FROM sessions ORDER BY 1")
+    waiting = await rows(owner_engine, org_id, "SELECT token_hash FROM login_challenges ORDER BY 1")
+    audited = await audit_actions(
+        owner_engine, org_id, "user.created", "user.updated", *ACTION_AUDITS
+    )
+    return users, signed_in, waiting, audited
 
 
 def new_user_body(**changes: Any) -> dict[str, Any]:
@@ -810,3 +829,371 @@ async def test_editing_an_inactive_user_does_not_reactivate_them(
     assert (response.json()["role_keys"], response.json()["is_active"]) == (["viewer"], False)
     stored = await rows(owner_engine, target.org_id, query, user_id=target.user_id)
     assert stored[0].is_active is False
+
+
+# --- temporary password, deactivate, reactivate ---
+
+
+async def act(
+    client: httpx.AsyncClient, user_id: UUID | str, action: str, password: str = TEST_PASSWORD
+) -> httpx.Response:
+    """POST one of the actions on a user with the admin's own password."""
+    return await client.post(f"{BASE}/{user_id}/{action}", json={"password": password})
+
+
+async def is_active(owner_engine: AsyncEngine, user: SeededUser) -> bool:
+    """The stored flag."""
+    query = "SELECT is_active FROM users WHERE id = :user_id"
+    return (await rows(owner_engine, user.org_id, query, user_id=user.user_id))[0].is_active
+
+
+async def test_a_new_temporary_password_ends_sessions_and_sign_ins(
+    clients: Any, owner_engine: AsyncEngine, org_a: SeededUser, hr_admin_a: SeededUser
+) -> None:
+    """Only the new password signs in afterwards, and the authenticator is still asked for."""
+    admin, signed_in, waiting = await clients(), await clients(), await clients()
+    await sign_in_with_mfa(admin, org_a)
+    _, codes = await sign_in_with_mfa(signed_in, hr_admin_a)
+    assert (await login(waiting, hr_admin_a)).json() == {"status": "mfa_code"}
+
+    with structlog.testing.capture_logs() as events:
+        response = await act(admin, hr_admin_a.user_id, "temporary-password")
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    temporary = response.json()["temporary_password"]
+    assert response.json() == {"temporary_password": temporary}
+    assert re.fullmatch(r"[a-z]+-[a-z]+-[1-9][0-9]", temporary)
+
+    assert (await signed_in.get("/api/auth/me")).status_code == 401
+    refused = await post_code(waiting, "verify", codes[0])
+    assert refusal(refused) == (401, "auth.login_challenge_invalid")
+    left = await user_rows(owner_engine, hr_admin_a)
+    assert (left["sessions"], left["login_challenges"], left["mfa_credentials"]) == (0, 0, 1)
+    assert left["mfa_recovery_codes"] == len(codes)
+    stored = await rows(
+        owner_engine,
+        org_a.org_id,
+        "SELECT password_expires_at - now() AS remaining FROM users WHERE id = :user_id",
+        user_id=hr_admin_a.user_id,
+    )
+    assert 6.99 < stored[0].remaining.total_seconds() / 86400 <= 7
+
+    assert refusal(await login(waiting, hr_admin_a)) == (401, "auth.invalid_credentials")
+    renewed = SeededUser(org_a.org_id, hr_admin_a.user_id, hr_admin_a.username, temporary)
+    assert (await login(waiting, renewed)).json() == {"status": "new_password"}
+    assert (await choose(waiting)).json() == {"status": "mfa_code"}
+
+    audited = await audit_actions(owner_engine, org_a.org_id, *ACTION_AUDITS)
+    assert [(row.action, row.data) for row in audited] == [
+        (
+            "user.temporary_password_set",
+            {"roles_before": ["hr_admin"], "roles_after": ["hr_admin"]},
+        )
+    ]
+    trail = str(events) + audited[0].data_text
+    for secret in (temporary, TEST_PASSWORD):
+        assert secret not in trail
+
+
+async def test_deactivating_ends_everything_and_reactivating_brings_nothing_back(
+    clients: Any, owner_engine: AsyncEngine, org_a: SeededUser, hr_admin_a: SeededUser
+) -> None:
+    """The next request fails; the old session and sign-in stay dead, the password works."""
+    admin, signed_in, waiting = await clients(), await clients(), await clients()
+    await sign_in_with_mfa(admin, org_a)
+    _, codes = await sign_in_with_mfa(signed_in, hr_admin_a)
+    assert (await login(waiting, hr_admin_a)).json() == {"status": "mfa_code"}
+
+    response = await act(admin, hr_admin_a.user_id, "deactivate")
+    assert (response.status_code, response.content) == (204, b""), response.text
+    assert response.headers["cache-control"] == "no-store"
+    assert await is_active(owner_engine, hr_admin_a) is False
+    assert (await signed_in.get("/api/auth/me")).status_code == 401
+    left = await user_rows(owner_engine, hr_admin_a)
+    assert (left["sessions"], left["login_challenges"], left["mfa_credentials"]) == (0, 0, 1)
+    fresh = await clients()
+    assert refusal(await login(fresh, hr_admin_a)) == (401, "auth.invalid_credentials")
+
+    response = await act(admin, hr_admin_a.user_id, "reactivate")
+    assert (response.status_code, response.content) == (204, b""), response.text
+    assert await is_active(owner_engine, hr_admin_a) is True
+    assert (await signed_in.get("/api/auth/me")).status_code == 401
+    refused = await post_code(waiting, "verify", codes[0])
+    assert refusal(refused) == (401, "auth.login_challenge_invalid")
+    assert (await login(fresh, hr_admin_a)).json() == {"status": "mfa_code"}
+
+    audited = await audit_actions(owner_engine, org_a.org_id, *ACTION_AUDITS)
+    roles = {"roles_before": ["hr_admin"], "roles_after": ["hr_admin"]}
+    assert [(row.action, row.data) for row in audited] == [
+        ("user.deactivated", roles),
+        ("user.reactivated", roles),
+    ]
+
+
+@pytest.mark.parametrize(("action", "active"), [("reactivate", True), ("deactivate", False)])
+async def test_repeating_the_current_state_records_nothing(
+    action: str,
+    active: bool,
+    login_as: LoginAs,
+    owner_engine: AsyncEngine,
+    org_users: OrgUsers,
+) -> None:
+    """204 and no audit row when the user already is as asked."""
+    target = org_users[("a", "evaluator")]
+    admin = await login_as("hr_admin")
+    await rows(
+        owner_engine,
+        target.org_id,
+        "UPDATE users SET is_active = :active WHERE id = :user_id",
+        active=active,
+        user_id=target.user_id,
+    )
+    before = await stored_state(owner_engine, target.org_id)
+    response = await act(admin, target.user_id, action)
+    assert response.status_code == 204, response.text
+    assert await stored_state(owner_engine, target.org_id) == before
+
+
+async def test_an_inactive_user_may_get_a_temporary_password_and_stays_inactive(
+    login_as: LoginAs,
+    client: httpx.AsyncClient,
+    owner_engine: AsyncEngine,
+    org_users: OrgUsers,
+) -> None:
+    """A new password reactivates nobody."""
+    target = org_users[("a", "evaluator")]
+    admin = await login_as("hr_admin")
+    assert (await act(admin, target.user_id, "deactivate")).status_code == 204
+    response = await act(admin, target.user_id, "temporary-password")
+    assert response.status_code == 200, response.text
+    assert await is_active(owner_engine, target) is False
+    renewed = SeededUser(
+        target.org_id, target.user_id, target.username, response.json()["temporary_password"]
+    )
+    assert refusal(await login(client, renewed)) == (401, "auth.invalid_credentials")
+
+
+@pytest.mark.parametrize("action", ACTIONS)
+@pytest.mark.parametrize(
+    ("whom", "password", "expected"),
+    [
+        ("oneself", TEST_PASSWORD, (409, "user.own_account")),
+        ("oneself", "wrong password", (401, "auth.invalid_credentials")),
+        ("an_owner", TEST_PASSWORD, (403, "user.not_manageable")),
+        ("another_organization", TEST_PASSWORD, (404, "resource.not_found")),
+        ("nobody", TEST_PASSWORD, (404, "resource.not_found")),
+        ("a_recruiter", "wrong password", (401, "auth.invalid_credentials")),
+    ],
+)
+async def test_refused_actions_change_nothing(
+    action: str,
+    whom: str,
+    password: str,
+    expected: tuple[int, str],
+    login_as: LoginAs,
+    owner_engine: AsyncEngine,
+    org_users: OrgUsers,
+) -> None:
+    """Requests the page never offers, by an HR Admin; the targets are signed in."""
+    # A second owner, so that only the comparison of privileges protects the first.
+    await give_roles(owner_engine, org_users[("a", "evaluator")], "owner")
+    admin = await login_as("hr_admin")
+    await login_as("owner")
+    await login_as("owner", org="b")
+    await login_as("recruiter")
+    targets = {
+        "oneself": org_users[("a", "hr_admin")],
+        "an_owner": org_users[("a", "owner")],
+        "another_organization": org_users[("b", "owner")],
+        "a_recruiter": org_users[("a", "recruiter")],
+    }
+    target = targets.get(whom)
+    org_id = org_users[("a", "owner")].org_id if target is None else target.org_id
+    before = await stored_state(owner_engine, org_id)
+    response = await act(admin, uuid4() if target is None else target.user_id, action, password)
+    assert refusal(response) == expected, response.text
+    assert response.headers["cache-control"] == "no-store"
+    assert await stored_state(owner_engine, org_id) == before
+
+
+@pytest.mark.parametrize(
+    ("held", "refused", "allowed"),
+    [
+        ("role.manage", ("deactivate", "reactivate"), ("temporary-password",)),
+        ("user.deactivate", ("temporary-password",), ("deactivate", "reactivate")),
+    ],
+)
+async def test_each_action_needs_its_permission(
+    held: str,
+    refused: tuple[str, ...],
+    allowed: tuple[str, ...],
+    login_as: LoginAs,
+    owner_engine: AsyncEngine,
+    org_users: OrgUsers,
+) -> None:
+    """role.manage gives passwords, user.deactivate turns users off and on."""
+    admin, target = org_users[("a", "viewer")], org_users[("a", "recruiter")]
+    await add_custom_role(owner_engine, admin.org_id, "custom", {held: "all"})
+    await add_custom_role(owner_engine, admin.org_id, "nothing", {})
+    await give_roles(owner_engine, admin, "custom")
+    await give_roles(owner_engine, target, "nothing")
+    client = await login_as("viewer")
+    for action in refused:
+        response = await act(client, target.user_id, action)
+        assert refusal(response) == (403, "authz.missing_permission"), action
+    for action in allowed:
+        response = await act(client, target.user_id, action)
+        assert response.status_code in (200, 204), (action, response.text)
+
+
+async def test_the_last_owner_is_not_deactivated(
+    login_as: LoginAs, owner_engine: AsyncEngine, org_users: OrgUsers
+) -> None:
+    """Not even by someone with every privilege."""
+    owner = org_users[("a", "owner")]
+    await add_full_admins(owner_engine, owner.org_id, org_users[("a", "viewer")])
+    admin = await login_as("viewer")
+    await login_as("owner")
+    before = await stored_state(owner_engine, owner.org_id)
+    response = await act(admin, owner.user_id, "deactivate")
+    assert refusal(response) == (409, "role.last_owner")
+    assert await stored_state(owner_engine, owner.org_id) == before
+
+
+async def test_two_admins_cannot_deactivate_the_last_two_owners(
+    login_as: LoginAs,
+    monkeypatch: pytest.MonkeyPatch,
+    owner_engine: AsyncEngine,
+    org_users: OrgUsers,
+) -> None:
+    """The second waits for the first and then sees that one owner is left."""
+    org_id = org_users[("a", "owner")].org_id
+    first_owner, second_owner = org_users[("a", "owner")], org_users[("a", "hr_admin")]
+    await give_roles(owner_engine, second_owner, "owner")
+    await add_full_admins(
+        owner_engine, org_id, org_users[("a", "viewer")], org_users[("a", "evaluator")]
+    )
+    one, other = await login_as("viewer"), await login_as("evaluator")
+    locked, resume = pause_after(monkeypatch, orgs_repository, "lock_org")
+    first = asyncio.create_task(act(one, first_owner.user_id, "deactivate"))
+    await asyncio.wait_for(locked.wait(), FAILSAFE_SECONDS)
+    second = asyncio.create_task(act(other, second_owner.user_id, "deactivate"))
+    state = await done_or_blocked(owner_engine, org_id, second)
+    resume.set()
+    answers = [await first, await second]
+    assert state == "blocked"
+    assert answers[0].status_code == 204, answers[0].text
+    assert refusal(answers[1]) == (409, "role.last_owner")
+
+
+async def test_two_owners_deactivate_each_other(
+    login_as: LoginAs, owner_engine: AsyncEngine, org_users: OrgUsers
+) -> None:
+    """One succeeds and one active owner is left, whichever way the race goes."""
+    one, other = org_users[("a", "owner")], org_users[("a", "hr_admin")]
+    await give_roles(owner_engine, other, "owner")
+    # Refused after waiting, or picked by Postgres to break a deadlock of the two session rows.
+    refusals = {(401, "auth.not_authenticated"), (503, "dependency.database_conflict")}
+    # The interleaving is up to the event loop and the database, so the race is repeated.
+    for _ in range(12):
+        await rows(owner_engine, one.org_id, "UPDATE users SET is_active = true")
+        first, second = await login_as("owner"), await login_as("hr_admin")
+        answers = await asyncio.gather(
+            act(first, other.user_id, "deactivate"), act(second, one.user_id, "deactivate")
+        )
+        won = [answer for answer in answers if answer.status_code == 204]
+        lost = [refusal(answer) for answer in answers if answer.status_code != 204]
+        assert len(won) == 1 and lost[0] in refusals, [answer.text for answer in answers]
+        assert sorted(
+            [await is_active(owner_engine, one), await is_active(owner_engine, other)]
+        ) == [
+            False,
+            True,
+        ]
+
+
+@pytest.mark.parametrize("old_password", ["ordinary", "temporary"])
+@pytest.mark.parametrize("first", ["sign_in", "reset"])
+async def test_reset_during_sign_in(
+    first: str,
+    old_password: str,
+    login_as: LoginAs,
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    owner_engine: AsyncEngine,
+    org_users: OrgUsers,
+) -> None:
+    """Whichever takes the user's row first, nothing from the old password survives."""
+    target = org_users[("a", "recruiter")]
+    if old_password == "temporary":
+        target = await make_temporary(owner_engine, target)
+    admin = await login_as("hr_admin")
+    # The sign-in pauses holding the row; the reset pauses after its first write.
+    paused = "lock_login" if first == "sign_in" else "set_password"
+    locked, resume = pause_after(monkeypatch, users_repository, paused)
+    requests = {
+        "sign_in": lambda: login(client, target),
+        "reset": lambda: act(admin, target.user_id, "temporary-password"),
+    }
+    second = "reset" if first == "sign_in" else "sign_in"
+    running = {first: asyncio.create_task(requests[first]())}
+    await asyncio.wait_for(locked.wait(), FAILSAFE_SECONDS)
+    running[second] = asyncio.create_task(requests[second]())
+    state = await done_or_blocked(owner_engine, target.org_id, running[second])
+    resume.set()
+    signed_in, reset = await running["sign_in"], await running["reset"]
+    assert state == "blocked"
+    assert reset.status_code == 200, reset.text
+    if first == "sign_in":
+        assert signed_in.status_code == 200, signed_in.text
+    else:
+        assert refusal(signed_in) == (401, "auth.invalid_credentials")
+    left = await user_rows(owner_engine, target)
+    assert (left["sessions"], left["login_challenges"]) == (0, 0)
+    assert (await client.get("/api/auth/me")).status_code == 401
+
+
+@pytest.mark.parametrize("first", ["sign_in", "action"])
+@pytest.mark.parametrize("action", ["temporary-password", "deactivate"])
+@pytest.mark.parametrize("route", ["verify", "setup"])
+async def test_waiting_for_a_code_ends_with_no_session(
+    route: str,
+    action: str,
+    first: str,
+    clients: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    owner_engine: AsyncEngine,
+    org_a: SeededUser,
+    hr_admin_a: SeededUser,
+) -> None:
+    """A code or setup that races the change opens no lasting session, in either order."""
+    admin, waiting = await clients(), await clients()
+    await sign_in_with_mfa(admin, org_a)
+    if route == "verify":
+        secret = await enroll(waiting, hr_admin_a)
+        assert (await login(waiting, hr_admin_a)).json() == {"status": "mfa_code"}
+    else:
+        secret = (await login(waiting, hr_admin_a)).json()["secret"]
+    # The sign-in pauses holding its challenge; the action pauses after deleting it.
+    paused = "lock_live" if first == "sign_in" else "delete_for_user"
+    locked, resume = pause_after(monkeypatch, challenges_repository, paused)
+    requests = {
+        "sign_in": lambda: post_code(waiting, route, code_for(secret)),
+        "action": lambda: act(admin, hr_admin_a.user_id, action),
+    }
+    second = "action" if first == "sign_in" else "sign_in"
+    running = {first: asyncio.create_task(requests[first]())}
+    await asyncio.wait_for(locked.wait(), FAILSAFE_SECONDS)
+    running[second] = asyncio.create_task(requests[second]())
+    state = await done_or_blocked(owner_engine, org_a.org_id, running[second])
+    resume.set()
+    signed_in, changed = await running["sign_in"], await running["action"]
+    assert state == "blocked"
+    assert changed.status_code in (200, 204), changed.text
+    if first == "sign_in":
+        assert signed_in.status_code == 200, signed_in.text
+    else:
+        assert refusal(signed_in) == (401, "auth.login_challenge_invalid")
+    left = await user_rows(owner_engine, hr_admin_a)
+    assert (left["sessions"], left["login_challenges"]) == (0, 0)
+    assert (await waiting.get("/api/auth/me")).status_code == 401

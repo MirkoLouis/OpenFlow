@@ -12,7 +12,7 @@ import pytest
 import pytest_asyncio
 import structlog.testing
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from openflow.core.config import Settings
 from openflow.core.db import session_factory_for, set_org_context
@@ -23,7 +23,6 @@ from openflow.core.temporary_password import (
     WORDS,
     new_temporary_password,
 )
-from openflow.repositories import login_challenges as challenges_repository
 from openflow.repositories import sessions as sessions_repository
 from openflow.repositories import users as users_repository
 from openflow.services import auth as auth_service
@@ -32,7 +31,6 @@ from tests.conftest import TEST_PASSWORD, SeededUser, client_with, seed_user_wit
 from tests.mfa_helpers import audit_actions, code_for, error_code, login, post_code, rows
 
 TEMPORARY = "mango-river-42"
-NEW_TEMPORARY = "kiwi-otter-17"
 CHOSEN = "my own passphrase"
 
 
@@ -470,24 +468,22 @@ async def test_password_change_waits_for_a_sign_in_and_ends_its_session(
     assert await table_count(owner_engine, evaluator_a, "sessions") == 0
 
 
-async def give_new_temporary_password(session: AsyncSession, user: SeededUser) -> None:
-    """The first write of an admin's new temporary password: it needs the user's row."""
-    await set_org_context(session, user.org_id)
-    await users_repository.set_password(
-        session, user.user_id, cached_hash(NEW_TEMPORARY), valid_days=TEMPORARY_PASSWORD_DAYS
-    )
-
-
-async def sign_the_user_out(session: AsyncSession, user: SeededUser) -> None:
-    """The rest of it: any sign-in in progress and every session end."""
-    await challenges_repository.delete_for_user(session, user.user_id)
-    await sessions_repository.delete_sessions_of_user(session, user.user_id)
+async def reset_by_the_owner(
+    settings: Settings, owner: SeededUser, user: SeededUser
+) -> httpx.Response:
+    """Sign the owner in and give the user a new temporary password."""
+    async with client_with(settings) as admin:
+        assert (await login(admin, owner)).json()["status"] == "signed_in"
+        return await admin.post(
+            f"/api/users/{user.user_id}/temporary-password", json={"password": owner.password}
+        )
 
 
 async def assert_only_the_admins_password_works(
-    client: httpx.AsyncClient, owner_engine: AsyncEngine, user: SeededUser
+    client: httpx.AsyncClient, owner_engine: AsyncEngine, user: SeededUser, reset: httpx.Response
 ) -> None:
     """Nothing from before is left, and only the new temporary password signs in."""
+    assert reset.status_code == 200, reset.text
     assert await table_count(owner_engine, user, "sessions") == 0
     assert await table_count(owner_engine, user, "login_challenges") == 0
     client.cookies.clear()
@@ -497,55 +493,59 @@ async def assert_only_the_admins_password_works(
         )
         assert error_code(refused) == "auth.invalid_credentials"
     accepted = await client.post(
-        "/api/auth/login", json={"username": user.username, "password": NEW_TEMPORARY}
+        "/api/auth/login",
+        json={"username": user.username, "password": reset.json()["temporary_password"]},
     )
     assert accepted.json() == {"status": "new_password"}
 
 
 async def test_new_temporary_password_waits_for_a_choice_and_replaces_it(
     client: httpx.AsyncClient,
+    test_settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
     owner_engine: AsyncEngine,
+    org_a: SeededUser,
     temporary_a: SeededUser,
 ) -> None:
     """The choice holds the user's row first: the admin's change comes after it and wins."""
     await login(client, temporary_a)
     locked, resume = pause_after(monkeypatch, users_repository, "lock_user")
-
-    async def replace_password() -> None:
-        """The admin's whole transaction."""
-        async with session_factory_for(owner_engine)() as session, session.begin():
-            await give_new_temporary_password(session, temporary_a)
-            await sign_the_user_out(session, temporary_a)
-
     choosing = asyncio.create_task(choose(client))
     await asyncio.wait_for(locked.wait(), FAILSAFE_SECONDS)
-    replacing = asyncio.create_task(replace_password())
+    replacing = asyncio.create_task(reset_by_the_owner(test_settings, org_a, temporary_a))
     state = await done_or_blocked(owner_engine, temporary_a.org_id, replacing)
     resume.set()
     response = await choosing
-    await replacing
+    reset = await replacing
     assert state == "blocked"
     assert response.status_code == 200, response.text
-    await assert_only_the_admins_password_works(client, owner_engine, temporary_a)
+    await assert_only_the_admins_password_works(client, owner_engine, temporary_a, reset)
 
 
 async def test_choice_waits_for_a_new_temporary_password_and_is_refused(
-    client: httpx.AsyncClient, owner_engine: AsyncEngine, temporary_a: SeededUser
+    client: httpx.AsyncClient,
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    owner_engine: AsyncEngine,
+    org_a: SeededUser,
+    temporary_a: SeededUser,
 ) -> None:
     """The admin holds the user's row first: the waiting choice changes nothing."""
     await login(client, temporary_a)
-    async with session_factory_for(owner_engine)() as session, session.begin():
-        await give_new_temporary_password(session, temporary_a)
-        choosing = asyncio.create_task(choose(client))
-        state = await done_or_blocked(owner_engine, temporary_a.org_id, choosing)
-        await sign_the_user_out(session, temporary_a)
+    # After the new password is written, before the sign-in in progress is deleted.
+    written, resume = pause_after(monkeypatch, users_repository, "set_password")
+    replacing = asyncio.create_task(reset_by_the_owner(test_settings, org_a, temporary_a))
+    await asyncio.wait_for(written.wait(), FAILSAFE_SECONDS)
+    choosing = asyncio.create_task(choose(client))
+    state = await done_or_blocked(owner_engine, temporary_a.org_id, choosing)
+    resume.set()
+    reset = await replacing
     response = await choosing
     assert state == "blocked"
     assert (response.status_code, error_code(response)) == (401, "auth.login_challenge_invalid")
     changes = await audit_actions(owner_engine, temporary_a.org_id, "auth.password_changed")
     assert changes == []
-    await assert_only_the_admins_password_works(client, owner_engine, temporary_a)
+    await assert_only_the_admins_password_works(client, owner_engine, temporary_a, reset)
 
 
 @pytest.mark.parametrize("moment", ["between_the_steps", "during_the_choice"])

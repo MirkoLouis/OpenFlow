@@ -1,9 +1,9 @@
-"""User administration endpoints: list, create and edit."""
+"""User administration endpoints: list, create, edit, new password, deactivate, reactivate."""
 
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 
 from openflow.api.routers.auth import app_settings, client_address, login_rate_limiter
 from openflow.core.authz import Principal, require
@@ -13,6 +13,8 @@ from openflow.core.rate_limit import LoginRateLimiter
 from openflow.schemas.users import (
     CreatedUserOut,
     ManagedUserOut,
+    PasswordStepUpRequest,
+    TemporaryPasswordOut,
     UserCreate,
     UserFormOptionsOut,
     UserUpdate,
@@ -23,6 +25,15 @@ from openflow.services.roles import ROLE_MANAGE_PERMISSION, USER_VIEW_PERMISSION
 from openflow.services.step_up import PasswordCheck
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+
+def step_up_check(
+    body: PasswordStepUpRequest,
+    request: Request,
+    limiter: Annotated[LoginRateLimiter, Depends(login_rate_limiter)],
+) -> PasswordCheck:
+    """The admin's password from the body, with what limits guessing it."""
+    return PasswordCheck(body.password, client_address(request), limiter)
 
 
 @router.get("")
@@ -75,3 +86,41 @@ async def update_user(
     return await user_changes_service.update_user(
         session, principal, user_id, body, check, mfa_required=settings.mfa_required
     )
+
+
+@router.post("/{user_id}/temporary-password")
+async def give_temporary_password(
+    user_id: UUID,
+    session: DbSession,
+    principal: Annotated[Principal, Depends(require(ROLE_MANAGE_PERMISSION))],
+    check: Annotated[PasswordCheck, Depends(step_up_check)],
+) -> TemporaryPasswordOut:
+    """Sign the user out and answer with a new temporary password, once."""
+    password = await user_changes_service.give_temporary_password(
+        session, principal, user_id, check
+    )
+    return TemporaryPasswordOut(temporary_password=password)
+
+
+@router.post("/{user_id}/deactivate", status_code=204)
+async def deactivate_user(
+    user_id: UUID,
+    session: DbSession,
+    principal: Annotated[Principal, Depends(require(users_service.USER_DEACTIVATE_PERMISSION))],
+    check: Annotated[PasswordCheck, Depends(step_up_check)],
+) -> Response:
+    """Turn the user off and end their sessions."""
+    await user_changes_service.deactivate_user(session, principal, user_id, check)
+    return Response(status_code=204)
+
+
+@router.post("/{user_id}/reactivate", status_code=204)
+async def reactivate_user(
+    user_id: UUID,
+    session: DbSession,
+    principal: Annotated[Principal, Depends(require(users_service.USER_DEACTIVATE_PERMISSION))],
+    check: Annotated[PasswordCheck, Depends(step_up_check)],
+) -> Response:
+    """Let a deactivated user sign in again."""
+    await user_changes_service.reactivate_user(session, principal, user_id, check)
+    return Response(status_code=204)

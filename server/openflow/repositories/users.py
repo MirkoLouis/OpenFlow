@@ -61,6 +61,14 @@ async def update_profile(
     )
 
 
+async def set_active(session: AsyncSession, user_id: UUID, *, active: bool) -> None:
+    """Turn the user on or off (the tenant context must already be set)."""
+    await session.execute(
+        text("UPDATE users SET is_active = :active WHERE id = :user_id"),
+        {"user_id": user_id, "active": active},
+    )
+
+
 @dataclass(frozen=True)
 class LoginCandidate:
     """What the login check needs to know about the user behind a username."""

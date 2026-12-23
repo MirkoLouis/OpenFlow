@@ -1,4 +1,4 @@
-"""Changes to users of an organization: creating and editing.
+"""Changes to users of an organization: create, edit, new password, deactivate, reactivate.
 
 Every change to a user starts with start_change (start_user_change for an existing user): it
 is the only way to reach a write. Lock order: organization, user, MFA credential, login
@@ -18,15 +18,22 @@ from openflow.core.errors import AppError
 from openflow.core.permissions import Scope
 from openflow.core.security import hash_password
 from openflow.core.temporary_password import TEMPORARY_PASSWORD_DAYS, new_temporary_password
+from openflow.repositories import login_challenges as challenges_repository
 from openflow.repositories import orgs as orgs_repository
 from openflow.repositories import roles as roles_repository
+from openflow.repositories import sessions as sessions_repository
 from openflow.repositories import users as users_repository
 from openflow.schemas.users import CreatedUserOut, ManagedUserOut, UserCreate, UserUpdate
 from openflow.services import roles as roles_service
 from openflow.services.orgs import require_valid_email, unique_conflicts
 from openflow.services.step_up import PasswordCheck, prove_password
 from openflow.services.usernames import normalize_username
-from openflow.services.users import find_user, is_assignable, present_stored
+from openflow.services.users import (
+    USER_DEACTIVATE_PERMISSION,
+    find_user,
+    is_assignable,
+    present_stored,
+)
 
 USER_INVITE_PERMISSION = "user.invite"
 
@@ -81,6 +88,51 @@ async def start_user_change(
     if not covers(admin_grants, combine_grants(user.grants)):
         raise AppError(error_catalog.USER_NOT_MANAGEABLE)
     return UserChange(admin_grants, user)
+
+
+async def start_action_on_another_user(
+    session: AsyncSession,
+    principal: Principal,
+    permission: str,
+    check: PasswordCheck,
+    user_id: UUID,
+) -> UserChange:
+    """start_user_change for the actions that nobody takes on their own account."""
+    change = await start_user_change(session, principal, permission, check, user_id)
+    if user_id == principal.user_id:
+        raise AppError(error_catalog.USER_OWN_ACCOUNT)
+    return change
+
+
+async def new_hashed_temporary_password() -> tuple[str, str]:
+    """A temporary password and its hash; call before start_change, hashing is slow."""
+    password = new_temporary_password()
+    return password, await run_in_threadpool(hash_password, password)
+
+
+async def end_sign_ins(session: AsyncSession, user_id: UUID) -> None:
+    """Delete the user's sign-in in progress, then every session."""
+    # The MFA credential is not locked: none changes, and confirm_enrollment locks the session
+    # before the credential, so taking it first could deadlock. Deleting the challenge waits
+    # for a /mfa/verify or /mfa/setup that holds it; the next delete then sees its session.
+    await challenges_repository.delete_for_user(session, user_id)
+    await sessions_repository.delete_sessions_of_user(session, user_id)
+
+
+async def record_account_action(
+    session: AsyncSession, principal: Principal, action: str, user: roles_repository.UserAccess
+) -> None:
+    """Audit an action that leaves the roles as they are."""
+    roles = sorted(user.role_keys)
+    await audit.record(
+        session,
+        org_id=principal.org_id,
+        actor_id=principal.user_id,
+        action=action,
+        entity_type="user",
+        entity_id=user.user_id,
+        data={"roles_before": roles, "roles_after": roles},
+    )
 
 
 async def resolve_roles(
@@ -174,9 +226,7 @@ async def create_user(
     mfa_required: bool,
 ) -> CreatedUserOut:
     """Create a user with a temporary password, which is returned only here."""
-    temporary_password = new_temporary_password()
-    # Hashed before start_change, so the organization is not locked for it.
-    password_hash = await run_in_threadpool(hash_password, temporary_password)
+    temporary_password, password_hash = await new_hashed_temporary_password()
     admin_grants = await start_change(session, principal, USER_INVITE_PERMISSION, check)
     profile = checked_profile(fields)
     role_ids = await resolve_roles(session, principal.org_id, admin_grants, fields.role_keys)
@@ -236,3 +286,47 @@ async def update_user(
         session, principal, "user.updated", user_id, change.user, profile, list(role_ids)
     )
     return await present_stored(session, principal, user_id, mfa_required=mfa_required)
+
+
+async def give_temporary_password(
+    session: AsyncSession, principal: Principal, user_id: UUID, check: PasswordCheck
+) -> str:
+    """Replace the user's password by a temporary one, which is returned only here."""
+    temporary_password, password_hash = await new_hashed_temporary_password()
+    change = await start_action_on_another_user(
+        session, principal, roles_service.ROLE_MANAGE_PERMISSION, check, user_id
+    )
+    await users_repository.set_password(
+        session, user_id, password_hash, valid_days=TEMPORARY_PASSWORD_DAYS
+    )
+    await end_sign_ins(session, user_id)
+    await record_account_action(session, principal, "user.temporary_password_set", change.user)
+    return temporary_password
+
+
+async def deactivate_user(
+    session: AsyncSession, principal: Principal, user_id: UUID, check: PasswordCheck
+) -> None:
+    """Turn the user off and sign them out; nothing happens when they are off already."""
+    change = await start_action_on_another_user(
+        session, principal, USER_DEACTIVATE_PERMISSION, check, user_id
+    )
+    if not change.user.is_active:
+        return
+    await users_repository.set_active(session, user_id, active=False)
+    await end_sign_ins(session, user_id)
+    await roles_service.assert_owner_invariant(session, principal.org_id)
+    await record_account_action(session, principal, "user.deactivated", change.user)
+
+
+async def reactivate_user(
+    session: AsyncSession, principal: Principal, user_id: UUID, check: PasswordCheck
+) -> None:
+    """Turn the user on again; nothing happens when they are on already."""
+    change = await start_action_on_another_user(
+        session, principal, USER_DEACTIVATE_PERMISSION, check, user_id
+    )
+    if change.user.is_active:
+        return
+    await users_repository.set_active(session, user_id, active=True)
+    await record_account_action(session, principal, "user.reactivated", change.user)
