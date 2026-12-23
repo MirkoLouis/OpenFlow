@@ -2,9 +2,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { QueryStatus, hasNoData } from "../../components/QueryStatus";
 import { ERROR_CODES, hasErrorCode } from "../../lib/apiErrors";
-import { ME_QUERY_KEY } from "../auth/authApi";
 import { MfaSetupStep } from "../auth/MfaSetupStep";
 import { RecoveryCodesStep } from "../auth/RecoveryCodesStep";
+import { recheckSession } from "../auth/useMe";
 import {
     confirmEnrollment,
     createRecoveryCodes,
@@ -88,8 +88,7 @@ export function AccountSecurityPage() {
     // This session's token is no longer valid. If nobody is signed in now, the shell leads to the
     // sign-in page; otherwise another tab made a change, and the cookie already has its new token.
     const handleSignedOut = async () => {
-        await queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY });
-        if (queryClient.getQueryData(ME_QUERY_KEY)) await showOutdated();
+        if (await recheckSession(queryClient)) await showOutdated();
     };
 
     // Confirms the new authenticator; CodeForm shows every other failure itself.
@@ -106,6 +105,7 @@ export function AccountSecurityPage() {
         return (
             <StepUpForm
                 {...ACTIONS[step.action]}
+                signOutNotice="Your other devices will be signed out."
                 needsCode={step.action !== "turn-on"}
                 onSubmit={(stepUp) => perform(step.action, stepUp)}
                 onCancel={() => setStep(OVERVIEW)}

@@ -1,12 +1,19 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useSingleFlight } from "../auth/useSingleFlight";
 import type { StepUp } from "./accountApi";
 import { describeStepUpError } from "./stepUpErrors";
 
 interface StepUpFormProps {
     title: string;
-    // What this change does, besides signing out the other devices.
+    // What this change does.
     explanation?: string;
+    // Said where the change also signs out other sessions.
+    signOutNotice?: string;
+    // What is about to be saved, shown above the password.
+    children?: ReactNode;
+    // Button labels, where "Continue" and "Cancel" do not fit.
+    submitLabel?: string;
+    cancelLabel?: string;
     // False while there is no authenticator to take a code from.
     needsCode: boolean;
     // Carries out the change; resolves when the page has moved on.
@@ -21,7 +28,7 @@ interface StepUpFormProps {
 const INPUT = "mt-1 w-full rounded border border-slate-300 px-3 py-2";
 const LABEL = "block text-sm font-medium text-slate-700";
 
-// Asks for the password again, and for a code, before a change to the account's security.
+// Asks for the password again, and for a code where needed, before a sensitive change.
 export function StepUpForm(props: StepUpFormProps) {
     const { needsCode } = props;
     const [password, setPassword] = useState("");
@@ -80,9 +87,16 @@ export function StepUpForm(props: StepUpFormProps) {
             noValidate
             className="w-full max-w-sm space-y-4 rounded-lg bg-white p-6 shadow"
         >
-            <h1 className="text-xl font-semibold text-slate-900">{props.title}</h1>
+            <h1
+                // Focusable for pages that move the focus to the step's heading.
+                tabIndex={-1}
+                className="text-xl font-semibold text-slate-900 outline-none"
+            >
+                {props.title}
+            </h1>
             {props.explanation && <p className="text-sm text-slate-700">{props.explanation}</p>}
-            <p className="text-sm text-slate-700">Your other devices will be signed out.</p>
+            {props.signOutNotice && <p className="text-sm text-slate-700">{props.signOutNotice}</p>}
+            {props.children}
             {error && (
                 <p
                     id="step-up-error"
@@ -135,7 +149,7 @@ export function StepUpForm(props: StepUpFormProps) {
                     disabled={pending}
                     className="rounded bg-slate-900 px-3 py-2 text-white disabled:opacity-60"
                 >
-                    {pending ? "Checking..." : "Continue"}
+                    {pending ? "Checking..." : (props.submitLabel ?? "Continue")}
                 </button>
                 <button
                     type="button"
@@ -143,7 +157,7 @@ export function StepUpForm(props: StepUpFormProps) {
                     onClick={props.onCancel}
                     className="rounded border border-slate-300 px-3 py-2 text-slate-700 disabled:opacity-60"
                 >
-                    Cancel
+                    {props.cancelLabel ?? "Cancel"}
                 </button>
             </div>
         </form>
