@@ -34,15 +34,20 @@ report_holder() {
     local port="$1" rest="$2" pid parent
     local entry='"([^"]*)",pid=([0-9]+),'
     local -A names=()
+    # Holders in the order `ss` lists them: an associative array iterates in hash order
+    local -a pids=()
 
     # Collect every visible owner once, whatever number of sockets or descriptors it holds
     while [[ "$rest" =~ $entry ]]; do
+        if [ -z "${names[${BASH_REMATCH[2]}]:-}" ]; then
+            pids+=("${BASH_REMATCH[2]}")
+        fi
         names["${BASH_REMATCH[2]}"]="${BASH_REMATCH[1]}"
         rest="${rest#*"${BASH_REMATCH[0]}"}"
     done
 
     # Name the holder that did not get the socket from another holder (uvicorn --reload shares it)
-    for pid in "${!names[@]}"; do
+    for pid in "${pids[@]}"; do
         parent="$(parent_of "$pid")" || parent=""
         if [ -n "$parent" ] && [ -n "${names[$parent]:-}" ]; then
             continue
