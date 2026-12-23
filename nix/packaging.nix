@@ -167,7 +167,11 @@ let
       pkgs.mailpit
       pkgs.libreoffice-stable
       pkgs.dejavu_fonts
+      pkgs.iproute2
     ] ''
+      # tests/test_port_check.py runs ../scripts, which lies outside the server/ copy
+      cp -r ${../scripts} ../scripts
+
       # Unix socket paths are limited to 107 bytes: a short dir under $TMPDIR stays below that
       pg_root="$(mktemp -d -p "$TMPDIR" ofpg.XXXXXX)"
       pg_data="$pg_root/data"

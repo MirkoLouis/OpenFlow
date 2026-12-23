@@ -30,7 +30,7 @@ It is only for dev and demo. A real installation sends through your own mail ser
 
 Both commands start their own Postgres, apply migrations, seed demo data and print the URL and logins.
 Press Ctrl-C to stop everything they started. Run them from the repository root.
-Dev and demo can run side by side (different ports and data directories).
+Run only one of them at a time: both serve on port 8080. Their data directories are separate.
 The first run needs network access, and the first demo run builds the app (a few minutes).
 
 ## Guided tour
@@ -159,7 +159,7 @@ rm -rf .demo-data     # demo (database and generated PDFs)
 - `Postgres in ... is already running`: stop it with `nix develop -c scripts/dev-db.sh stop` (dev) or `nix develop -c pg_ctl -D .demo-data stop` (demo), then run the app again.
 - No terminal (CI, scripts, ssh without a TTY): the apps detect this and run without the TUI; the URL and logins are printed first.
 - The first run was interrupted during setup: stop the app, remove its data directory (see Resetting data) and run again.
-- A port is in use: both apps need 8080, plus 1025 and 8025 for Mailpit; dev also needs 8000 and 54329, the demo 54330. Run only one of them at a time. Stop whatever holds the port.
+- `Port 8000 is in use by uvicorn (process 336397). Stop it first: kill 336397`: before starting anything, the apps check the ports they serve on (8080, plus 1025 and 8025 for Mailpit; dev also 8000) and name each holder. Stop it and run the app again; the check never stops a program itself. `in use by a program of another user` means the owner is not visible to you: find it with `sudo ss -ltnp`. The database ports (dev 54329, demo 54330) are not part of this check.
 
 ## Docs
 
