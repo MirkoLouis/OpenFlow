@@ -34,6 +34,8 @@ export const qrDataUriSchema = z.string().regex(/^data:image\/(svg\+xml|png)[;,]
 
 // Mirrors server PASSWORD_MIN_LENGTH (server/openflow/core/security.py).
 export const PASSWORD_MIN_LENGTH = 8;
+// Mirrors server NewPasswordRequest's max_length (server/openflow/schemas/auth.py).
+export const PASSWORD_MAX_LENGTH = 1024;
 
 // Mirrors server SignedInResponse, MfaCodeResponse, MfaSetupResponse and NewPasswordResponse.
 const signInResultSchema = z.discriminatedUnion("status", [

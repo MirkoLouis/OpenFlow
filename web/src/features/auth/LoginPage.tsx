@@ -73,7 +73,11 @@ export function LoginPage() {
                 />
             )}
             {step.kind === "new-password" && (
-                <NewPasswordStep onResult={onPasswordResult} onRestart={toPassword} />
+                <NewPasswordStep
+                    onResult={onPasswordResult}
+                    onRestart={toPassword}
+                    onBack={() => toPassword(null)}
+                />
             )}
             {step.kind === "code" && (
                 <MfaCodeStep

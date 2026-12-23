@@ -1,8 +1,9 @@
 import { ApiError } from "../../lib/apiClient";
 import { ERROR_CODES, hasErrorCode } from "../../lib/apiErrors";
-import { PASSWORD_MIN_LENGTH } from "./authApi";
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "./authApi";
 
 export const PASSWORD_LENGTH_MESSAGE = `At least ${PASSWORD_MIN_LENGTH} characters.`;
+export const PASSWORD_TOO_LONG_MESSAGE = `At most ${PASSWORD_MAX_LENGTH} characters.`;
 export const TIMED_OUT_MESSAGE = "Your sign-in timed out. Enter your password again.";
 const GENERIC_MESSAGE = "Something went wrong. Please try again.";
 

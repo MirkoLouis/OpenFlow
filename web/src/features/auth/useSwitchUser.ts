@@ -38,10 +38,10 @@ export class SessionLostError extends Error {
 }
 
 // The account asks for a further step (a second factor or a new password), which a switch cannot do.
-export class SecondFactorNeededError extends Error {
+export class FurtherStepNeededError extends Error {
     constructor() {
         super("This account needs another step to sign in.");
-        this.name = "SecondFactorNeededError";
+        this.name = "FurtherStepNeededError";
     }
 }
 
@@ -52,7 +52,7 @@ async function signInAndPrepare(
 ): Promise<Me> {
     try {
         const result = await login(credentials.username, credentials.password);
-        if (result.status !== "signed_in") throw new SecondFactorNeededError();
+        if (result.status !== "signed_in") throw new FurtherStepNeededError();
         await runPrepare(prepare);
         return result.me;
     } catch (error) {

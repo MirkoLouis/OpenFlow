@@ -1,6 +1,6 @@
 import { ApiError } from "../../lib/apiClient";
 import { z } from "zod";
-import { SecondFactorNeededError, SessionLostError } from "../auth/useSwitchUser";
+import { FurtherStepNeededError, SessionLostError } from "../auth/useSwitchUser";
 import { SampleDataMissingError } from "./sampleData";
 
 // What to tell the visitor when signing in for the tour failed.
@@ -30,7 +30,7 @@ export function describeSwitchFailure(caught: unknown, accountLabel: string): Sw
     if (error instanceof SampleDataMissingError) {
         return { message: "The sample data is missing or out of date.", showReset: true };
     }
-    if (error instanceof SecondFactorNeededError) {
+    if (error instanceof FurtherStepNeededError) {
         return {
             message:
                 "This account needs another step to sign in, so the tour cannot sign in to it. Resetting the sample data removes that.",

@@ -60,6 +60,15 @@ async function choose(
     await user.click(screen.getByRole("button", { name: "Continue" }));
 }
 
+// A logged value with everything nested in it, including what an Error hides from JSON.
+function serialize(value: unknown): string {
+    const withErrors = (_key: string, item: unknown) =>
+        item instanceof Error
+            ? { ...item, message: item.message, stack: item.stack, cause: item.cause }
+            : item;
+    return JSON.stringify(value, withErrors) ?? String(value);
+}
+
 describe("LoginPage new password step", () => {
     afterEach(() => {
         vi.unstubAllGlobals();
@@ -128,6 +137,60 @@ describe("LoginPage new password step", () => {
         await choose(user, "12345678");
         await screen.findByText("Home page");
         expect(count(log, CHOOSE)).toBe(1);
+    });
+
+    it("catches 1025 characters as too long without a request", async () => {
+        const { log, user } = await openStep();
+        // Pasted: typing this many characters one by one is slow.
+        await user.click(newField());
+        await user.paste("a".repeat(1025));
+        await user.click(repeatField());
+        await user.paste("a".repeat(1025));
+        await user.click(screen.getByRole("button", { name: "Continue" }));
+        expect(await screen.findByRole("alert")).toHaveTextContent("At most 1024 characters.");
+        expect(newField()).toHaveAttribute("aria-invalid", "true");
+        expect(newField()).toHaveFocus();
+        expect(newField()).toHaveValue("a".repeat(1025));
+        expect(newField()).not.toHaveAttribute("maxlength");
+        expect(count(log, CHOOSE)).toBe(0);
+    });
+
+    it("accepts exactly 1024 characters, counted as the server counts them", async () => {
+        const { log, user } = await openStep();
+        // 2048 UTF-16 units but 1024 characters.
+        const longest = "\u{1F600}".repeat(1024);
+        await user.click(newField());
+        await user.paste(longest);
+        await user.click(repeatField());
+        await user.paste(longest);
+        await user.click(screen.getByRole("button", { name: "Continue" }));
+        await screen.findByText("Home page");
+        expect(count(log, CHOOSE)).toBe(1);
+    });
+
+    it.each([
+        ["too short", "1234567", "1234567"],
+        ["not matching", CHOSEN, `${CHOSEN}x`],
+    ])("announces the error again when %s twice", async (_name, password, repeat) => {
+        const { user } = await openStep();
+        await choose(user, password, repeat);
+        const first = screen.getByRole("alert");
+        await user.click(screen.getByRole("button", { name: "Continue" }));
+        // A new element is what a screen reader announces again.
+        const second = screen.getByRole("alert");
+        expect(second).not.toBe(first);
+        expect(second).toHaveTextContent(first.textContent ?? "");
+    });
+
+    it("goes back to an empty password form from Back to sign in", async () => {
+        const { log, user } = await openStep();
+        await user.type(newField(), CHOSEN);
+        await user.click(screen.getByRole("button", { name: "Back to sign in" }));
+        expect(screen.getByRole("heading", { name: "Sign in to OpenFlow" })).toHaveFocus();
+        expect(screen.getByLabelText("Username")).toHaveValue("");
+        expect(screen.getByLabelText("Password")).toHaveValue("");
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+        expect(count(log, CHOOSE)).toBe(0);
     });
 
     it("catches two different passwords without a request", async () => {
@@ -205,6 +268,7 @@ describe("LoginPage new password step", () => {
         expect(button).toBeDisabled();
         expect(newField()).toHaveAttribute("readonly");
         expect(repeatField()).toHaveAttribute("readonly");
+        expect(screen.getByRole("button", { name: "Back to sign in" })).toBeDisabled();
         await user.click(button);
         release(SIGNED_IN);
         expect(await screen.findByText("Home page")).toBeInTheDocument();
@@ -233,7 +297,7 @@ describe("LoginPage new password step", () => {
                 { ...localStorage },
                 { ...sessionStorage },
                 router.state.location,
-                logged.map((spy) => spy.mock.calls.map((call) => call.map(String))),
+                logged.map((spy) => spy.mock.calls.map((call) => call.map(serialize))),
             ]);
         await choose(user, CHOSEN);
         await screen.findByRole("alert");
@@ -254,7 +318,7 @@ describe("NewPasswordStep", () => {
     it("empties both fields when the step is done", async () => {
         stubApi({ [CHOOSE]: [SIGNED_IN] });
         const onResult = vi.fn();
-        render(<NewPasswordStep onResult={onResult} onRestart={vi.fn()} />);
+        render(<NewPasswordStep onResult={onResult} onRestart={vi.fn()} onBack={vi.fn()} />);
         await choose(userEvent.setup(), CHOSEN);
         await waitFor(() => expect(onResult).toHaveBeenCalledWith(SIGNED_IN.body));
         await waitFor(() => expect(newField()).toHaveValue(""));
