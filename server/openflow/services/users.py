@@ -202,7 +202,7 @@ async def resolve_roles(
 def checked_username(raw: str, stored: str | None) -> str:
     """The username to keep: the stored one as it is, else a new one in today's format."""
     # Names from before the format rules may break them and stay usable.
-    if raw.strip() == stored:
+    if stored is not None and raw.strip() == stored:
         return stored
     return normalize_username(raw)
 
