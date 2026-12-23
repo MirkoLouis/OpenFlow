@@ -78,6 +78,8 @@ in
     pkgs.ruff
     pkgs.pyright
     pkgs.mailpit
+    # `ss`, for the launchers' port check
+    pkgs.iproute2
     # Headless DOCX to PDF conversion (documents) and a font so rendered text has glyphs
     pkgs.libreoffice-stable
     pkgs.dejavu_fonts
