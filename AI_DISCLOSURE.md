@@ -48,5 +48,6 @@ code is held to the same security and quality standards as hand-written code.
 | 2026-12-15 | https://claude.ai/code/session_011MzDBrpopGF4hbYwynqLm9 | Multi-factor sign-in: design, plan, subagent-driven implementation with per-task reviews and mutation checks (settings and secrets, tables, per-request check, sign-in steps, recovery codes and lock, reset-mfa, login page), ADR 0015 |
 | 2026-12-15 | https://claude.ai/code/session_011MzDBrpopGF4hbYwynqLm9 | Account security page: design of the organization's MFA choice, plan, inline test-first implementation with mutation checks (second-factor check shared, setup kept on the session, routes, page), whole-branch spec review |
 | 2026-12-16 | https://claude.ai/code/session_011MzDBrpopGF4hbYwynqLm9 | User management with MFA per user: design. Usernames: plan, inline test-first implementation with mutation checks (migration, sign-in, commands, page), ADR 0016, whole-branch spec review |
+| 2026-12-23 | local session, no link | Port check for the launchers: subagent-driven implementation of task 9 of the users plan, with a review, one fix round and mutation checks |
 
 Format based on https://ai-disclosure.trueberryless.org/.
