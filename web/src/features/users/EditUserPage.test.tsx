@@ -143,6 +143,18 @@ describe("EditUserPage own account", () => {
         ]);
     });
 
+    it("shows one's own save as done when the session cannot be loaded again", async () => {
+        const { user } = openApp("/users/u-ada", ALL_PERMISSIONS, {
+            [ME]: [ok(meBody(ALL_PERMISSIONS)), errorReply(500, "internal.unexpected")],
+            "PUT /api/users/u-ada": [ok(ada)],
+        });
+        await screen.findByLabelText("Name");
+        await save(user);
+        expect(await screen.findByText("Changes saved.")).toBeInTheDocument();
+        await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+        expect(screen.getByLabelText("Name")).toBeInTheDocument();
+    });
+
     it("says to ask someone else without role.manage", async () => {
         openApp("/users/u-ada", ["user.view", "user.deactivate"]);
         expect(

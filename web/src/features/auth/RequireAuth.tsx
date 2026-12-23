@@ -16,8 +16,9 @@ export function RequireAuth({ children }: { children: ReactNode }) {
         );
     }
 
-    // Error state (anything but 401) with a retry button.
-    if (isError) {
+    // Error state (anything but 401) with a retry button. A later check that fails keeps the
+    // page: what it shows, a change just saved included, must not be torn down.
+    if (isError && data === undefined) {
         return (
             <div role="alert" className="p-8">
                 <p className="text-red-700">Could not load your session.</p>
