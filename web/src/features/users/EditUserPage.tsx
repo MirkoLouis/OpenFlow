@@ -390,7 +390,7 @@ function EditUserGate({ userId }: { userId: string }) {
     }
     const user = users.data.find((other) => other.id === userId);
     if (!user) return <p className="text-slate-500">{USER_MISSING_MESSAGE}</p>;
-    // Only the form needs the roles; the other actions do not wait for them.
+    // With role.manage the whole page waits for the roles; without it there is no form.
     if (canManage && !options.data) {
         return <QueryStatus query={options} what="roles and permissions" />;
     }

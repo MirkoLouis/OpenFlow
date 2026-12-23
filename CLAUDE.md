@@ -32,6 +32,9 @@ All tooling runs inside the Nix dev shell: prefix with `nix develop -c`.
 
 - Inject the DB session only via `core.db.DbSession` (`Depends(get_session, scope="function")`); a bare `Depends(get_session)` commits after the response is sent. `tests/test_route_coverage.py` enforces it.
 - Every route declares `require("<key>")`, `authenticated()` or `public_route()`. The coverage test expands routers with `fastapi.routing.iter_route_contexts` (FastAPI 0.165 stores included routers lazily in `app.routes`); keep it asserting that known `/api` routes are discovered.
+- An admin's change to an existing user starts with `start_user_change` (a new user with `start_change`) in `services/user_changes.py`.
+- Lock order: organization, user, MFA credential, login challenge, sessions. The account page already holds its session row before the credential, so a change that ends sessions must not lock the credential.
+- Never lock a user (or org) row `FOR UPDATE`, only `FOR NO KEY UPDATE`: inserts that refer to it take `KEY SHARE`, so a sign-in could deadlock.
 - Check-then-act on shared in-process state (rate limiter, caches) must not await between the check and the update.
 - Every service write records `core.audit.record` in the same transaction (exceptions: `sessions.last_seen_at` heartbeat, failed logins; login challenges; worker job status changes, whose trail is `background_job_attempts`; see ADR 0004, ADR 0010 and ADR 0015).
 - A new permission that changes access, exports data or is as sensitive goes into `MFA_REQUIRED_PERMISSIONS` (`core/mfa_policy.py`).
