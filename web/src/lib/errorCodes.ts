@@ -12,6 +12,8 @@ export const ERROR_CODES = {
     authMfaRequired: "auth.mfa_required",
     authLoginChallengeInvalid: "auth.login_challenge_invalid",
     authzMissingPermission: "authz.missing_permission",
+    requestValidationError: "request.validation_error",
+    userPasswordUnchanged: "user.password_unchanged",
     backgroundJobNotDead: "background_job.not_dead",
     moveGateFailed: "move.gate_failed",
     moveVersionConflict: "move.version_conflict",

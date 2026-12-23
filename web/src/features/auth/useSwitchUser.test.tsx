@@ -219,6 +219,7 @@ describe("useSwitchUser", () => {
     it.each([
         ["mfa_code", { status: "mfa_code" }],
         ["mfa_setup", { status: "mfa_setup", secret: "S", qr_data_uri: "data:image/svg+xml;x" }],
+        ["new_password", { status: "new_password" }],
     ])(
         "a %s answer rejects with a SessionLostError caused by SecondFactorNeededError",
         async (_name, body) => {

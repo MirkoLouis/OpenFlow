@@ -37,10 +37,10 @@ export class SessionLostError extends Error {
     }
 }
 
-// The account asks for a second factor, which a switch cannot give.
+// The account asks for a further step (a second factor or a new password), which a switch cannot do.
 export class SecondFactorNeededError extends Error {
     constructor() {
-        super("This account needs an authenticator code to sign in.");
+        super("This account needs another step to sign in.");
         this.name = "SecondFactorNeededError";
     }
 }

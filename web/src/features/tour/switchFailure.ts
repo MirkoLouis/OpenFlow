@@ -33,7 +33,7 @@ export function describeSwitchFailure(caught: unknown, accountLabel: string): Sw
     if (error instanceof SecondFactorNeededError) {
         return {
             message:
-                "This account asks for a code from an authenticator app, so the tour cannot sign in to it. Resetting the sample data removes that.",
+                "This account needs another step to sign in, so the tour cannot sign in to it. Resetting the sample data removes that.",
             showReset: true,
         };
     }
