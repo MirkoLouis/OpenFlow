@@ -17,7 +17,7 @@ EXPECTED_AREA_COUNTS = {
     "Documents": 5,
     "Process setup": 7,
     "Reports": 2,
-    "Administration": 8,
+    "Administration": 9,
     "Operations": 2,
 }
 
@@ -38,7 +38,21 @@ def test_registry_has_blueprint_catalog() -> None:
         "role.manage",
         "audit_log.view",
     } <= REGISTRY.keys()
-    assert len(REGISTRY) == 53
+    assert len(REGISTRY) == 54
+
+
+@pytest.mark.parametrize("key", ["user.invite", "user.deactivate", "role.manage"])
+def test_changing_users_or_roles_needs_the_user_list(key: str) -> None:
+    """Whoever may invite, deactivate or manage roles can also see the users."""
+    assert REGISTRY[key].depends_on == ("user.view",)
+    assert expand_dependencies({key}) == {key, "user.view"}
+
+
+def test_user_view_registered() -> None:
+    """user.view is an Administration permission without prerequisites."""
+    assert REGISTRY["user.view"].area == "Administration"
+    assert REGISTRY["user.view"].label == "View users"
+    assert REGISTRY["user.view"].depends_on == ()
 
 
 def test_registry_area_counts() -> None:

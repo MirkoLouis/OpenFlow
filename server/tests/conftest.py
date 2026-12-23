@@ -1,6 +1,7 @@
 """Shared test fixtures: test DB engines, settings, HTTP client and per-test cleanup."""
 
 import asyncio
+import importlib.util
 import json
 import os
 import tempfile
@@ -10,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 from uuid import UUID
 
@@ -54,6 +56,17 @@ RLS_TABLES_QUERY = """
     JOIN pg_namespace AS namespace ON namespace.oid = class.relnamespace
     WHERE class.relkind = 'r' AND class.relrowsecurity AND namespace.nspname = 'public'
 """
+
+
+def load_migration(filename: str) -> ModuleType:
+    """Import a migration module by file name (it is not a valid identifier)."""
+    path = SERVER_DIR / "alembic" / "versions" / filename
+    spec = importlib.util.spec_from_file_location(f"migration_{path.stem}", path)
+    # Fail closed: a missing migration file must not pass silently.
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def require_test_database(url: str) -> str:

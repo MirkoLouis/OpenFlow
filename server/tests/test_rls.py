@@ -382,6 +382,8 @@ async def test_auth_find_user_works_without_context(
     row = (await app_conn.execute(text("SELECT * FROM auth_find_user('A-OWNER')"))).one()
     assert row.org_id == two_orgs.a
     assert row.is_active is True
+    # NULL means the password is not temporary.
+    assert row.password_expires_at is None
 
 
 async def test_auth_find_user_unknown_username_returns_nothing(

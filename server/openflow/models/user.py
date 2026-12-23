@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import UniqueConstraint, text
+from sqlalchemy import DateTime, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import CITEXT
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -24,5 +24,7 @@ class User(Base):
     email: Mapped[str | None] = mapped_column(CITEXT)
     display_name: Mapped[str]
     password_hash: Mapped[str]
+    # Set only while the password is temporary.
+    password_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     is_active: Mapped[bool] = mapped_column(server_default=text("true"))
     created_at: Mapped[datetime] = created_at_column()

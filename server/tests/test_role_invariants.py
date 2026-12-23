@@ -80,3 +80,11 @@ def test_owner_and_hr_admin_get_jobs_permissions() -> None:
         assert grants["jobs.retry"] == "all"
     for role_key in ("recruiter", "hiring_manager", "evaluator", "viewer"):
         assert not {"jobs.view", "jobs.retry"} & PRESET_ROLES[role_key].grants.keys()
+
+
+def test_only_owner_and_hr_admin_see_the_user_list() -> None:
+    """user.view is held by owner and hr_admin at scope all; no other preset has it."""
+    for role_key in ("owner", "hr_admin"):
+        assert PRESET_ROLES[role_key].grants["user.view"] == "all"
+    for role_key in ("recruiter", "hiring_manager", "evaluator", "viewer"):
+        assert "user.view" not in PRESET_ROLES[role_key].grants

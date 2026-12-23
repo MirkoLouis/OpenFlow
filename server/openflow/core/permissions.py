@@ -10,7 +10,10 @@ from openflow.core.errors import AppError
 Scope = Literal["all", "assigned", "own"]
 
 # Dependencies that the generic "x.<verb> -> x.view" rule does not express.
-EXPLICIT_DEPENDENCIES = {"evaluation.view_others": ("evaluation.view_own",)}
+EXPLICIT_DEPENDENCIES = {
+    "evaluation.view_others": ("evaluation.view_own",),
+    "role.manage": ("user.view",),
+}
 
 
 @dataclass(frozen=True)
@@ -184,6 +187,7 @@ _CATALOG: tuple[tuple[str, str, str, str], ...] = (
     ),
     ("Reports", "report.view", "View reports", "See hiring reports and dashboards."),
     ("Reports", "report.export", "Export reports", "Export report data to files."),
+    ("Administration", "user.view", "View users", "See the organization's users and their roles."),
     ("Administration", "user.invite", "Invite users", "Invite new users to the organization."),
     (
         "Administration",
