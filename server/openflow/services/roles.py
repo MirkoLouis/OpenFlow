@@ -17,6 +17,8 @@ OWNER_ROLE_KEY = "owner"
 ROLE_MANAGE_PERMISSION = "role.manage"
 # Registry area of the queue-administration keys, reserved for owner and hr_admin.
 OPERATIONS_AREA = "Operations"
+# The user list is need-to-know: owner and hr_admin only among the presets.
+USER_VIEW_PERMISSION = "user.view"
 
 
 @dataclass(frozen=True)
@@ -56,9 +58,10 @@ def in_areas(*areas: str) -> Callable[[str], bool]:
 def is_view_key(key: str) -> bool:
     """Whether the verb part of the key starts with 'view' (view, view_own, view_sensitive...).
 
-    Operations keys are excluded: the viewer preset must not see the background job queue.
+    Operations keys and user.view are excluded: the viewer preset must see neither the
+    background job queue nor the user list.
     """
-    if REGISTRY[key].area == OPERATIONS_AREA:
+    if REGISTRY[key].area == OPERATIONS_AREA or key == USER_VIEW_PERMISSION:
         return False
     return key.partition(".")[2].startswith("view")
 

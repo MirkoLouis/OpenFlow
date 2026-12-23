@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { confirmMfaSetup, type Me, type SignInResult } from "./authApi";
 import { MfaCodeStep } from "./MfaCodeStep";
 import { MfaSetupStep } from "./MfaSetupStep";
+import { NewPasswordStep } from "./NewPasswordStep";
 import { resolveNextPath } from "./nextPath";
 import { PasswordStep } from "./PasswordStep";
 import { RecoveryCodesStep } from "./RecoveryCodesStep";
@@ -13,6 +14,7 @@ import { startSession } from "./useSwitchUser";
 // and the secret and recovery codes never reach the query cache, the mutation cache or storage.
 type Step =
     | { kind: "password"; notice: string | null; returned: boolean }
+    | { kind: "new-password" }
     | { kind: "code" }
     | { kind: "setup"; secret: string; qrDataUri: string }
     | { kind: "recovery"; me: Me; codes: string[] };
@@ -47,9 +49,10 @@ export function LoginPage() {
     const toPassword = (notice: string | null) =>
         setStep({ kind: "password", notice, returned: true });
 
-    // Moves on from the password according to what the server asks for next.
+    // Moves on from a password step according to what the server asks for next.
     const onPasswordResult = (result: SignInResult) => {
         if (result.status === "signed_in") return leave(result.me);
+        if (result.status === "new_password") return setStep({ kind: "new-password" });
         if (result.status === "mfa_code") return setStep({ kind: "code" });
         setStep({ kind: "setup", secret: result.secret, qrDataUri: result.qr_data_uri });
     };
@@ -67,6 +70,13 @@ export function LoginPage() {
                     notice={step.notice}
                     returned={step.returned}
                     onResult={onPasswordResult}
+                />
+            )}
+            {step.kind === "new-password" && (
+                <NewPasswordStep
+                    onResult={onPasswordResult}
+                    onRestart={toPassword}
+                    onBack={() => toPassword(null)}
                 />
             )}
             {step.kind === "code" && (

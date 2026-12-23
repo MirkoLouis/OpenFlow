@@ -139,7 +139,10 @@ async def login(
     mfa_required: bool,
     cipher: SecretCipher,
 ) -> LoginResult | ChallengeIssued:
-    """Check credentials (rate limited, uniform failure), then open a session or a challenge."""
+    """Check credentials (rate limited, uniform failure), then open a session or a challenge.
+
+    A temporary password never opens a session: it leads to choosing the user's own.
+    """
     keys = failure_keys(username, client_ip)
     # Before any await: a blocked caller learns nothing about the password.
     reserve_attempt(limiter, keys)
@@ -150,7 +153,21 @@ async def login(
     if candidate is None or not password_ok or not candidate.is_active:
         # The reservation made by try_acquire stands as the recorded failure.
         raise AppError(error_catalog.AUTH_INVALID_CREDENTIALS)
+    await set_org_context(session, candidate.org_id)
+    # The check above took a while and held no lock: read again, and keep the row until commit.
+    current = await users_repository.lock_login(session, candidate.id)
+    if (
+        current is None
+        or current.password_hash != candidate.password_hash
+        or not current.is_active
+        or current.password_expired
+    ):
+        raise AppError(error_catalog.AUTH_INVALID_CREDENTIALS)
     limiter.reset(keys)
+    if current.password_temporary:
+        return await login_challenge.issue_password_challenge(
+            session, org_id=current.org_id, user_id=current.id
+        )
     principal = await load_principal(session, candidate.id, candidate.org_id)
     return await start_second_step(
         session, principal, mfa_required=mfa_required, cipher=cipher, ttl_hours=ttl_hours

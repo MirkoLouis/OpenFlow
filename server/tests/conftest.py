@@ -1,6 +1,7 @@
 """Shared test fixtures: test DB engines, settings, HTTP client and per-test cleanup."""
 
 import asyncio
+import importlib.util
 import json
 import os
 import tempfile
@@ -10,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 from uuid import UUID
 
@@ -25,6 +27,7 @@ from openflow.core.config import Settings
 from openflow.core.db import engine_for, session_factory_for, set_org_context
 from openflow.core.logging import configure_logging
 from openflow.core.mfa_secrets import matched_time_step, new_encryption_key
+from openflow.core.rate_limit import LoginRateLimiter
 from openflow.core.security import hash_password
 from openflow.main import create_app
 from openflow.repositories import roles as roles_repository
@@ -54,6 +57,17 @@ RLS_TABLES_QUERY = """
     JOIN pg_namespace AS namespace ON namespace.oid = class.relnamespace
     WHERE class.relkind = 'r' AND class.relrowsecurity AND namespace.nspname = 'public'
 """
+
+
+def load_migration(filename: str) -> ModuleType:
+    """Import a migration module by file name (it is not a valid identifier)."""
+    path = SERVER_DIR / "alembic" / "versions" / filename
+    spec = importlib.util.spec_from_file_location(f"migration_{path.stem}", path)
+    # Fail closed: a missing migration file must not pass silently.
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def require_test_database(url: str) -> str:
@@ -270,9 +284,16 @@ async def evaluator_a(owner_engine: AsyncEngine, org_a: SeededUser) -> SeededUse
 
 
 @asynccontextmanager
-async def client_with(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
-    """A same-origin client on a fresh app built from the settings."""
+async def client_with(
+    settings: Settings, limiter: LoginRateLimiter | None = None
+) -> AsyncIterator[httpx.AsyncClient]:
+    """A same-origin client on a fresh app built from the settings.
+
+    A limiter replaces the app's own, so that a test can move its clock.
+    """
     app = create_app(settings)
+    if limiter is not None:
+        app.state.login_rate_limiter = limiter
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
         base_url=TEST_ORIGIN,

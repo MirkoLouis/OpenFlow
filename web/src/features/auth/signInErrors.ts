@@ -1,6 +1,9 @@
 import { ApiError } from "../../lib/apiClient";
-import { ERROR_CODES } from "../../lib/apiErrors";
+import { ERROR_CODES, hasErrorCode } from "../../lib/apiErrors";
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "./authApi";
 
+export const PASSWORD_LENGTH_MESSAGE = `At least ${PASSWORD_MIN_LENGTH} characters.`;
+export const PASSWORD_TOO_LONG_MESSAGE = `At most ${PASSWORD_MAX_LENGTH} characters.`;
 export const TIMED_OUT_MESSAGE = "Your sign-in timed out. Enter your password again.";
 const GENERIC_MESSAGE = "Something went wrong. Please try again.";
 
@@ -35,6 +38,23 @@ export function describePasswordError(error: unknown): string {
     // Any 429 is rate limiting, whatever code the server attaches.
     if (error.status === 429) return tryAgain("Too many attempts.", error);
     return GENERIC_MESSAGE;
+}
+
+// Outcome for a failed new password; `refused` means the server rejected the password itself.
+export function describeNewPasswordError(error: unknown): CodeFailure & { refused: boolean } {
+    const keep = (message: string) => ({ message, restart: false, refused: true });
+    if (hasErrorCode(error, ERROR_CODES.requestValidationError)) {
+        return keep(PASSWORD_LENGTH_MESSAGE);
+    }
+    if (hasErrorCode(error, ERROR_CODES.userPasswordUnchanged)) {
+        return keep("Choose a password that differs from the temporary one.");
+    }
+    if (hasErrorCode(error, ERROR_CODES.authLoginChallengeInvalid)) {
+        return { message: TIMED_OUT_MESSAGE, restart: true, refused: false };
+    }
+    // Invalid credentials here means the temporary password expired; it reads like a wrong one.
+    const restart = hasErrorCode(error, ERROR_CODES.authInvalidCredentials);
+    return { message: describePasswordError(error), restart, refused: false };
 }
 
 // Outcome for a failed code or setup submission. 401 and 429 each mean several things here, so

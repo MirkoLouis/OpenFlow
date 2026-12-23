@@ -8,7 +8,6 @@ import secrets
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.concurrency import run_in_threadpool
 
 from openflow.core import audit, error_catalog
 from openflow.core.authz import Principal, not_authenticated
@@ -22,20 +21,14 @@ from openflow.core.mfa_secrets import (
     new_totp_secret,
     qr_data_uri,
 )
-from openflow.core.rate_limit import LoginRateLimiter
 from openflow.core.security import hash_token
 from openflow.repositories import login_challenges as challenges_repository
 from openflow.repositories import mfa as mfa_repository
 from openflow.repositories import sessions as sessions_repository
-from openflow.repositories import users as users_repository
-from openflow.services.auth import (
-    SecondFactor,
-    failure_keys,
-    reserve_attempt,
-    verify_or_dummy,
-)
+from openflow.services.auth import SecondFactor
 from openflow.services.login_challenge import SETUP_LIFETIME_MINUTES, TOKEN_BYTES
 from openflow.services.mfa import check_second_factor, record_enabled
+from openflow.services.step_up import PasswordCheck, prove_password
 
 # Enough for typing mistakes, far too few to guess a code.
 MAX_SETUP_FAILURES = 10
@@ -48,15 +41,6 @@ class Account:
     principal: Principal
     token_hash: bytes
     mfa_required: bool
-
-
-@dataclass(frozen=True)
-class PasswordCheck:
-    """A typed password with what limits guessing it."""
-
-    password: str
-    client_ip: str
-    limiter: LoginRateLimiter
 
 
 @dataclass(frozen=True)
@@ -109,7 +93,7 @@ async def start_enrollment(
 ) -> Enrollment | AppError:
     """Keep a new secret on this session until a code confirms it; nothing changes yet."""
     user_id = account.principal.user_id
-    username = await prove_password(session, account, check)
+    username = await prove_password(session, user_id, check)
     credential = await mfa_repository.lock_credential(session, user_id)
     # Replacing needs a code from the authenticator in use; turning on has none to ask for.
     if credential is not None:
@@ -180,7 +164,7 @@ async def create_recovery_codes(
     session: AsyncSession, account: Account, check: PasswordCheck, code: str, cipher: SecretCipher
 ) -> NewCodes | AppError:
     """Replace all recovery codes by ten new ones."""
-    await prove_password(session, account, check)
+    await prove_password(session, account.principal.user_id, check)
     proven = await prove_code(session, account, await lock_mfa(session, account), code, cipher)
     if isinstance(proven, AppError):
         return proven
@@ -196,7 +180,7 @@ async def turn_off(
     # Before anything is checked, so that the refusal costs neither an attempt nor a code.
     if account.mfa_required:
         raise AppError(error_catalog.AUTH_MFA_REQUIRED)
-    await prove_password(session, account, check)
+    await prove_password(session, account.principal.user_id, check)
     proven = await prove_code(session, account, await lock_mfa(session, account), code, cipher)
     if isinstance(proven, AppError):
         return proven
@@ -204,20 +188,6 @@ async def turn_off(
     await mfa_repository.delete_credential(session, account.principal.user_id)
     await record_change(session, account, "auth.mfa_disabled", proven)
     return await end_change(session, account, mfa_verified=False)
-
-
-async def prove_password(session: AsyncSession, account: Account, check: PasswordCheck) -> str:
-    """Check the user's password under the sign-in limits and return their username."""
-    profile = await users_repository.get_profile(session, account.principal.user_id)
-    # The same keys as at sign-in, so this page gives no extra guesses.
-    keys = failure_keys(profile.username, check.client_ip)
-    reserve_attempt(check.limiter, keys)
-    candidate = await users_repository.find_login_candidate(session, profile.username)
-    password_hash = None if candidate is None else candidate.password_hash
-    if not await run_in_threadpool(verify_or_dummy, password_hash, check.password):
-        raise AppError(error_catalog.AUTH_INVALID_CREDENTIALS)
-    check.limiter.reset(keys)
-    return profile.username
 
 
 async def prove_code(

@@ -8,7 +8,7 @@ import { renderWithProviders } from "../../test/renderWithProviders";
 import { useMe } from "./useMe";
 import { createQueryClient } from "../../lib/queryClient";
 import {
-    SecondFactorNeededError,
+    FurtherStepNeededError,
     SessionLostError,
     forgetSession,
     startSession,
@@ -219,8 +219,9 @@ describe("useSwitchUser", () => {
     it.each([
         ["mfa_code", { status: "mfa_code" }],
         ["mfa_setup", { status: "mfa_setup", secret: "S", qr_data_uri: "data:image/svg+xml;x" }],
+        ["new_password", { status: "new_password" }],
     ])(
-        "a %s answer rejects with a SessionLostError caused by SecondFactorNeededError",
+        "a %s answer rejects with a SessionLostError caused by FurtherStepNeededError",
         async (_name, body) => {
             scriptFetch(routes({ "POST /api/auth/login": [{ status: 200, body }] }));
             const outcome: { error?: unknown } = {};
@@ -236,7 +237,7 @@ describe("useSwitchUser", () => {
             await userEvent.setup().click(screen.getByRole("button", { name: "Switch" }));
             await waitFor(() => expect(outcome.error).toBeInstanceOf(SessionLostError));
             expect((outcome.error as SessionLostError).cause).toBeInstanceOf(
-                SecondFactorNeededError,
+                FurtherStepNeededError,
             );
         },
     );

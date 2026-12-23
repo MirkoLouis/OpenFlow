@@ -70,9 +70,22 @@ Staff sign in with a username; an email address is optional and only contact inf
 Accounts from before usernames existed keep signing in with their email address, which is now their username.
 Design: [ADR 0016](docs/decisions/0016-usernames.md).
 
+## Users
+
+The Users link in the header opens the list of everyone in your organization, with their roles, privileges and MFA state.
+With the preset roles, `owner` and `hr_admin` see it.
+
+- **Creating:** "Create user" asks for name, username and optionally an email address, then the roles, then your own password. Every other change on these pages asks for your password too.
+- **Limits:** you can assign only roles within your own permissions, and change only users who have nothing you lack. You cannot change your own roles, reset or deactivate yourself, and at least one active owner stays.
+- **Temporary password:** such as `mango-river-42`. It is shown once, so hand it over before you leave the page; the app sends no email. It is valid for 7 days.
+- **First sign-in:** the user signs in with it and chooses their own password of at least 8 characters, then sets up MFA if their role requires it. Until they have chosen, the temporary password keeps working.
+- **New temporary password:** "Edit" on the user, then "New temporary password". Use it for a forgotten, lost or expired one. It signs the user out everywhere; an authenticator stays.
+- **Leaving:** "Deactivate" on the same page signs the user out and blocks sign-in; "Reactivate" lets them sign in again with the password they had. Users are not deleted. Inactive users are listed when "Active only" is off.
+- Design: [ADR 0017](docs/decisions/0017-user-management.md).
+
 ## Multi-factor sign-in
 
-Users whose role can change access or export data sign in with a password and a 6-digit code from an authenticator app (any TOTP app).
+Users whose role can change access, export data or see the user list sign in with a password and a 6-digit code from an authenticator app (any TOTP app).
 With the preset roles these are `owner`, `hr_admin` and `recruiter`; a custom role counts as soon as it holds one of the permissions in `server/openflow/core/mfa_policy.py`.
 
 - **First sign-in:** after the password, the page shows a QR code to scan, asks for the first code and then shows ten recovery codes, once. Save them.

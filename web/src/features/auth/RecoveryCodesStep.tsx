@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { downloadTextFile } from "../../lib/downloadTextFile";
+import { useCopyText } from "../../lib/useCopyText";
 
 interface RecoveryCodesStepProps {
     codes: string[];
@@ -8,31 +9,16 @@ interface RecoveryCodesStepProps {
 
 const SECONDARY = "rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700";
 
-// Copy needs a secure context; on plain HTTP navigator.clipboard is undefined.
-function canCopy(): boolean {
-    return typeof navigator !== "undefined" && typeof navigator.clipboard?.writeText === "function";
-}
-
 // Shown once after setup: the recovery codes, to copy or download, then Continue.
 export function RecoveryCodesStep({ codes, onContinue }: RecoveryCodesStepProps) {
     const headingRef = useRef<HTMLHeadingElement>(null);
     const [saved, setSaved] = useState(false);
-    const [copyResult, setCopyResult] = useState<string | null>(null);
+    const clipboard = useCopyText("Could not copy. Select the codes and copy them.");
 
     // Tells screen reader users the step changed; idempotent under Strict Mode.
     useEffect(() => {
         headingRef.current?.focus();
     }, []);
-
-    // Copies all codes, one per line; a refusal is reported, never thrown.
-    const copy = async () => {
-        try {
-            await navigator.clipboard.writeText(codes.join("\n"));
-            setCopyResult("Copied");
-        } catch {
-            setCopyResult("Could not copy. Select the codes and copy them.");
-        }
-    };
 
     // Saves the codes as a plain text file; it holds no password or secret.
     const download = () => {
@@ -61,8 +47,13 @@ export function RecoveryCodesStep({ codes, onContinue }: RecoveryCodesStepProps)
                 ))}
             </ul>
             <div className="flex items-center gap-2">
-                {canCopy() && (
-                    <button type="button" onClick={() => void copy()} className={SECONDARY}>
+                {clipboard.available && (
+                    <button
+                        type="button"
+                        // All codes, one per line.
+                        onClick={() => void clipboard.copy(codes.join("\n"))}
+                        className={SECONDARY}
+                    >
                         Copy
                     </button>
                 )}
@@ -70,7 +61,7 @@ export function RecoveryCodesStep({ codes, onContinue }: RecoveryCodesStepProps)
                     Download
                 </button>
                 <span role="status" className="text-sm text-slate-700">
-                    {copyResult}
+                    {clipboard.result}
                 </span>
             </div>
             <label className="flex items-center gap-2 text-sm text-slate-700">

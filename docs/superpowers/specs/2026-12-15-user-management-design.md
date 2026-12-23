@@ -45,7 +45,7 @@ Users                          [Search]  [x] Active only      [Create user]
 ```
 
 "Show" opens the full list of privileges by area, each with its scope. The
-numbers are examples. "New" marks someone who has not signed in yet.
+numbers are examples. "New" marks someone who still has a temporary password.
 
 ```
 1 Account              2 Setup                        3 Confirm
@@ -54,8 +54,8 @@ numbers are examples. "New" marks someone who has not signed in yet.
 │ Username          │  │ [ ] HR Admin              │  │ Recruiter            │
 │ Email (optional)  │  │ [x] Recruiter             │  │ Can export data      │
 │                   │  │ [ ] Evaluator …           │  │ MFA: required        │
-│                   │  │ MFA                       │  │ Your password  [   ] │
-│                   │  │ (•) Follow the roles      │  │ Your code      [   ] │
+│                   │  │ MFA                       │  │                      │
+│                   │  │ (•) Follow the roles      │  │ Your password  [   ] │
 │                   │  │     (now: required)       │  │                      │
 │                   │  │ ( ) Required              │  │ [Back] [Create user] │
 │                   │  │ ( ) Not required          │  │                      │
@@ -109,9 +109,11 @@ temporary password, Reset MFA, and Deactivate (or Reactivate).
   has to.
 - **The last active Owner stays.** The check locks the organization's row, so
   two admins cannot remove the last two at the same moment.
-- Creating, changing roles or the MFA setting, a new temporary password, and
-  resetting MFA ask for the admin's own password, and a code if they have an
-  authenticator (step-up authentication, as on the account page).
+- **Every change to a user asks for the admin's own password** (step-up
+  authentication), under the same limits as the sign-in. It does not ask for
+  a code (owner's decision, 2026-12-16): a code works only once and a new one
+  takes up to 30 seconds, which makes adding several users slow. The account
+  page still asks for both.
 
 ### MFA per user
 - **Follow the roles** (default): required while the user holds a permission
@@ -148,6 +150,8 @@ Every change is audited with who did it, to whom, and the roles or setting
 before and after.
 
 **Accepted risks**
+- Someone with an admin's open session and their password can change users
+  without the admin's phone. The session itself was opened with a code.
 - "Privileged roles require MFA" becomes a default that an admin can switch
   off per user. Where they do, a stolen password is enough.
 - An admin with `role.manage` can reset MFA and give a new password, and so

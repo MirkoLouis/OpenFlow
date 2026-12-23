@@ -37,11 +37,11 @@ export class SessionLostError extends Error {
     }
 }
 
-// The account asks for a second factor, which a switch cannot give.
-export class SecondFactorNeededError extends Error {
+// The account asks for a further step (a second factor or a new password), which a switch cannot do.
+export class FurtherStepNeededError extends Error {
     constructor() {
-        super("This account needs an authenticator code to sign in.");
-        this.name = "SecondFactorNeededError";
+        super("This account needs another step to sign in.");
+        this.name = "FurtherStepNeededError";
     }
 }
 
@@ -52,7 +52,7 @@ async function signInAndPrepare(
 ): Promise<Me> {
     try {
         const result = await login(credentials.username, credentials.password);
-        if (result.status !== "signed_in") throw new SecondFactorNeededError();
+        if (result.status !== "signed_in") throw new FurtherStepNeededError();
         await runPrepare(prepare);
         return result.me;
     } catch (error) {
@@ -71,6 +71,14 @@ async function runPrepare(prepare?: () => Promise<void>): Promise<void> {
     }
 }
 
+// Switches between their logout and the new session; there is one cookie for the whole page.
+let switchesRunning = 0;
+
+// Whether a user switch is under way, during which refused requests are expected.
+export function isSwitchingUser(): boolean {
+    return switchesRunning > 0;
+}
+
 // Returns a function that signs in as another user and lands on target.
 export function useSwitchUser() {
     const navigate = useNavigate();
@@ -81,9 +89,14 @@ export function useSwitchUser() {
         target: string,
         prepare?: () => Promise<void>,
     ): Promise<void> => {
-        await logout();
-        const me = await signInAndPrepare(credentials, prepare);
-        startSession(queryClient, me);
+        switchesRunning += 1;
+        try {
+            await logout();
+            const me = await signInAndPrepare(credentials, prepare);
+            startSession(queryClient, me);
+        } finally {
+            switchesRunning -= 1;
+        }
         await navigate(target, { replace: true });
     };
 }

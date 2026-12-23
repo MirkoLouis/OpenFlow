@@ -21,7 +21,7 @@ async def active_principals(session: AsyncSession, org_id: UUID) -> tuple[Princi
 
     Never cached: access revoked by another process must apply to the next lookup.
     """
-    rows = await roles_repository.list_active_user_access(session, org_id)
+    rows = await roles_repository.list_user_access(session, org_id, active_only=True)
     return tuple(
         Principal(row.user_id, org_id, frozenset(row.role_keys), combine_grants(row.grants))
         for row in rows

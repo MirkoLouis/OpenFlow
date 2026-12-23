@@ -32,7 +32,12 @@ export async function fetchMe(): Promise<Me | null> {
 // The QR source must be an image data URI, so server text can never become anything else in an <img>.
 export const qrDataUriSchema = z.string().regex(/^data:image\/(svg\+xml|png)[;,]/);
 
-// Mirrors server SignedInResponse, MfaCodeResponse and MfaSetupResponse.
+// Mirrors server PASSWORD_MIN_LENGTH (server/openflow/core/security.py).
+export const PASSWORD_MIN_LENGTH = 8;
+// Mirrors server NewPasswordRequest's max_length (server/openflow/schemas/auth.py).
+export const PASSWORD_MAX_LENGTH = 1024;
+
+// Mirrors server SignedInResponse, MfaCodeResponse, MfaSetupResponse and NewPasswordResponse.
 const signInResultSchema = z.discriminatedUnion("status", [
     z.object({ status: z.literal("signed_in"), me: meSchema }),
     z.object({ status: z.literal("mfa_code") }),
@@ -41,12 +46,14 @@ const signInResultSchema = z.discriminatedUnion("status", [
         secret: z.string(),
         qr_data_uri: qrDataUriSchema,
     }),
+    z.object({ status: z.literal("new_password") }),
 ]);
 
 export type SignInResult =
     | { status: "signed_in"; me: Me }
     | { status: "mfa_code" }
-    | { status: "mfa_setup"; secret: string; qr_data_uri: string };
+    | { status: "mfa_setup"; secret: string; qr_data_uri: string }
+    | { status: "new_password" };
 
 const setupResultSchema = z.object({ me: meSchema, recovery_codes: z.array(z.string()) });
 
@@ -60,6 +67,14 @@ export function parseWith<T>(schema: z.ZodType<T>, payload: unknown): T {
 // Logs in with username and password: a session, or the second step the account needs.
 export async function login(username: string, password: string): Promise<SignInResult> {
     const payload = await apiClient.post<unknown>("/api/auth/login", { username, password });
+    return parseWith(signInResultSchema, payload);
+}
+
+// Replaces the temporary password of the pending sign-in; answers like login.
+export async function chooseNewPassword(password: string): Promise<SignInResult> {
+    const payload = await apiClient.post<unknown>("/api/auth/new-password", {
+        new_password: password,
+    });
     return parseWith(signInResultSchema, payload);
 }
 

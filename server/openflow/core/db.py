@@ -17,10 +17,11 @@ from sqlalchemy.ext.asyncio import (
 
 def engine_for(url: str, pool_size: int | None = None) -> AsyncEngine:
     """Create an async engine for the URL (connects lazily); pool_size overrides the default 5."""
+    # hide_parameters: a logged database error must not carry addresses or password hashes.
     # Without an explicit size the SQLAlchemy default pool applies.
     if pool_size is None:
-        return create_async_engine(url, pool_pre_ping=True)
-    return create_async_engine(url, pool_pre_ping=True, pool_size=pool_size)
+        return create_async_engine(url, pool_pre_ping=True, hide_parameters=True)
+    return create_async_engine(url, pool_pre_ping=True, pool_size=pool_size, hide_parameters=True)
 
 
 def session_factory_for(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

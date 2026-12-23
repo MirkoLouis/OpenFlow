@@ -1,8 +1,6 @@
 """Usernames: their format, uniqueness and where existing users get theirs from."""
 
-import importlib.util
 import uuid
-from types import ModuleType
 
 import pytest
 from sqlalchemy import text
@@ -14,19 +12,7 @@ from openflow.repositories import users as users_repository
 from openflow.services import orgs as orgs_service
 from openflow.services.orgs import create_org
 from openflow.services.usernames import normalize_username
-from tests.conftest import SERVER_DIR, SeededUser, seed_org
-
-MIGRATION_PATH = SERVER_DIR / "alembic" / "versions" / "0009_usernames.py"
-
-
-def load_migration() -> ModuleType:
-    """Import the migration module by file path (its name is not a valid identifier)."""
-    spec = importlib.util.spec_from_file_location("migration_0009", MIGRATION_PATH)
-    # Fail closed: a missing migration file must not pass silently.
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from tests.conftest import SeededUser, load_migration, seed_org
 
 
 @pytest.mark.parametrize("name", ["ada", "ben.reyes", "A_b-1", "ada@x.test", "a" * 64])
@@ -85,7 +71,7 @@ async def test_backfill_uses_the_email(
             )
         # No organization is selected, as in a real migration.
         await connection.execute(text("SELECT set_config('app.org_id', '', true)"))
-        for statement in load_migration().BACKFILL_USERNAMES:
+        for statement in load_migration("0009_usernames.py").BACKFILL_USERNAMES:
             await connection.execute(text(statement))
         forced = await connection.scalar(
             text("SELECT relforcerowsecurity FROM pg_class WHERE oid = 'users'::regclass")

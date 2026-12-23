@@ -19,6 +19,7 @@ from openflow.api.routers import (
     notifications,
     pipelines,
     roles,
+    users,
 )
 from openflow.core.config import Settings, get_settings
 from openflow.core.csrf import OriginCheckMiddleware
@@ -61,6 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.router, prefix="/api")
     app.include_router(mfa.router, prefix="/api")
     app.include_router(roles.router, prefix="/api")
+    app.include_router(users.router, prefix="/api")
     app.include_router(jobs.router, prefix="/api")
     app.include_router(jobs_queue.router, prefix="/api")
     app.include_router(candidates.router, prefix="/api")

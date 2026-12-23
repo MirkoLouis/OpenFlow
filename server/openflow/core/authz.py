@@ -57,6 +57,14 @@ def combine_grants(rows: list[tuple[str, str]]) -> dict[str, Scope]:
     return grants
 
 
+def covers(holder: Mapping[str, Scope], grants: Mapping[str, Scope]) -> bool:
+    """Whether the holder has every one of the grants, at the same or a wider scope."""
+    return all(
+        key in holder and SCOPE_RANK[holder[key]] >= SCOPE_RANK[scope]
+        for key, scope in grants.items()
+    )
+
+
 def not_authenticated() -> AppError:
     """The single 401 used for every authentication failure (no detail leaks)."""
     return AppError(error_catalog.AUTH_NOT_AUTHENTICATED)

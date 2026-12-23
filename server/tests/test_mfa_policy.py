@@ -25,3 +25,8 @@ def test_unlisted_grants_do_not_count() -> None:
     """Ordinary permissions never require it, nor does an empty set."""
     assert grants_require_mfa({"job.view": "all"}) is False
     assert grants_require_mfa({}) is False
+
+
+def test_the_user_list_requires_mfa() -> None:
+    """It shows who has no MFA and the contact addresses."""
+    assert grants_require_mfa({"user.view": "all"}) is True

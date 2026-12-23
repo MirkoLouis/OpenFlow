@@ -55,7 +55,7 @@ management page, email alerts about MFA changes.
 The requirement follows permissions and never role names, so it also holds
 for roles that buyers create later. Holding any of these makes it required:
 
-`user.invite`, `user.deactivate`, `role.manage`, `org.settings`,
+`user.view`, `user.invite`, `user.deactivate`, `role.manage`, `org.settings`,
 `integration.manage`, `backup.run`, `data_retention.manage`,
 `candidate.export`, `report.export`
 

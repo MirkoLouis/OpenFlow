@@ -80,7 +80,7 @@ Roles are buyer-defined: a name plus a checklist of permissions. The install shi
 | Documents | `document.view` · `document.upload` · `document.generate` · `document.delete` · `document_template.manage` |
 | Process setup | `pipeline.view` · `pipeline.edit_draft` · `pipeline.publish` · `pipeline.migrate_jobs` · template.manage · `form.manage` · `custom_field.manage` |
 | Reports | `report.view` · `report.export` |
-| Administration | `user.invite` · `user.deactivate` · `role.manage` · `org.settings` · `integration.manage` · `audit_log.view` · `backup.run` · `data_retention.manage` |
+| Administration | `user.view` · `user.invite` · `user.deactivate` · `role.manage` · `org.settings` · `integration.manage` · `audit_log.view` · `backup.run` · `data_retention.manage` |
 
 `evaluation.view_others` is worth separating out. Withholding it from interviewers until they submit their own scorecard prevents anchoring on colleagues' scores, which is a standard structured-interview practice.
 **Preset roles** (cloneable; only Owner is locked):
@@ -90,7 +90,7 @@ Roles are buyer-defined: a name plus a checklist of permissions. The install shi
 | Recruiter | Jobs, candidates, applications, messages, documents, reports | All or Assigned jobs |
 | Hiring manager | View + move + evaluate, approve offers | Assigned jobs |
 | Evaluator / Interviewer | View candidate (no sensitive fields), submit own evaluation | Assigned jobs, Own |
-| Viewer / Auditor | Read-only on everything incl. audit log, nothing else | All |
+| Viewer / Auditor | Read-only on everything incl. audit log, except the user list and background jobs; nothing else | All |
 
 A DepEd install would clone these into RSP's three roles (Superadmin, Admin, Evaluator), plus others it needs, such as School Head.
 **Role editor UX.** Permissions are grouped by area, with a select-all checkbox per group, a scope dropdown per row, and a search box. Dependencies are ticked automatically: ticking `application.move` also ticks `application.view`. A **Preview as this role** button shows what the role can see. Each change shows how many users it affects before saving.
