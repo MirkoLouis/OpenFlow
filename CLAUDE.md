@@ -40,6 +40,7 @@ All tooling runs inside the Nix dev shell: prefix with `nix develop -c`.
 - A new permission that changes access, exports data or is as sensitive goes into `MFA_REQUIRED_PERMISSIONS` (`core/mfa_policy.py`).
 - `get_session` rolls back when a route raises. A route that must keep what it wrote although it answers with an error (wrong-code count) returns `respond(request.scope, error)` instead.
 - Validation errors carry only `loc` and `type`, never the submitted value.
+- When a change ends or alters access, test the affected user's open page too, both idle and on the next click.
 - Compose services get explicit `environment:` lists (`${VAR:?}`), never a shared `env_file` carrying other services' secrets.
 
 ## Conventions
