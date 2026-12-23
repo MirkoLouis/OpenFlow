@@ -24,11 +24,15 @@ const STEPS = ["Account", "Roles", "Confirm"] as const;
 
 type Step = (typeof STEPS)[number];
 
-// What the page shows. The temporary password is here and nowhere else.
+// What the form shows.
 type View =
-    | { kind: "step"; step: Step; error: FormError | null }
-    | { kind: "message"; text: string }
-    | { kind: "done"; username: string; password: string };
+    { kind: "step"; step: Step; error: FormError | null } | { kind: "message"; text: string };
+
+// A new user's temporary password, in component state and nowhere else.
+interface Issued {
+    username: string;
+    password: string;
+}
 
 // A step, with the error that led there if there is one.
 const atStep = (step: Step, error: FormError | null = null): View => ({
@@ -129,8 +133,13 @@ function Summary({ values, options }: SummaryProps) {
     );
 }
 
-// The three steps of a new user, then the temporary password.
-function CreateUser({ options }: { options: UserFormOptions }) {
+interface CreateUserProps {
+    options: UserFormOptions;
+    onCreated: (issued: Issued) => void;
+}
+
+// The three steps of a new user.
+function CreateUser({ options, onCreated }: CreateUserProps) {
     const queryClient = useQueryClient();
     const [values, setValues] = useState(EMPTY_FORM);
     const [view, setView] = useState<View>(atStep("Account"));
@@ -142,15 +151,11 @@ function CreateUser({ options }: { options: UserFormOptions }) {
         setView(error ? atStep(current, error) : atStep(following));
     };
 
-    // Creates the user once; the password shown next is kept in this component only.
+    // Creates the user once; the page shows the password from here on.
     const create = async (adminPassword: string) => {
         const created = await createUser(profileFromForm(values), adminPassword);
         refreshUsers(queryClient);
-        setView({
-            kind: "done",
-            username: created.user.username,
-            password: created.temporary_password,
-        });
+        onCreated({ username: created.user.username, password: created.temporary_password });
     };
 
     // Leads to where the failure can be put right.
@@ -163,21 +168,15 @@ function CreateUser({ options }: { options: UserFormOptions }) {
             }
             return setView(atStep(step, failure.error));
         }
-        // Creating cannot be refused because the user changed meanwhile.
-        if (failure.kind === "changed") return;
         refreshUsers(queryClient, failure.kind === "refused");
-        setView({ kind: "message", text: failure.message });
+        // Creating has no user that could have changed; the form must not stay locked anyway.
+        const text =
+            failure.kind === "changed"
+                ? "Something went wrong. Check the users list before you try again."
+                : failure.message;
+        setView({ kind: "message", text });
     };
 
-    if (view.kind === "done") {
-        return (
-            <TemporaryPassword username={view.username} password={view.password}>
-                <Link to="/users" className="inline-block underline">
-                    Done
-                </Link>
-            </TemporaryPassword>
-        );
-    }
     if (view.kind === "message") {
         return (
             <div ref={focusRef} className="max-w-sm space-y-4">
@@ -265,8 +264,10 @@ function CreateUser({ options }: { options: UserFormOptions }) {
     );
 }
 
-// Create user: nothing is requested for someone who may not.
-export function CreateUserPage() {
+// The temporary password once there is one, else the form for someone who may create users.
+// Nothing is requested for someone who may not.
+function CreateUserGate() {
+    const [issued, setIssued] = useState<Issued | null>(null);
     const meQuery = useMe();
     const permissions = meQuery.data?.permissions;
     const canCreate = Boolean(permissions?.["user.invite"]);
@@ -276,10 +277,26 @@ export function CreateUserPage() {
         enabled: canCreate,
     });
 
+    // Above every gate: nothing loaded in the background takes the password away.
+    if (issued) {
+        return (
+            <TemporaryPassword username={issued.username} password={issued.password}>
+                <Link to="/users" className="inline-block underline">
+                    Done
+                </Link>
+            </TemporaryPassword>
+        );
+    }
     if (!permissions) return <QueryStatus query={meQuery} what="your account" />;
     if (!canCreate) {
         return <p className="text-slate-500">You do not have permission to create users.</p>;
     }
     if (!options.data) return <QueryStatus query={options} what="roles and permissions" />;
-    return <CreateUser options={options.data} />;
+    return <CreateUser options={options.data} onCreated={setIssued} />;
+}
+
+// Create user: keyed by who is signed in, so another person never sees what this one was shown.
+export function CreateUserPage() {
+    const meQuery = useMe();
+    return <CreateUserGate key={meQuery.data?.user.id} />;
 }

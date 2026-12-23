@@ -38,11 +38,10 @@ interface Notice {
     text: string;
 }
 
-// What the page shows. The temporary password is here and nowhere else.
+// What the page shows below its status line.
 type View =
     | { kind: "form"; error: FormError | null; notice: Notice | null }
-    | { kind: "confirm"; action: Action }
-    | { kind: "password"; password: string };
+    | { kind: "confirm"; action: Action };
 
 // The form, with what went wrong or what happened.
 const formView = (error: FormError | null = null, notice: Notice | null = null): View => ({
@@ -58,6 +57,14 @@ const openForm = (user: ManagedUser) => ({
     values: formFromUser(user),
     openedRoles: user.role_keys,
 });
+
+type FormState = ReturnType<typeof openForm>;
+
+// A new temporary password, in component state and nowhere else.
+interface Issued {
+    username: string;
+    password: string;
+}
 
 // Title and consequence of each change, shown where the password is asked.
 const ACTIONS: Record<Action, { title: (username: string) => string; explanation?: string }> = {
@@ -77,6 +84,7 @@ const ACTIONS: Record<Action, { title: (username: string) => string; explanation
 };
 
 const SECONDARY = "rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700";
+const NOTICE = "rounded bg-amber-50 p-2 text-sm text-amber-900";
 
 interface UserFormProps {
     user: ManagedUser;
@@ -119,13 +127,14 @@ function UserForm(props: UserFormProps) {
                 userName={values.displayName}
             />
             {blocked && (
-                <p className="text-sm text-amber-900">
+                <p id="user-save-blocked" className="text-sm text-amber-900">
                     You cannot save: this user has a role you cannot assign.
                 </p>
             )}
             <button
                 type="submit"
                 disabled={blocked}
+                aria-describedby={blocked ? "user-save-blocked" : undefined}
                 className="rounded bg-slate-900 px-3 py-2 text-white disabled:opacity-60"
             >
                 Save changes
@@ -166,13 +175,17 @@ interface EditUserProps {
     // Null for a caller without role.manage, who gets no form.
     options: UserFormOptions | null;
     canDeactivate: boolean;
+    // What was typed before a temporary password took the form's place, or null.
+    keptForm: FormState | null;
+    // A new temporary password, and the form as it is now.
+    onIssued: (issued: Issued, form: FormState) => void;
 }
 
 // The form and the actions for one user.
-function EditUser({ user, options, canDeactivate }: EditUserProps) {
+function EditUser({ user, options, canDeactivate, keptForm, onIssued }: EditUserProps) {
     const queryClient = useQueryClient();
     // Filled once: a later reload of the list must not overwrite what is being typed.
-    const [form, setForm] = useState(() => openForm(user));
+    const [form, setForm] = useState(() => keptForm ?? openForm(user));
     const [view, setView] = useState<View>(formView());
     const focusRef = useStepFocus(view);
     const canManage = options !== null;
@@ -188,7 +201,7 @@ function EditUser({ user, options, canDeactivate }: EditUserProps) {
         if (action === "new-password") {
             const temporary = await giveTemporaryPassword(user.id, password);
             refreshUsers(queryClient);
-            return setView({ kind: "password", password: temporary });
+            return onIssued({ username: user.username, password: temporary }, form);
         }
         if (action === "save") {
             const profile = profileFromForm(form.values);
@@ -240,84 +253,89 @@ function EditUser({ user, options, canDeactivate }: EditUserProps) {
         setView(alertView(failure.message));
     };
 
-    if (view.kind === "password") {
-        return (
-            <TemporaryPassword username={user.username} password={view.password}>
-                <button type="button" onClick={() => setView(formView())} className={SECONDARY}>
-                    Done
-                </button>
-            </TemporaryPassword>
-        );
-    }
-    if (view.kind === "confirm") {
-        const { action } = view;
-        return (
-            <UserStepUp
-                title={ACTIONS[action].title(user.username)}
-                explanation={ACTIONS[action].explanation}
-                onCancel={() => setView(formView())}
-                onSubmit={(password) => perform(action, password)}
-                onFailure={(failure) => handleFailure(action, failure)}
-                onSessionChanged={() => setView(alertView("Your session changed. Try again."))}
-            />
-        );
-    }
+    // The password form of the change being confirmed.
+    const stepUp = (action: Action) => (
+        <UserStepUp
+            title={ACTIONS[action].title(user.username)}
+            explanation={ACTIONS[action].explanation}
+            onCancel={() => setView(formView())}
+            onSubmit={(password) => perform(action, password)}
+            onFailure={(failure) => handleFailure(action, failure)}
+            onSessionChanged={() => setView(alertView("Your session changed. Try again."))}
+        />
+    );
 
-    // Why nothing can be changed here, or null.
-    const refusal = user.is_self
-        ? !canManage && "Someone else has to change your account."
-        : !user.can_manage &&
-          "This user has privileges that you do not have, so you cannot change them.";
+    // The heading, what went wrong, the form and the actions.
+    const overview = ({ error, notice }: Extract<View, { kind: "form" }>) => {
+        // Why nothing can be changed here, or null.
+        const refusal = user.is_self
+            ? !canManage && "Someone else has to change your account."
+            : !user.can_manage &&
+              "This user has privileges that you do not have, so you cannot change them.";
+        return (
+            <div ref={focusRef} className="space-y-4">
+                <Link to="/users" className="text-sm underline">
+                    All users
+                </Link>
+                <h1 tabIndex={-1} className="text-xl font-semibold text-slate-900 outline-none">
+                    Edit {user.username}
+                </h1>
+                {notice?.role === "alert" && (
+                    <p role="alert" className={NOTICE}>
+                        {notice.text}
+                    </p>
+                )}
+                {!user.is_active && <p className="text-sm text-slate-500">Inactive</p>}
+                {refusal ? (
+                    <p className="text-slate-500">{refusal}</p>
+                ) : (
+                    <>
+                        {options ? (
+                            <UserForm
+                                user={user}
+                                options={options}
+                                values={form.values}
+                                openedRoles={form.openedRoles}
+                                error={error}
+                                onChange={(values) => setForm({ ...form, values })}
+                                onSave={save}
+                            />
+                        ) : (
+                            <p className="text-slate-700">{user.display_name}</p>
+                        )}
+                        {!user.is_self && (
+                            <ActionButtons
+                                user={user}
+                                canManage={canManage}
+                                canDeactivate={canDeactivate}
+                                onAction={(action) => setView({ kind: "confirm", action })}
+                            />
+                        )}
+                    </>
+                )}
+            </div>
+        );
+    };
+
+    const done = view.kind === "form" && view.notice?.role === "status" ? view.notice.text : null;
     return (
-        <div ref={focusRef} className="max-w-xl space-y-4">
-            <Link to="/users" className="text-sm underline">
-                All users
-            </Link>
-            <h1 tabIndex={-1} className="text-xl font-semibold text-slate-900 outline-none">
-                Edit {user.username}
-            </h1>
-            {view.notice && (
-                <p
-                    role={view.notice.role}
-                    className="rounded bg-amber-50 p-2 text-sm text-amber-900"
-                >
-                    {view.notice.text}
-                </p>
-            )}
-            {!user.is_active && <p className="text-sm text-slate-500">Inactive</p>}
-            {refusal ? (
-                <p className="text-slate-500">{refusal}</p>
-            ) : (
-                <>
-                    {options ? (
-                        <UserForm
-                            user={user}
-                            options={options}
-                            values={form.values}
-                            openedRoles={form.openedRoles}
-                            error={view.error}
-                            onChange={(values) => setForm({ ...form, values })}
-                            onSave={save}
-                        />
-                    ) : (
-                        <p className="text-slate-700">{user.display_name}</p>
-                    )}
-                    {!user.is_self && (
-                        <ActionButtons
-                            user={user}
-                            canManage={canManage}
-                            canDeactivate={canDeactivate}
-                            onAction={(action) => setView({ kind: "confirm", action })}
-                        />
-                    )}
-                </>
-            )}
+        <div className="max-w-xl space-y-4">
+            {/* Stays mounted, so that screen readers announce the words put into it. */}
+            <p role="status" className={done ? NOTICE : "sr-only"}>
+                {done}
+            </p>
+            {view.kind === "confirm" ? stepUp(view.action) : overview(view)}
         </div>
     );
 }
 
-// Loads what one user's page needs; nothing is requested for someone who may change nobody.
-function EditUserLoader({ userId }: { userId: string }) {
+// The temporary password once there is one, else what one user's page needs. Nothing is
+// requested for someone who may change nobody.
+function EditUserGate({ userId }: { userId: string }) {
+    const [issued, setIssued] = useState<Issued | null>(null);
+    const [keptForm, setKeptForm] = useState<FormState | null>(null);
+    // Set by the first load that works; a later one that fails leaves the form open.
+    const [opened, setOpened] = useState(false);
     const meQuery = useMe();
     const permissions = meQuery.data?.permissions;
     const canView = Boolean(permissions?.["user.view"]);
@@ -336,7 +354,18 @@ function EditUserLoader({ userId }: { userId: string }) {
         queryFn: fetchFormOptions,
         enabled: enabled && canManage,
     });
+    if (!opened && users.isFetchedAfterMount && users.isSuccess) setOpened(true);
 
+    // Above every gate: nothing loaded in the background takes the password away.
+    if (issued) {
+        return (
+            <TemporaryPassword username={issued.username} password={issued.password}>
+                <button type="button" onClick={() => setIssued(null)} className={SECONDARY}>
+                    Done
+                </button>
+            </TemporaryPassword>
+        );
+    }
     if (!permissions) return <QueryStatus query={meQuery} what="your account" />;
     if (!canView) {
         return <p className="text-slate-500">You do not have permission to view users.</p>;
@@ -344,7 +373,8 @@ function EditUserLoader({ userId }: { userId: string }) {
     if (!enabled) {
         return <p className="text-slate-500">You do not have permission to change users.</p>;
     }
-    if (!users.data || !users.isFetchedAfterMount) {
+    // A failed load at opening offers Retry rather than a form filled with old data.
+    if (!opened || !users.data) {
         const loading = users.isPending || !users.isFetchedAfterMount;
         return <QueryStatus query={{ ...users, isPending: loading }} what="users" />;
     }
@@ -358,12 +388,19 @@ function EditUserLoader({ userId }: { userId: string }) {
             user={user}
             options={canManage ? (options.data ?? null) : null}
             canDeactivate={canDeactivate}
+            keptForm={keptForm}
+            onIssued={(password, form) => {
+                setKeptForm(form);
+                setIssued(password);
+            }}
         />
     );
 }
 
-// Edit user: keyed by the id, so nothing typed or shown for one user carries over to another.
+// Edit user: keyed by who is signed in and whose page it is, so nothing typed or shown for
+// one carries over to another.
 export function EditUserPage() {
     const { userId = "" } = useParams();
-    return <EditUserLoader key={userId} userId={userId} />;
+    const meQuery = useMe();
+    return <EditUserGate key={`${meQuery.data?.user.id}/${userId}`} userId={userId} />;
 }

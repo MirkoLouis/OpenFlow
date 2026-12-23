@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { count, errorReply, type Reply } from "../../test/stubApi";
+import { ME_QUERY_KEY } from "../auth/authApi";
 import {
     ADMIN_PASSWORD,
     CREATE,
@@ -9,16 +10,20 @@ import {
     OPTIONS,
     TEMPORARY_PASSWORD,
     USERS,
-    ben,
+    ALL_PERMISSIONS,
     confirmWith,
     deferredReply,
+    formOptions,
     listedUser,
     meBody,
     networkFailure,
     ok,
     openApp,
+    reload,
+    switchUser,
     type Routes,
 } from "./userTestKit";
+import { FORM_OPTIONS_KEY } from "./usersApi";
 
 const CREATED = ok(
     {
@@ -377,15 +382,61 @@ describe("CreateUserPage temporary password", () => {
         await waitFor(() => expect(count(app.log, USERS)).toBe(2));
     });
 
-    it("still shows the password when the list cannot be loaded again", async () => {
-        const app = openApp("/users", undefined, {
-            [CREATE]: [CREATED],
-            [USERS]: [ok([ben]), errorReply(500, "internal.unexpected")],
+    it("says when it could not be copied", async () => {
+        const { user } = await openCreate();
+        const writeText = vi.fn(async () => Promise.reject(new Error("denied")));
+        Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: { writeText },
         });
-        await app.user.click(await screen.findByRole("link", { name: "Create user" }));
-        await screen.findByRole("heading", { name: "Account" });
-        await createUser(app.user);
-        expect(await screen.findByText(TEMPORARY_PASSWORD)).toBeInTheDocument();
-        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+        await createUser(user);
+        await user.click(await screen.findByRole("button", { name: "Copy" }));
+        expect(
+            await screen.findByText("Could not copy. Select the password and copy it."),
+        ).toBeInTheDocument();
+        expect(screen.getByText(TEMPORARY_PASSWORD)).toBeInTheDocument();
+    });
+
+    it("stays when the permission to create is gone, and when the form changed", async () => {
+        const allowed = ["user.view", "user.invite"];
+        const { queryClient, log } = await created({
+            [ME]: [ok(meBody(allowed)), ok(meBody(["user.view"]))],
+            [OPTIONS]: [ok(formOptions), errorReply(403, "authz.missing_permission")],
+        });
+        await reload(queryClient, FORM_OPTIONS_KEY);
+        // Last: without the permission the page does not ask for the options again.
+        await reload(queryClient, ME_QUERY_KEY);
+        expect(count(log, OPTIONS)).toBe(2);
+        expect(count(log, ME)).toBe(2);
+        expect(screen.getByText(TEMPORARY_PASSWORD)).toBeInTheDocument();
+    });
+
+    it("is removed when the session has ended", async () => {
+        const { queryClient, router } = await created({
+            [ME]: [ok(meBody(ALL_PERMISSIONS)), errorReply(401, "auth.not_authenticated")],
+        });
+        await reload(queryClient, ME_QUERY_KEY);
+        await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+        expect(screen.queryByText(TEMPORARY_PASSWORD)).not.toBeInTheDocument();
+    });
+
+    it("is removed when another user signs in", async () => {
+        const { queryClient } = await created();
+        await switchUser(queryClient);
+        await waitFor(() => expect(screen.queryByText(TEMPORARY_PASSWORD)).not.toBeInTheDocument());
+    });
+});
+
+describe("CreateUserPage outcomes that leave the form", () => {
+    it.each([
+        ["user.changed", 409, "Something went wrong. Check the users list before you try again."],
+        ["auth.not_authenticated", 401, "Your session changed. Try again."],
+    ])("shows a message for %s instead of staying locked", async (code, status, message) => {
+        const { user } = await openCreate([errorReply(status, code)]);
+        await createUser(user);
+        expect(await screen.findByRole("alert")).toHaveTextContent(message);
+        expect(screen.queryByRole("button", { name: "Checking..." })).not.toBeInTheDocument();
+        await user.click(screen.getByRole("button", { name: "Back to the form" }));
+        expect(screen.getByLabelText("Password")).toHaveValue("");
     });
 });

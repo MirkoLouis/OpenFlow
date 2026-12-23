@@ -1,7 +1,9 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { count, errorReply, type Reply } from "../../test/stubApi";
+import { ME_QUERY_KEY } from "../auth/authApi";
 import {
     ADMIN_PASSWORD,
     ALL_PERMISSIONS,
@@ -12,14 +14,17 @@ import {
     ada,
     ben,
     confirmWith,
+    formOptions,
     listedUser,
     meBody,
     networkFailure,
     ok,
     openApp,
+    reload,
+    switchUser,
     type Routes,
 } from "./userTestKit";
-import { USERS_KEY } from "./usersApi";
+import { FORM_OPTIONS_KEY, USERS_KEY } from "./usersApi";
 
 const SAVE = "PUT /api/users/u-ben";
 const NEW_PASSWORD = "POST /api/users/u-ben/temporary-password";
@@ -39,6 +44,10 @@ async function openBen(routes: Routes = {}, permissions = ALL_PERMISSIONS) {
     await screen.findByRole("heading", { name: "Edit ben.reyes" });
     return app;
 }
+
+// Waits until loading the list again has failed.
+const listFailed = (queryClient: QueryClient) =>
+    waitFor(() => expect(queryClient.getQueryState(USERS_KEY)?.status).toBe("error"));
 
 // Replaces the content of a field.
 async function retype(user: User, label: string, text: string) {
@@ -144,14 +153,15 @@ describe("EditUserPage own account", () => {
     });
 
     it("shows one's own save as done when the session cannot be loaded again", async () => {
-        const { user } = openApp("/users/u-ada", ALL_PERMISSIONS, {
+        const { user, queryClient } = openApp("/users/u-ada", ALL_PERMISSIONS, {
             [ME]: [ok(meBody(ALL_PERMISSIONS)), errorReply(500, "internal.unexpected")],
             "PUT /api/users/u-ada": [ok(ada)],
         });
         await screen.findByLabelText("Name");
         await save(user);
-        expect(await screen.findByText("Changes saved.")).toBeInTheDocument();
-        await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+        await waitFor(() => expect(queryClient.getQueryState(ME_QUERY_KEY)?.status).toBe("error"));
+        expect(screen.getByText("Changes saved.")).toBeInTheDocument();
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
         expect(screen.getByLabelText("Name")).toBeInTheDocument();
     });
 
@@ -172,8 +182,11 @@ describe("EditUserPage saving", () => {
         await retype(user, "Name", " Benjamin ");
         await user.clear(screen.getByLabelText("Email (optional)"));
         await user.click(screen.getByRole("checkbox", { name: "Evaluator" }));
+        // The element a screen reader already watches is the one that gets the words.
+        const status = screen.getByRole("status");
         await save(user);
-        expect(await screen.findByRole("status")).toHaveTextContent("Changes saved.");
+        await waitFor(() => expect(status).toHaveTextContent("Changes saved."));
+        expect(status).toBeInTheDocument();
         expect(bodies(log, SAVE)).toEqual([
             {
                 username: "ben.reyes",
@@ -279,10 +292,24 @@ describe("EditUserPage saving", () => {
         expect(owner).toBeChecked();
         expect(owner).toBeDisabled();
         expect(owner).toHaveAccessibleDescription("Has privileges you do not have.");
-        expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-        expect(
-            screen.getByText("You cannot save: this user has a role you cannot assign."),
-        ).toBeInTheDocument();
+        const button = screen.getByRole("button", { name: "Save changes" });
+        expect(button).toBeDisabled();
+        expect(button).toHaveAccessibleDescription(
+            "You cannot save: this user has a role you cannot assign.",
+        );
+    });
+
+    it("says so when the user cannot be loaded again after user.changed", async () => {
+        const { user } = await openBen({
+            [USERS]: [ok([ben]), errorReply(500, "internal.unexpected")],
+            [SAVE]: [errorReply(409, "user.changed")],
+        });
+        await retype(user, "Name", "Typed");
+        await save(user);
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+            "Someone else changed this user. Reload the page before you save.",
+        );
+        expect(screen.getByLabelText("Name")).toHaveValue("Typed");
     });
 
     it.each([
@@ -383,21 +410,46 @@ describe("EditUserPage actions", () => {
     ])(
         "%s is shown as done even when the list cannot be loaded",
         async (name, route, listed, notice, next) => {
-            const { user } = await openBen({
+            const { user, queryClient } = await openBen({
                 [USERS]: [ok([listed]), errorReply(500, "internal.unexpected")],
                 [route]: [DONE],
             });
             await user.click(screen.getByRole("button", { name }));
             await confirmWith(user, "Continue");
-            expect(await screen.findByRole("status")).toHaveTextContent(notice);
-            expect(await screen.findByRole("button", { name: next })).toBeInTheDocument();
+            await listFailed(queryClient);
+            expect(screen.getByRole("status")).toHaveTextContent(notice);
+            expect(screen.getByRole("button", { name: next })).toBeInTheDocument();
             expect(screen.queryByRole("alert")).not.toBeInTheDocument();
         },
     );
 
+    it("shows a save as done when the list cannot be loaded", async () => {
+        const { user, queryClient } = await openBen({
+            [USERS]: [ok([ben]), errorReply(500, "internal.unexpected")],
+            [SAVE]: [ok(listedUser({ display_name: "Benjamin" }))],
+        });
+        await retype(user, "Name", "Benjamin");
+        await save(user);
+        await listFailed(queryClient);
+        expect(screen.getByRole("status")).toHaveTextContent("Changes saved.");
+        expect(screen.getByLabelText("Name")).toHaveValue("Benjamin");
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("shows the new password when the list cannot be loaded", async () => {
+        const { user, queryClient } = await openBen({
+            [USERS]: [ok([ben]), errorReply(500, "internal.unexpected")],
+            [NEW_PASSWORD]: [PASSWORD_REPLY],
+        });
+        await user.click(screen.getByRole("button", { name: "New temporary password" }));
+        await confirmWith(user, "Continue");
+        await listFailed(queryClient);
+        expect(screen.getByText(TEMPORARY_PASSWORD)).toBeInTheDocument();
+    });
+
     // Gives Ben a new password and waits for it.
-    async function newPassword() {
-        const app = await openBen({ [NEW_PASSWORD]: [PASSWORD_REPLY] });
+    async function newPassword(routes: Routes = {}) {
+        const app = await openBen({ [NEW_PASSWORD]: [PASSWORD_REPLY], ...routes });
         await app.user.click(screen.getByRole("button", { name: "New temporary password" }));
         await confirmWith(app.user, "Continue");
         await screen.findByText(TEMPORARY_PASSWORD);
@@ -451,6 +503,70 @@ describe("EditUserPage actions", () => {
         await router.navigate("/users/u-ada");
         expect(await screen.findByRole("heading", { name: "Edit ada" })).toBeInTheDocument();
         expect(screen.queryByText(TEMPORARY_PASSWORD)).not.toBeInTheDocument();
+    });
+
+    it("keeps the new password when the permissions and the list change", async () => {
+        const { queryClient, log } = await newPassword({
+            [ME]: [ok(meBody(ALL_PERMISSIONS)), ok(meBody(["user.view"]))],
+            [USERS]: [ok([ben]), ok([ben]), ok([ada]), errorReply(500, "internal.unexpected")],
+            [OPTIONS]: [ok(formOptions), errorReply(403, "authz.missing_permission")],
+        });
+        await reload(queryClient, FORM_OPTIONS_KEY);
+        // First without this user, then not at all.
+        await reload(queryClient, USERS_KEY);
+        await reload(queryClient, USERS_KEY);
+        // Last: without the permission the page asks for neither again.
+        await reload(queryClient, ME_QUERY_KEY);
+        expect(count(log, OPTIONS)).toBe(2);
+        expect(count(log, USERS)).toBe(4);
+        expect(count(log, ME)).toBe(2);
+        expect(screen.getByText(TEMPORARY_PASSWORD)).toBeInTheDocument();
+    });
+
+    it("removes the new password when the session has ended", async () => {
+        const { queryClient, router } = await newPassword({
+            [ME]: [ok(meBody(ALL_PERMISSIONS)), errorReply(401, "auth.not_authenticated")],
+        });
+        await reload(queryClient, ME_QUERY_KEY);
+        await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+        expect(screen.queryByText(TEMPORARY_PASSWORD)).not.toBeInTheDocument();
+    });
+
+    it("removes the new password when another user signs in", async () => {
+        const { queryClient } = await newPassword();
+        await switchUser(queryClient);
+        await waitFor(() => expect(screen.queryByText(TEMPORARY_PASSWORD)).not.toBeInTheDocument());
+    });
+
+    it("offers Retry instead of old data when the load at opening fails", async () => {
+        const app = openApp("/users", ALL_PERMISSIONS, {
+            [USERS]: [ok([ben]), errorReply(500, "internal.unexpected"), ok([ben])],
+        });
+        await screen.findByRole("link", { name: "Edit Ben Reyes" });
+        await app.router.navigate("/users/u-ben");
+        expect(await screen.findByRole("alert")).toHaveTextContent("Could not load users.");
+        expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+        await app.user.click(screen.getByRole("button", { name: "Retry" }));
+        expect(await screen.findByLabelText("Name")).toHaveValue("Ben Reyes");
+    });
+
+    it("keeps the form and what was typed when a later load fails", async () => {
+        const { user, queryClient } = await openBen({
+            [USERS]: [ok([ben]), errorReply(500, "internal.unexpected")],
+        });
+        await retype(user, "Name", "Typed");
+        await reload(queryClient, USERS_KEY);
+        await listFailed(queryClient);
+        expect(screen.getByLabelText("Name")).toHaveValue("Typed");
+    });
+
+    it("keeps what was typed while a new password is shown", async () => {
+        const { user } = await openBen({ [NEW_PASSWORD]: [PASSWORD_REPLY] });
+        await retype(user, "Name", "Typed");
+        await user.click(screen.getByRole("button", { name: "New temporary password" }));
+        await confirmWith(user, "Continue");
+        await user.click(await screen.findByRole("button", { name: "Done" }));
+        expect(screen.getByLabelText("Name")).toHaveValue("Typed");
     });
 
     it("does not retry a new password whose answer was lost", async () => {

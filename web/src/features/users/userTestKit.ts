@@ -1,8 +1,10 @@
-import { screen } from "@testing-library/react";
+import type { QueryClient } from "@tanstack/react-query";
+import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { appRoutes } from "../../routes/router";
 import { renderWithProviders } from "../../test/renderWithProviders";
 import { stubApi, type Reply } from "../../test/stubApi";
+import { startSession } from "../auth/useSwitchUser";
 
 export const ME = "GET /api/auth/me";
 export const USERS = "GET /api/users";
@@ -126,6 +128,17 @@ export function openApp(path: string, permissions = ALL_PERMISSIONS, routes: Rou
     });
     const rendered = renderWithProviders(appRoutes, path);
     return { log, user: userEvent.setup(), ...rendered };
+}
+
+// Loads a query again, as a reconnect does, and waits for the answer.
+export async function reload(queryClient: QueryClient, queryKey: readonly string[]) {
+    await act(() => queryClient.invalidateQueries({ queryKey }));
+}
+
+// Another person signs in on this page, as the tour's user switch does.
+export async function switchUser(queryClient: QueryClient) {
+    const me = meBody(ALL_PERMISSIONS, "Eve Uy");
+    await act(async () => startSession(queryClient, { ...me, user: { ...me.user, id: "u-eve" } }));
 }
 
 // Types the admin's password and presses the button of that name.
