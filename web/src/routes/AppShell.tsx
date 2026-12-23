@@ -36,6 +36,8 @@ export function AppShell() {
                     <Link to="/jobs">Jobs</Link>
                     {/* Operations is for users who may view the job queue. */}
                     {me.permissions["jobs.view"] && <Link to="/operations">Operations</Link>}
+                    {/* Users is for users who may see who works here. */}
+                    {me.permissions["user.view"] && <Link to="/users">Users</Link>}
                 </nav>
                 <div className="flex flex-wrap items-center gap-4 text-sm text-slate-700">
                     <NotificationBell />

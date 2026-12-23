@@ -4,6 +4,7 @@ import { ApplicationPanel } from "../features/application/ApplicationPanel";
 import { BoardPage } from "../features/board/BoardPage";
 import { JobsPage } from "../features/jobs/JobsPage";
 import { OperationsPage } from "../features/operations/OperationsPage";
+import { UsersPage } from "../features/users/UsersPage";
 import { LoginPage } from "../features/auth/LoginPage";
 import { RequireAuth } from "../features/auth/RequireAuth";
 import { AppShell, EmptyState } from "./AppShell";
@@ -23,6 +24,7 @@ export const appRoutes: RouteObject[] = [
             { path: "account", element: <AccountSecurityPage /> },
             { path: "jobs", element: <JobsPage /> },
             { path: "operations", element: <OperationsPage /> },
+            { path: "users", element: <UsersPage /> },
             {
                 path: "jobs/:jobId",
                 element: <BoardPage />,

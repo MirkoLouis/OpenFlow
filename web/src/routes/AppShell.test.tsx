@@ -82,6 +82,22 @@ describe("AppShell", () => {
         expect(screen.queryByRole("link", { name: "Operations" })).not.toBeInTheDocument();
     });
 
+    it("shows the Users nav link with user.view", async () => {
+        mockShell({ ...meBody, permissions: { "user.view": "all" } });
+        renderShell();
+        expect(await screen.findByRole("link", { name: "Users" })).toHaveAttribute(
+            "href",
+            "/users",
+        );
+    });
+
+    it("hides the Users nav link without user.view", async () => {
+        mockShell({ ...meBody, permissions: { "user.invite": "all" } });
+        renderShell();
+        await screen.findByText("Acme");
+        expect(screen.queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
+    });
+
     it("shows no tour panel when /api/demo answers 404", async () => {
         const spy = mockShell();
         renderShell();
