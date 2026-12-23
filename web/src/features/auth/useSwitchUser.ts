@@ -71,6 +71,14 @@ async function runPrepare(prepare?: () => Promise<void>): Promise<void> {
     }
 }
 
+// Switches between their logout and the new session; there is one cookie for the whole page.
+let switchesRunning = 0;
+
+// Whether a user switch is under way, during which refused requests are expected.
+export function isSwitchingUser(): boolean {
+    return switchesRunning > 0;
+}
+
 // Returns a function that signs in as another user and lands on target.
 export function useSwitchUser() {
     const navigate = useNavigate();
@@ -81,9 +89,14 @@ export function useSwitchUser() {
         target: string,
         prepare?: () => Promise<void>,
     ): Promise<void> => {
-        await logout();
-        const me = await signInAndPrepare(credentials, prepare);
-        startSession(queryClient, me);
+        switchesRunning += 1;
+        try {
+            await logout();
+            const me = await signInAndPrepare(credentials, prepare);
+            startSession(queryClient, me);
+        } finally {
+            switchesRunning -= 1;
+        }
         await navigate(target, { replace: true });
     };
 }

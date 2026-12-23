@@ -4,7 +4,8 @@ import { ME_QUERY_KEY, fetchMe } from "./authApi";
 // Asks again who is signed in, after a request found the session's token invalid. False means
 // nobody is, and the shell leads to the sign-in page.
 export async function recheckSession(queryClient: QueryClient): Promise<boolean> {
-    await queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY });
+    // Several refused requests share one check that is already running.
+    await queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY }, { cancelRefetch: false });
     return Boolean(queryClient.getQueryData(ME_QUERY_KEY));
 }
 

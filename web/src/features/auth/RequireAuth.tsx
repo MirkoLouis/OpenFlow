@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Navigate, useLocation } from "react-router";
 import { useMe } from "./useMe";
+import { useSessionWatch } from "./useSessionWatch";
 
 // Gate for authenticated routes: loading and error states, redirect to login when logged out.
 export function RequireAuth({ children }: { children: ReactNode }) {
@@ -39,5 +40,11 @@ export function RequireAuth({ children }: { children: ReactNode }) {
         return <Navigate to={`/login?next=${next}`} replace />;
     }
 
+    return <WatchedSession>{children}</WatchedSession>;
+}
+
+// The pages of a signed-in user, watched for the end of their session.
+function WatchedSession({ children }: { children: ReactNode }) {
+    useSessionWatch();
     return <>{children}</>;
 }

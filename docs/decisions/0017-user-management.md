@@ -42,6 +42,10 @@ Design: `docs/superpowers/specs/2026-12-15-user-management-design.md`.
   recovery codes stay. A new temporary password does not reactivate anyone.
   Deactivating an inactive user, or reactivating an active one, changes
   nothing.
+- **An open page notices that its session ended.** The server refuses the next
+  request at once. The page then leads to sign-in: when any request is
+  refused, when the window gets the focus, and otherwise within about 5
+  seconds, because a visible page asks that often.
 - **A stale form cannot undo a role change.** An edit sends
   `expected_role_keys`, the roles the form was opened with. If the user's
   roles differ by now, the answer is `user.changed` (409) and the page loads
