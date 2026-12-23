@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { screen, waitFor, within } from "@testing-library/react";
+import { configure, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { count, errorReply, type Reply } from "../../test/stubApi";
 import { ME_QUERY_KEY } from "../auth/authApi";
 import {
@@ -568,6 +568,44 @@ describe("EditUserPage actions", () => {
         await user.click(await screen.findByRole("button", { name: "Done" }));
         expect(screen.getByLabelText("Name")).toHaveValue("Typed");
     });
+
+    // Strict Mode runs effects twice, which must not cost what was typed.
+    it.each([false, true])(
+        "keeps the typed values for Done only, not for a later mount (Strict Mode: %s)",
+        async (reactStrictMode) => {
+            configure({ reactStrictMode });
+            onTestFinished(() => configure({ reactStrictMode: false }));
+            const saved = listedUser({ display_name: "Benjamin", role_keys: ["evaluator"] });
+            const { user, queryClient } = await openBen({
+                [USERS]: [ok([ben]), ok([ben]), ok([saved])],
+                [ME]: [
+                    ok(meBody(ALL_PERMISSIONS)),
+                    ok(meBody(["user.view"])),
+                    ok(meBody(ALL_PERMISSIONS)),
+                ],
+                [NEW_PASSWORD]: [PASSWORD_REPLY],
+                [SAVE]: [ok(saved)],
+            });
+            await retype(user, "Name", "Typed");
+            await user.click(screen.getByRole("button", { name: "New temporary password" }));
+            await confirmWith(user, "Continue");
+            await user.click(await screen.findByRole("button", { name: "Done" }));
+            expect(screen.getByLabelText("Name")).toHaveValue("Typed");
+
+            await save(user);
+            await screen.findByText("Changes saved.");
+            // Losing the permissions takes the form away; getting them back mounts a new one.
+            await reload(queryClient, ME_QUERY_KEY);
+            expect(
+                await screen.findByText("You do not have permission to change users."),
+            ).toBeInTheDocument();
+            await reload(queryClient, ME_QUERY_KEY);
+
+            expect(await screen.findByLabelText("Name")).toHaveValue("Benjamin");
+            expect(screen.getByRole("checkbox", { name: "Evaluator" })).toBeChecked();
+            expect(screen.getByRole("checkbox", { name: "Recruiter" })).not.toBeChecked();
+        },
+    );
 
     it("does not retry a new password whose answer was lost", async () => {
         const { log, user } = await openBen({ [NEW_PASSWORD]: [networkFailure()] });

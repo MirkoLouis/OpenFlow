@@ -168,6 +168,7 @@ function CreateUser({ options, onCreated }: CreateUserProps) {
             }
             return setView(atStep(step, failure.error));
         }
+        // A refusal can mean that one's own permissions changed, so those are loaded again too.
         refreshUsers(queryClient, failure.kind === "refused");
         // Creating has no user that could have changed; the form must not stay locked anyway.
         const text =
@@ -177,6 +178,7 @@ function CreateUser({ options, onCreated }: CreateUserProps) {
         setView({ kind: "message", text });
     };
 
+    // In place of the steps: the user may exist, so the list comes before another try.
     if (view.kind === "message") {
         return (
             <div ref={focusRef} className="max-w-sm space-y-4">
@@ -291,6 +293,7 @@ function CreateUserGate() {
     if (!canCreate) {
         return <p className="text-slate-500">You do not have permission to create users.</p>;
     }
+    // Waits for data, not for success, so that a failed reload keeps what was typed.
     if (!options.data) return <QueryStatus query={options} what="roles and permissions" />;
     return <CreateUser options={options.data} onCreated={setIssued} />;
 }

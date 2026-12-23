@@ -82,6 +82,7 @@ function answerWasLost(error: ApiError): boolean {
 
 // Outcome for a failed change to a user; the error code decides, not the status.
 export function describeUserError(error: unknown): UserFailure {
+    // Neither says anything about the change, so the password form reports them.
     if (!(error instanceof ApiError) || error.status === 429) return { kind: "password" };
     if (answerWasLost(error)) return { kind: "lost", message: LOST_MESSAGE };
     if (error.code === ERROR_CODES.userChanged) return { kind: "changed" };

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Link } from "react-router";
 import { QueryStatus } from "../../components/QueryStatus";
 import { useMe } from "../auth/useMe";
@@ -55,10 +55,14 @@ function UserRow({ user, options, canEdit }: UserRowProps) {
     const roleNames = user.role_keys.map(
         (key) => options.roles.find((role) => role.key === key)?.name ?? key,
     );
+    const nameId = useId();
     return (
         <tr className="border-t border-slate-200 align-top">
-            <th scope="row" className="px-3 py-2 font-normal">
-                <span className="block font-medium text-slate-900">{user.display_name}</span>
+            {/* Named by the name alone, so it is not all repeated for every cell. */}
+            <th scope="row" aria-labelledby={nameId} className="px-3 py-2 font-normal">
+                <span id={nameId} className="block font-medium text-slate-900">
+                    {user.display_name}
+                </span>
                 <span className="block">{user.username}</span>
                 {user.email && <span className="block text-slate-500">{user.email}</span>}
                 {!user.is_active && <span className="block text-slate-500">Inactive</span>}
@@ -97,47 +101,50 @@ interface UserTableProps {
 
 // The listed users, scrolling sideways in its own box on narrow screens.
 function UserTable({ users, options, canEditSelf }: UserTableProps) {
-    if (users.length === 0) {
-        return (
-            <p role="status" className="text-slate-500">
-                No users match.
-            </p>
-        );
-    }
+    const empty = users.length === 0;
     return (
-        <div className="overflow-x-auto">
-            <table className="w-full rounded border border-slate-200 bg-white text-left text-sm">
-                <thead className="text-slate-600">
-                    <tr>
-                        <th scope="col" className="px-3 py-2">
-                            User
-                        </th>
-                        <th scope="col" className="px-3 py-2">
-                            Roles
-                        </th>
-                        <th scope="col" className="px-3 py-2">
-                            Privileges
-                        </th>
-                        <th scope="col" className="px-3 py-2">
-                            MFA
-                        </th>
-                        <th scope="col" className="px-3 py-2">
-                            <span className="sr-only">Actions</span>
-                        </th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {users.map((user) => (
-                        <UserRow
-                            key={user.id}
-                            user={user}
-                            options={options}
-                            canEdit={user.can_manage || (user.is_self && canEditSelf)}
-                        />
-                    ))}
-                </tbody>
-            </table>
-        </div>
+        <>
+            {/* Stays mounted, so that screen readers announce the words put into it. */}
+            <p role="status" className={empty ? "text-slate-500" : "sr-only"}>
+                {empty && "No users match."}
+            </p>
+            {!empty && (
+                <div className="overflow-x-auto">
+                    <table className="w-full rounded border border-slate-200 bg-white text-left text-sm">
+                        <thead className="text-slate-600">
+                            <tr>
+                                <th scope="col" className="px-3 py-2">
+                                    User
+                                </th>
+                                <th scope="col" className="px-3 py-2">
+                                    Roles
+                                </th>
+                                <th scope="col" className="px-3 py-2">
+                                    Privileges
+                                </th>
+                                <th scope="col" className="px-3 py-2">
+                                    MFA
+                                </th>
+                                <th scope="col" className="px-3 py-2">
+                                    <span className="sr-only">Actions</span>
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {users.map((user) => (
+                                <UserRow
+                                    key={user.id}
+                                    user={user}
+                                    options={options}
+                                    // can_manage is never true for oneself.
+                                    canEdit={user.can_manage || (user.is_self && canEditSelf)}
+                                />
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+        </>
     );
 }
 
@@ -160,6 +167,7 @@ export function UsersPage() {
     if (!canView) {
         return <p className="text-slate-500">You do not have permission to view users.</p>;
     }
+    // Waits for data, not for success, so that a failed reload keeps what is shown.
     if (!users.data) return <QueryStatus query={users} what="users" />;
     if (!options.data) return <QueryStatus query={options} what="roles and permissions" />;
 

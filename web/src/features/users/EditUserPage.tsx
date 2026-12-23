@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router";
 import { QueryStatus } from "../../components/QueryStatus";
 import { useMe } from "../auth/useMe";
@@ -177,15 +177,21 @@ interface EditUserProps {
     canDeactivate: boolean;
     // What was typed before a temporary password took the form's place, or null.
     keptForm: FormState | null;
+    // The kept form is now this form's own.
+    onKeptFormTaken: (none: null) => void;
     // A new temporary password, and the form as it is now.
     onIssued: (issued: Issued, form: FormState) => void;
 }
 
 // The form and the actions for one user.
-function EditUser({ user, options, canDeactivate, keptForm, onIssued }: EditUserProps) {
+function EditUser(props: EditUserProps) {
+    const { user, options, canDeactivate, keptForm, onKeptFormTaken, onIssued } = props;
     const queryClient = useQueryClient();
     // Filled once: a later reload of the list must not overwrite what is being typed.
     const [form, setForm] = useState(() => keptForm ?? openForm(user));
+    // Used up, so that a later mount cannot bring back values from before a save. In an effect,
+    // because the state above must have read it first.
+    useEffect(() => onKeptFormTaken(null), [onKeptFormTaken]);
     const [view, setView] = useState<View>(formView());
     const focusRef = useStepFocus(view);
     const canManage = options !== null;
@@ -230,6 +236,7 @@ function EditUser({ user, options, canDeactivate, keptForm, onIssued }: EditUser
         }
         const users = queryClient.getQueryData<ManagedUser[]>(USERS_KEY);
         const current = users?.find((other) => other.id === user.id);
+        // A user who has left the list is answered by the gate, not by this form.
         if (current) setForm(openForm(current));
         setView(alertView(USER_CHANGED_MESSAGE));
     };
@@ -249,6 +256,7 @@ function EditUser({ user, options, canDeactivate, keptForm, onIssued }: EditUser
             if (action !== "save") return setView(alertView(failure.error.message));
             return setView(formView(failure.error));
         }
+        // A refusal, like a change to oneself, can mean that one's own permissions changed.
         refreshUsers(queryClient, user.is_self || failure.kind === "refused");
         setView(alertView(failure.message));
     };
@@ -303,6 +311,7 @@ function EditUser({ user, options, canDeactivate, keptForm, onIssued }: EditUser
                         ) : (
                             <p className="text-slate-700">{user.display_name}</p>
                         )}
+                        {/* The server refuses these on one's own account. */}
                         {!user.is_self && (
                             <ActionButtons
                                 user={user}
@@ -317,6 +326,7 @@ function EditUser({ user, options, canDeactivate, keptForm, onIssued }: EditUser
         );
     };
 
+    // Successes only: an alert announces itself where it is shown.
     const done = view.kind === "form" && view.notice?.role === "status" ? view.notice.text : null;
     return (
         <div className="max-w-xl space-y-4">
@@ -380,6 +390,7 @@ function EditUserGate({ userId }: { userId: string }) {
     }
     const user = users.data.find((other) => other.id === userId);
     if (!user) return <p className="text-slate-500">{USER_MISSING_MESSAGE}</p>;
+    // Only the form needs the roles; the other actions do not wait for them.
     if (canManage && !options.data) {
         return <QueryStatus query={options} what="roles and permissions" />;
     }
@@ -389,6 +400,7 @@ function EditUserGate({ userId }: { userId: string }) {
             options={canManage ? (options.data ?? null) : null}
             canDeactivate={canDeactivate}
             keptForm={keptForm}
+            onKeptFormTaken={setKeptForm}
             onIssued={(password, form) => {
                 setKeptForm(form);
                 setIssued(password);

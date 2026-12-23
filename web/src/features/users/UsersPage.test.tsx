@@ -247,6 +247,18 @@ describe("UsersPage columns", () => {
         expect(within(header).getByText("ada@demo.test")).toBeInTheDocument();
     });
 
+    it("names each row header by the display name only", async () => {
+        setup();
+        renderPage();
+        await findRow("Ben Reyes");
+        expect(screen.getByRole("rowheader", { name: "Ada Cruz" })).toHaveTextContent(
+            "ada@demo.test",
+        );
+        expect(screen.getByRole("rowheader", { name: "Cora Lim" })).toHaveTextContent(
+            "New, password valid until 23 Dec",
+        );
+    });
+
     it("names roles from the form options and shows an unknown key as it is", async () => {
         setup();
         renderPage();
@@ -335,6 +347,14 @@ describe("UsersPage columns", () => {
         expect(await screen.findByText("New, password valid until 2 Jan 2027")).toBeInTheDocument();
     });
 
+    it("judges the current year in the user's time zone", async () => {
+        // 1 January 2027 in Manila, still 2026 in UTC.
+        const newYear = { ...cora, password_expires_at: "2026-12-31T20:00:00Z" };
+        setup(ALL_PERMISSIONS, { [USERS]: [{ status: 200, body: [newYear] }] });
+        renderPage();
+        expect(await screen.findByText("New, password valid until 1 Jan 2027")).toBeInTheDocument();
+    });
+
     it("says that an expired temporary password expired, and marks an inactive user", async () => {
         setup();
         renderPage();
@@ -389,8 +409,12 @@ describe("UsersPage search", () => {
 
     it("does not search email addresses and says when nothing matches", async () => {
         const { events, search } = await loaded();
+        // A screen reader announces words put into an element it already watches.
+        const status = screen.getByRole("status");
+        expect(status).toBeEmptyDOMElement();
         await events.type(search, "demo.test");
-        expect(screen.getByRole("status")).toHaveTextContent("No users match.");
+        expect(status).toBeInTheDocument();
+        expect(status).toHaveTextContent("No users match.");
         expect(screen.queryByRole("table")).not.toBeInTheDocument();
     });
 });

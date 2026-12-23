@@ -75,6 +75,7 @@ export function RoleFields(props: RoleFieldsProps) {
             )}
             {options.roles.map((role) => {
                 const checked = selected.includes(role.key);
+                // One's own roles are all disabled with one note above, not one per role.
                 const beyond = !own && !role.assignable;
                 // A role ticked here that stopped being assignable can still be unticked.
                 const locked = beyond && !(checked && !held.includes(role.key));

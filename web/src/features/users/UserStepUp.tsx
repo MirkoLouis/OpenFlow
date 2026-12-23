@@ -28,6 +28,7 @@ export function UserStepUp({ onSubmit, onFailure, onSessionChanged, ...shown }: 
             await onSubmit(password);
         } catch (error) {
             const failure = describeUserError(error);
+            // Thrown on, so that the password form shows it.
             if (failure.kind === "password") throw error;
             await onFailure(failure);
         }
@@ -40,6 +41,7 @@ export function UserStepUp({ onSubmit, onFailure, onSessionChanged, ...shown }: 
             onSubmit={({ password }) => submit(password)}
             onOutdated={async () => onSessionChanged()}
             onSignedOut={async () => {
+                // With nobody signed in any more, the app itself leads to the sign-in page.
                 if (await recheckSession(queryClient)) onSessionChanged();
             }}
         />
