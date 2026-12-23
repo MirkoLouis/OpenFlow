@@ -17,6 +17,7 @@ from openflow.schemas.users import (
     UserFormOptionsOut,
     UserUpdate,
 )
+from openflow.services import user_changes as user_changes_service
 from openflow.services import users as users_service
 from openflow.services.roles import ROLE_MANAGE_PERMISSION, USER_VIEW_PERMISSION
 from openflow.services.step_up import PasswordCheck
@@ -48,13 +49,13 @@ async def create_user(
     body: UserCreate,
     request: Request,
     session: DbSession,
-    principal: Annotated[Principal, Depends(require(users_service.USER_INVITE_PERMISSION))],
+    principal: Annotated[Principal, Depends(require(user_changes_service.USER_INVITE_PERMISSION))],
     settings: Annotated[Settings, Depends(app_settings)],
     limiter: Annotated[LoginRateLimiter, Depends(login_rate_limiter)],
 ) -> CreatedUserOut:
     """Create a user and answer with their temporary password, once."""
     check = PasswordCheck(body.password, client_address(request), limiter)
-    return await users_service.create_user(
+    return await user_changes_service.create_user(
         session, principal, body, check, mfa_required=settings.mfa_required
     )
 
@@ -71,6 +72,6 @@ async def update_user(
 ) -> ManagedUserOut:
     """Change a user's username, name, email address and roles."""
     check = PasswordCheck(body.password, client_address(request), limiter)
-    return await users_service.update_user(
+    return await user_changes_service.update_user(
         session, principal, user_id, body, check, mfa_required=settings.mfa_required
     )
