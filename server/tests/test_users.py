@@ -40,6 +40,7 @@ from tests.mfa_helpers import (
     sign_in_with_mfa,
     user_rows,
 )
+from tests.test_mfa_account import unused_code_hashes
 from tests.test_temporary_password import choose, make_temporary
 
 BASE = "/api/users"
@@ -941,6 +942,8 @@ async def test_repeating_the_current_state_records_nothing(
     """204 and no audit row when the user already is as asked."""
     target = org_users[("a", "evaluator")]
     admin = await login_as("hr_admin")
+    # A session of the user's own, which a repeat must leave alone too.
+    await login_as("evaluator")
     await rows(
         owner_engine,
         target.org_id,
@@ -1197,3 +1200,105 @@ async def test_waiting_for_a_code_ends_with_no_session(
     left = await user_rows(owner_engine, hr_admin_a)
     assert (left["sessions"], left["login_challenges"]) == (0, 0)
     assert (await waiting.get("/api/auth/me")).status_code == 401
+
+
+# --- an account-page change against a deactivation ---
+
+# The user has one session in these: with a second one the two sides can deadlock, which is
+# answered by the retryable 503 dependency.database_conflict.
+
+
+async def new_codes(client: httpx.AsyncClient, code: str) -> httpx.Response:
+    """Ask for new recovery codes; the change gives the session a new token."""
+    body = {"password": TEST_PASSWORD, "code": code}
+    return await client.post("/api/auth/mfa/recovery-codes", json=body)
+
+
+async def test_a_deactivation_ends_the_session_that_an_account_change_renewed(
+    clients: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    owner_engine: AsyncEngine,
+    org_a: SeededUser,
+    hr_admin_a: SeededUser,
+) -> None:
+    """A deactivation that waited for a new token deletes the session under that token."""
+    admin, target = await clients(), await clients()
+    await sign_in_with_mfa(admin, org_a)
+    _, codes = await sign_in_with_mfa(target, hr_admin_a)
+    assert (await user_rows(owner_engine, hr_admin_a))["sessions"] == 1
+    rotated, resume = pause_after(monkeypatch, sessions_repository, "rotate_session")
+
+    changing = asyncio.create_task(new_codes(target, codes[1]))
+    await asyncio.wait_for(rotated.wait(), FAILSAFE_SECONDS)
+    deactivating = asyncio.create_task(act(admin, hr_admin_a.user_id, "deactivate"))
+    state = await done_or_blocked(owner_engine, org_a.org_id, deactivating)
+    resume.set()
+    changed, deactivated = await changing, await deactivating
+
+    assert state == "blocked"
+    assert changed.status_code == 200, changed.text
+    assert deactivated.status_code == 204, deactivated.text
+    left = await user_rows(owner_engine, hr_admin_a)
+    assert (left["sessions"], left["login_challenges"]) == (0, 0)
+    assert (await target.get("/api/auth/me")).status_code == 401
+
+
+async def test_an_account_change_whose_session_a_deactivation_ended_is_undone(
+    clients: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    owner_engine: AsyncEngine,
+    org_a: SeededUser,
+    hr_admin_a: SeededUser,
+) -> None:
+    """A request let in before the deactivation committed changes nothing and is refused."""
+    admin, target = await clients(), await clients()
+    await sign_in_with_mfa(admin, org_a)
+    _, codes = await sign_in_with_mfa(target, hr_admin_a)
+    assert (await user_rows(owner_engine, hr_admin_a))["sessions"] == 1
+    before = await unused_code_hashes(owner_engine, hr_admin_a)
+    deleted, resume = pause_after(monkeypatch, sessions_repository, "delete_sessions_of_user")
+
+    deactivating = asyncio.create_task(act(admin, hr_admin_a.user_id, "deactivate"))
+    await asyncio.wait_for(deleted.wait(), FAILSAFE_SECONDS)
+    changing = asyncio.create_task(new_codes(target, codes[1]))
+    state = await done_or_blocked(owner_engine, org_a.org_id, changing)
+    resume.set()
+    deactivated, changed = await deactivating, await changing
+
+    assert state == "blocked"
+    assert deactivated.status_code == 204, deactivated.text
+    assert refusal(changed) == (401, "auth.not_authenticated")
+    assert await unused_code_hashes(owner_engine, hr_admin_a) == before
+    left = await user_rows(owner_engine, hr_admin_a)
+    assert (left["sessions"], left["login_challenges"]) == (0, 0)
+
+
+async def test_reactivating_revives_no_sign_in_of_a_user_switched_off_by_other_means(
+    login_as: LoginAs, owner_engine: AsyncEngine, org_users: OrgUsers
+) -> None:
+    """Switched off by SQL, the sessions are still there; reactivation deletes them."""
+    target = org_users[("a", "evaluator")]
+    admin, signed_in = await login_as("hr_admin"), await login_as("evaluator")
+    await rows(
+        owner_engine,
+        target.org_id,
+        "UPDATE users SET is_active = false WHERE id = :user_id",
+        user_id=target.user_id,
+    )
+    await rows(
+        owner_engine,
+        target.org_id,
+        "INSERT INTO login_challenges (org_id, user_id, token_hash, purpose, expires_at) "
+        "VALUES (:org_id, :user_id, 'waiting', 'code', now() + interval '5 minutes')",
+        org_id=target.org_id,
+        user_id=target.user_id,
+    )
+    left = await user_rows(owner_engine, target)
+    assert (left["sessions"], left["login_challenges"]) == (1, 1)
+
+    response = await act(admin, target.user_id, "reactivate")
+
+    assert response.status_code == 204, response.text
+    assert (await signed_in.get("/api/auth/me")).status_code == 401
+    left = await user_rows(owner_engine, target)
+    assert (left["sessions"], left["login_challenges"]) == (0, 0)

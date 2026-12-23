@@ -322,11 +322,13 @@ async def deactivate_user(
 async def reactivate_user(
     session: AsyncSession, principal: Principal, user_id: UUID, check: PasswordCheck
 ) -> None:
-    """Turn the user on again; nothing happens when they are on already."""
+    """Turn the user on again, signed out; nothing happens when they are on already."""
     change = await start_action_on_another_user(
         session, principal, USER_DEACTIVATE_PERMISSION, check, user_id
     )
     if change.user.is_active:
         return
     await users_repository.set_active(session, user_id, active=True)
+    # A deactivation made by other means, such as SQL, left the sessions and challenge behind.
+    await end_sign_ins(session, user_id)
     await record_account_action(session, principal, "user.reactivated", change.user)

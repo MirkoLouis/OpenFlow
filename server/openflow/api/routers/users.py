@@ -33,7 +33,13 @@ def step_up_check(
     limiter: Annotated[LoginRateLimiter, Depends(login_rate_limiter)],
 ) -> PasswordCheck:
     """The admin's password from the body, with what limits guessing it."""
-    return PasswordCheck(body.password, client_address(request), limiter)
+    return password_check(body.password, request, limiter)
+
+
+def password_check(password: str, request: Request, limiter: LoginRateLimiter) -> PasswordCheck:
+    """A typed password with the caller's address and the limiter."""
+    # Not a dependency itself: create and update carry the password inside their one body.
+    return PasswordCheck(password, client_address(request), limiter)
 
 
 @router.get("")
@@ -65,7 +71,7 @@ async def create_user(
     limiter: Annotated[LoginRateLimiter, Depends(login_rate_limiter)],
 ) -> CreatedUserOut:
     """Create a user and answer with their temporary password, once."""
-    check = PasswordCheck(body.password, client_address(request), limiter)
+    check = password_check(body.password, request, limiter)
     return await user_changes_service.create_user(
         session, principal, body, check, mfa_required=settings.mfa_required
     )
@@ -82,7 +88,7 @@ async def update_user(
     limiter: Annotated[LoginRateLimiter, Depends(login_rate_limiter)],
 ) -> ManagedUserOut:
     """Change a user's username, name, email address and roles."""
-    check = PasswordCheck(body.password, client_address(request), limiter)
+    check = password_check(body.password, request, limiter)
     return await user_changes_service.update_user(
         session, principal, user_id, body, check, mfa_required=settings.mfa_required
     )
