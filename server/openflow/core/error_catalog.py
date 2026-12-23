@@ -292,6 +292,36 @@ USER_PASSWORD_UNCHANGED = ErrorSpec(
     "Choose a password that differs from the temporary one",
     "user",
 )
+USER_INVALID_NAME = ErrorSpec(
+    "user.invalid_name", "validation", 422, "Name must not be empty", "user"
+)
+USER_ROLE_REQUIRED = ErrorSpec(
+    "user.role_required", "validation", 422, "Choose at least one role", "user"
+)
+USER_ROLE_NOT_ASSIGNABLE = ErrorSpec(
+    "user.role_not_assignable",
+    "permission",
+    403,
+    "You can only assign roles within your own permissions",
+    "user",
+)
+USER_NOT_MANAGEABLE = ErrorSpec(
+    "user.not_manageable",
+    "permission",
+    403,
+    "This user has permissions that you do not have",
+    "user",
+)
+USER_OWN_ACCOUNT = ErrorSpec(
+    "user.own_account",
+    "conflict",
+    409,
+    "You cannot do this to your own account, ask another administrator",
+    "user",
+)
+USER_CHANGED = ErrorSpec(
+    "user.changed", "conflict", 409, "This user was changed meanwhile, reload the page", "user"
+)
 DEMO_EXISTS = ErrorSpec(
     "demo.exists", "conflict", 409, "Demo data already exists; seed-demo only runs once", "demo"
 )

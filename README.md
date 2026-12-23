@@ -72,7 +72,7 @@ Design: [ADR 0016](docs/decisions/0016-usernames.md).
 
 ## Multi-factor sign-in
 
-Users whose role can change access or export data sign in with a password and a 6-digit code from an authenticator app (any TOTP app).
+Users whose role can change access, export data or see the user list sign in with a password and a 6-digit code from an authenticator app (any TOTP app).
 With the preset roles these are `owner`, `hr_admin` and `recruiter`; a custom role counts as soon as it holds one of the permissions in `server/openflow/core/mfa_policy.py`.
 
 - **First sign-in:** after the password, the page shows a QR code to scan, asks for the first code and then shows ten recovery codes, once. Save them.

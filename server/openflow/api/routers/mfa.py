@@ -30,7 +30,8 @@ from openflow.schemas.auth import (
 )
 from openflow.services import mfa as mfa_service
 from openflow.services import mfa_account
-from openflow.services.mfa_account import Account, PasswordCheck
+from openflow.services.mfa_account import Account
+from openflow.services.step_up import PasswordCheck
 
 router = APIRouter(prefix="/auth/mfa", tags=["auth"])
 

@@ -6,6 +6,9 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+# By the database clock. make_interval is strict: no days gives NULL.
+EXPIRY_AFTER_VALID_DAYS = "now() + make_interval(days => CAST(:valid_days AS integer))"
+
 
 async def insert_user(
     session: AsyncSession,
@@ -15,12 +18,18 @@ async def insert_user(
     display_name: str,
     password_hash: str,
     email: str | None = None,
+    valid_days: int | None = None,
 ) -> UUID:
-    """Insert an active user and return its id (the tenant context must already be set)."""
+    """Insert an active user and return its id (the tenant context must already be set).
+
+    valid_days makes the password temporary.
+    """
     result = await session.execute(
         text(
-            "INSERT INTO users (org_id, username, email, display_name, password_hash) "
-            "VALUES (:org_id, :username, :email, :display_name, :password_hash) RETURNING id"
+            "INSERT INTO users "
+            "(org_id, username, email, display_name, password_hash, password_expires_at) "
+            "VALUES (:org_id, :username, :email, :display_name, :password_hash, "
+            f"{EXPIRY_AFTER_VALID_DAYS}) RETURNING id"
         ),
         {
             "org_id": org_id,
@@ -28,9 +37,28 @@ async def insert_user(
             "email": email,
             "display_name": display_name,
             "password_hash": password_hash,
+            "valid_days": valid_days,
         },
     )
     return result.scalar_one()
+
+
+async def update_profile(
+    session: AsyncSession,
+    user_id: UUID,
+    *,
+    username: str,
+    display_name: str,
+    email: str | None,
+) -> None:
+    """Change the user's own fields (the tenant context must already be set)."""
+    await session.execute(
+        text(
+            "UPDATE users SET username = :username, display_name = :display_name, "
+            "email = :email WHERE id = :user_id"
+        ),
+        {"user_id": user_id, "username": username, "display_name": display_name, "email": email},
+    )
 
 
 @dataclass(frozen=True)
@@ -80,8 +108,8 @@ async def lock_login(session: AsyncSession, user_id: UUID) -> LoginCandidate | N
     )
 
 
-async def lock_for_password_change(session: AsyncSession, user_id: UUID) -> LoginCandidate | None:
-    """Lock the user's row for a new password (the tenant context must already be set)."""
+async def lock_user(session: AsyncSession, user_id: UUID) -> LoginCandidate | None:
+    """Lock the user's row for a change (the tenant context must already be set)."""
     # Not FOR UPDATE: a session insert takes KEY SHARE on the user, so a sign-in that holds its
     # challenge could deadlock with it.
     return await read_candidate(
@@ -119,8 +147,7 @@ async def set_password(
     await session.execute(
         text(
             "UPDATE users SET password_hash = :password_hash, "
-            # make_interval is strict: no days gives NULL.
-            "password_expires_at = now() + make_interval(days => CAST(:valid_days AS integer)) "
+            f"password_expires_at = {EXPIRY_AFTER_VALID_DAYS} "
             "WHERE id = :user_id"
         ),
         {"user_id": user_id, "password_hash": password_hash, "valid_days": valid_days},

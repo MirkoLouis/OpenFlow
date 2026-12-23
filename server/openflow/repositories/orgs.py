@@ -15,6 +15,14 @@ async def insert_org(session: AsyncSession, *, org_id: UUID, name: str, slug: st
     )
 
 
+async def lock_org(session: AsyncSession, org_id: UUID) -> None:
+    """Hold the org's row until commit, so that changes to its users happen one at a time."""
+    # Not FOR UPDATE: every insert that refers to the org takes KEY SHARE on it.
+    await session.execute(
+        text("SELECT 1 FROM orgs WHERE id = :org_id FOR NO KEY UPDATE"), {"org_id": org_id}
+    )
+
+
 @dataclass(frozen=True)
 class OrgSummary:
     """Public fields of an org."""

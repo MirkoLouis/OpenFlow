@@ -1,6 +1,7 @@
 """Role and grant queries (only the pieces authorization needs)."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import text
@@ -36,18 +37,26 @@ async def load_grants(session: AsyncSession, user_id: UUID) -> list[tuple[str, s
 
 @dataclass(frozen=True)
 class UserAccess:
-    """A user's role keys and raw (permission_key, scope) grants from all roles."""
+    """A user with the role keys and raw (permission_key, scope) grants from all roles."""
 
     user_id: UUID
+    username: str
+    display_name: str
+    email: str | None
+    is_active: bool
+    password_expires_at: datetime | None
     role_keys: list[str]
     grants: list[tuple[str, str]]
 
 
-async def list_active_user_access(session: AsyncSession, org_id: UUID) -> list[UserAccess]:
-    """Roles and grants of every active user of the org, in one query."""
+async def list_user_access(
+    session: AsyncSession, org_id: UUID, *, active_only: bool = False, user_id: UUID | None = None
+) -> list[UserAccess]:
+    """The org's users with their roles and grants, in one query; user_id narrows to one."""
     result = await session.execute(
         text(
-            "SELECT users.id, "
+            "SELECT users.id, users.username, users.display_name, users.email, "
+            "users.is_active, users.password_expires_at, "
             "ARRAY(SELECT roles.key FROM user_roles "
             "JOIN roles ON roles.id = user_roles.role_id AND roles.org_id = user_roles.org_id "
             "WHERE user_roles.user_id = users.id AND user_roles.org_id = users.org_id"
@@ -57,12 +66,24 @@ async def list_active_user_access(session: AsyncSession, org_id: UUID) -> list[U
             "AND role_grants.org_id = user_roles.org_id "
             "WHERE user_roles.user_id = users.id AND user_roles.org_id = users.org_id"
             ") AS grants "
-            "FROM users WHERE users.org_id = :org_id AND users.is_active ORDER BY users.id"
+            "FROM users WHERE users.org_id = :org_id "
+            "AND (users.is_active OR NOT :active_only) "
+            "AND (CAST(:user_id AS uuid) IS NULL OR users.id = :user_id) "
+            "ORDER BY users.id"
         ),
-        {"org_id": org_id},
+        {"org_id": org_id, "active_only": active_only, "user_id": user_id},
     )
     return [
-        UserAccess(row.id, list(row.role_keys), [(key, scope) for key, scope in row.grants])
+        UserAccess(
+            row.id,
+            row.username,
+            row.display_name,
+            row.email,
+            row.is_active,
+            row.password_expires_at,
+            list(row.role_keys),
+            [(key, scope) for key, scope in row.grants],
+        )
         for row in result
     ]
 
@@ -119,6 +140,13 @@ async def assign_role(session: AsyncSession, *, org_id: UUID, user_id: UUID, rol
             "INSERT INTO user_roles (user_id, role_id, org_id) VALUES (:user_id, :role_id, :org_id)"
         ),
         {"user_id": user_id, "role_id": role_id, "org_id": org_id},
+    )
+
+
+async def remove_roles(session: AsyncSession, user_id: UUID) -> None:
+    """Take every role from the user (the tenant context must already be set)."""
+    await session.execute(
+        text("DELETE FROM user_roles WHERE user_id = :user_id"), {"user_id": user_id}
     )
 
 

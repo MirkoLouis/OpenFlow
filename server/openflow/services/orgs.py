@@ -2,6 +2,8 @@
 
 import re
 import uuid
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -51,23 +53,39 @@ def require_password_length(password: str) -> None:
         )
 
 
+def require_valid_email(email: str | None) -> None:
+    """Raise user.invalid_email for a given address without a name and a domain part."""
+    if email is None:
+        return
+    # Postgres text cannot hold NUL.
+    if "@" not in email.strip("@") or "\x00" in email:
+        raise AppError(error_catalog.USER_INVALID_EMAIL)
+
+
 def validate_org_input(name: str, slug: str, owner_email: str | None, owner_password: str) -> None:
     """Raise the matching error for a bad name, slug or contact email, then check the password."""
     if not name:
         raise AppError(error_catalog.ORG_INVALID_NAME)
     if len(slug) > SLUG_MAX_LENGTH or not SLUG_PATTERN.fullmatch(slug):
         raise AppError(error_catalog.ORG_INVALID_SLUG)
-    if owner_email is not None and "@" not in owner_email.strip("@"):
-        raise AppError(error_catalog.USER_INVALID_EMAIL)
+    require_valid_email(owner_email)
     require_password_length(owner_password)
 
 
-def conflict_for(error: IntegrityError) -> AppError | None:
-    """Map a unique-constraint violation to its conflict error, or None for other errors."""
-    spec = UNIQUE_CONFLICTS.get(violated_constraint(error) or "")
-    if spec is None:
-        return None
-    return AppError(spec)
+@asynccontextmanager
+async def unique_conflicts(session: AsyncSession) -> AsyncGenerator[None]:
+    """Run writes in a SAVEPOINT and turn a taken slug or username into its conflict error.
+
+    The savepoint leaves no partial rows and keeps the surrounding transaction usable.
+    """
+    try:
+        async with session.begin_nested():
+            yield
+    except IntegrityError as error:
+        spec = UNIQUE_CONFLICTS.get(violated_constraint(error) or "")
+        if spec is None:
+            raise
+        raise AppError(spec) from error
 
 
 async def insert_org_rows(
@@ -122,8 +140,8 @@ async def create_org(
 ) -> CreatedOrg:
     """Create an org with preset roles and an owner in the caller's transaction.
 
-    All inserts run inside a SAVEPOINT, so a duplicate slug or username leaves no partial
-    rows even if the caller keeps using (and commits) the surrounding transaction.
+    A duplicate slug or username leaves no partial rows even if the caller keeps using (and
+    commits) the surrounding transaction.
     """
     name, slug = name.strip(), slug.strip()
     if owner_email is not None:
@@ -132,21 +150,15 @@ async def create_org(
     owner_username = normalize_username(owner_username)
     org_id = new_org_id()
     await set_org_context(session, org_id)
-    try:
-        async with session.begin_nested():
-            owner_user_id = await insert_org_rows(
-                session,
-                org_id=org_id,
-                name=name,
-                slug=slug,
-                owner_username=owner_username,
-                owner_email=owner_email,
-                owner_password=owner_password,
-                owner_display_name=owner_display_name.strip() or owner_username.split("@")[0],
-            )
-    except IntegrityError as error:
-        conflict = conflict_for(error)
-        if conflict is None:
-            raise
-        raise conflict from error
+    async with unique_conflicts(session):
+        owner_user_id = await insert_org_rows(
+            session,
+            org_id=org_id,
+            name=name,
+            slug=slug,
+            owner_username=owner_username,
+            owner_email=owner_email,
+            owner_password=owner_password,
+            owner_display_name=owner_display_name.strip() or owner_username.split("@")[0],
+        )
     return CreatedOrg(org_id=org_id, owner_user_id=owner_user_id)

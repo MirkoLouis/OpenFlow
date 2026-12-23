@@ -36,7 +36,7 @@ async def choose_password(
     user_id = challenge.user_id
     # Lock order: user, then challenge. Both are read again after the user's lock, so a second
     # request or a new temporary password that committed meanwhile is seen.
-    user = await users_repository.lock_for_password_change(session, user_id)
+    user = await users_repository.lock_user(session, user_id)
     if user is None or not user.password_temporary:
         raise challenge_invalid()
     if await challenges_repository.lock_live(session, token_hash) is None:

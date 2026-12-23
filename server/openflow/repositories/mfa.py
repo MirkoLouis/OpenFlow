@@ -172,3 +172,11 @@ async def delete_credential(session: AsyncSession, user_id: UUID) -> None:
     await session.execute(
         text("DELETE FROM mfa_credentials WHERE user_id = :user_id"), {"user_id": user_id}
     )
+
+
+async def list_enrolled_user_ids(session: AsyncSession, org_id: UUID) -> set[UUID]:
+    """Ids of the org's users who have an authenticator (tenant context must be set)."""
+    result = await session.execute(
+        text("SELECT user_id FROM mfa_credentials WHERE org_id = :org_id"), {"org_id": org_id}
+    )
+    return set(result.scalars())

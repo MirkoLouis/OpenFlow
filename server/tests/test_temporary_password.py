@@ -3,7 +3,7 @@
 import asyncio
 import re
 import threading
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from functools import cache
 from typing import Any
 
@@ -27,14 +27,13 @@ from openflow.repositories import login_challenges as challenges_repository
 from openflow.repositories import sessions as sessions_repository
 from openflow.repositories import users as users_repository
 from openflow.services import auth as auth_service
+from tests.concurrency_helpers import FAILSAFE_SECONDS, done_or_blocked, pause_after
 from tests.conftest import TEST_PASSWORD, SeededUser, client_with, seed_user_with_role
 from tests.mfa_helpers import audit_actions, code_for, error_code, login, post_code, rows
 
 TEMPORARY = "mango-river-42"
 NEW_TEMPORARY = "kiwi-otter-17"
 CHOSEN = "my own passphrase"
-# Only a failsafe so that a broken test cannot hang; no assertion depends on it.
-FAILSAFE_SECONDS = 10
 
 
 @cache
@@ -442,41 +441,6 @@ async def test_password_changed_during_sign_in(
     assert await table_count(owner_engine, user, "login_challenges") == 0
 
 
-def pause_after(monkeypatch: pytest.MonkeyPatch, name: str) -> tuple[asyncio.Event, asyncio.Event]:
-    """Make the named users repository call wait after it returns; give (reached, resume)."""
-    reached, resume = asyncio.Event(), asyncio.Event()
-    real: Callable[..., Awaitable[Any]] = getattr(users_repository, name)
-
-    async def paused(*args: Any) -> Any:
-        """Run the real query, keeping its row lock while the test acts."""
-        result = await real(*args)
-        reached.set()
-        await resume.wait()
-        return result
-
-    monkeypatch.setattr(users_repository, name, paused)
-    return reached, resume
-
-
-async def done_or_blocked(
-    owner_engine: AsyncEngine, user: SeededUser, task: asyncio.Task[Any]
-) -> str:
-    """Wait until the task has finished or a database session waits for a lock."""
-    async with asyncio.timeout(FAILSAFE_SECONDS):
-        while not task.done():
-            waiting = await rows(
-                owner_engine,
-                user.org_id,
-                # pg_locks, because the owner role cannot see what the app role waits for.
-                "SELECT 1 FROM pg_locks AS l JOIN pg_stat_activity AS a ON a.pid = l.pid "
-                "WHERE a.datname = current_database() AND NOT l.granted",
-            )
-            if waiting:
-                return "blocked"
-            await asyncio.sleep(0.01)
-    return "done"
-
-
 async def test_password_change_waits_for_a_sign_in_and_ends_its_session(
     client: httpx.AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
@@ -484,7 +448,7 @@ async def test_password_change_waits_for_a_sign_in_and_ends_its_session(
     evaluator_a: SeededUser,
 ) -> None:
     """A change cannot slip in between the re-read and the new session."""
-    locked, resume = pause_after(monkeypatch, "lock_login")
+    locked, resume = pause_after(monkeypatch, users_repository, "lock_login")
 
     async def change_and_sign_out() -> None:
         """What an admin's new temporary password does: change, then delete the sessions."""
@@ -498,7 +462,7 @@ async def test_password_change_waits_for_a_sign_in_and_ends_its_session(
     signing_in = asyncio.create_task(login(client, evaluator_a))
     await asyncio.wait_for(locked.wait(), FAILSAFE_SECONDS)
     changing = asyncio.create_task(change_and_sign_out())
-    state = await done_or_blocked(owner_engine, evaluator_a, changing)
+    state = await done_or_blocked(owner_engine, evaluator_a.org_id, changing)
     resume.set()
     await changing
     assert (await signing_in).status_code == 200
@@ -546,7 +510,7 @@ async def test_new_temporary_password_waits_for_a_choice_and_replaces_it(
 ) -> None:
     """The choice holds the user's row first: the admin's change comes after it and wins."""
     await login(client, temporary_a)
-    locked, resume = pause_after(monkeypatch, "lock_for_password_change")
+    locked, resume = pause_after(monkeypatch, users_repository, "lock_user")
 
     async def replace_password() -> None:
         """The admin's whole transaction."""
@@ -557,7 +521,7 @@ async def test_new_temporary_password_waits_for_a_choice_and_replaces_it(
     choosing = asyncio.create_task(choose(client))
     await asyncio.wait_for(locked.wait(), FAILSAFE_SECONDS)
     replacing = asyncio.create_task(replace_password())
-    state = await done_or_blocked(owner_engine, temporary_a, replacing)
+    state = await done_or_blocked(owner_engine, temporary_a.org_id, replacing)
     resume.set()
     response = await choosing
     await replacing
@@ -574,7 +538,7 @@ async def test_choice_waits_for_a_new_temporary_password_and_is_refused(
     async with session_factory_for(owner_engine)() as session, session.begin():
         await give_new_temporary_password(session, temporary_a)
         choosing = asyncio.create_task(choose(client))
-        state = await done_or_blocked(owner_engine, temporary_a, choosing)
+        state = await done_or_blocked(owner_engine, temporary_a.org_id, choosing)
         await sign_the_user_out(session, temporary_a)
     response = await choosing
     assert state == "blocked"
@@ -610,14 +574,14 @@ async def test_deactivated_user_cannot_choose_a_password(
         await deactivate()
     else:
         # After the route has resolved the challenge, before it locks the user.
-        real_lock = users_repository.lock_for_password_change
+        real_lock = users_repository.lock_user
 
         async def deactivate_then_lock(*args: Any) -> Any:
             """Commit the deactivation, then run the real query."""
             await deactivate()
             return await real_lock(*args)
 
-        monkeypatch.setattr(users_repository, "lock_for_password_change", deactivate_then_lock)
+        monkeypatch.setattr(users_repository, "lock_user", deactivate_then_lock)
     response = await choose(client)
     assert (response.status_code, error_code(response)) == (401, "auth.login_challenge_invalid")
     assert SESSION_COOKIE not in client.cookies
@@ -633,7 +597,7 @@ async def test_choosing_does_not_block_a_new_session(
 ) -> None:
     """The user's lock lets a session insert through, so a sign-in cannot deadlock with it."""
     await login(client, temporary_a)
-    locked, resume = pause_after(monkeypatch, "lock_for_password_change")
+    locked, resume = pause_after(monkeypatch, users_repository, "lock_user")
     choosing = asyncio.create_task(choose(client))
     await asyncio.wait_for(locked.wait(), FAILSAFE_SECONDS)
     try:
