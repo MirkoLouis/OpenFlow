@@ -16,12 +16,12 @@ from openflow.core.mfa_secrets import (
     new_recovery_codes,
     normalize_code,
 )
-from openflow.core.security import hash_token
 from openflow.repositories import login_challenges as challenges_repository
 from openflow.repositories import mfa as mfa_repository
 from openflow.repositories import sessions as sessions_repository
 from openflow.repositories import users as users_repository
 from openflow.services.auth import LoginResult, SecondFactor, open_session
+from openflow.services.login_challenge import challenge_invalid, resolve_challenge
 
 # Five wrong guesses in a row lock; each further five double the lock, up to an hour.
 LOCK_EVERY = 5
@@ -36,26 +36,6 @@ class SetupResult:
 
     login: LoginResult
     recovery_codes: list[str]
-
-
-def challenge_invalid() -> AppError:
-    """The one answer for a challenge that is missing, used, expired, replaced or misused."""
-    return AppError(error_catalog.AUTH_LOGIN_CHALLENGE_INVALID)
-
-
-async def resolve_challenge(
-    session: AsyncSession, token: str | None, purpose: str
-) -> tuple[challenges_repository.Challenge, bytes]:
-    """Find the live challenge for this route, bind its tenant and return it with its hash."""
-    if not token:
-        raise challenge_invalid()
-    token_hash = hash_token(token)
-    challenge = await challenges_repository.resolve(session, token_hash)
-    # A challenge only fits its own route: a setup cannot stand in for a code, or the reverse.
-    if challenge is None or challenge.purpose != purpose:
-        raise challenge_invalid()
-    await set_org_context(session, challenge.org_id)
-    return challenge, token_hash
 
 
 async def verify_code(

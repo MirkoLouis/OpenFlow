@@ -11,6 +11,9 @@ SESSION_COOKIE = "openflow_session"
 # Name of the HttpOnly cookie that carries a login challenge (sent to /api/auth only).
 LOGIN_CHALLENGE_COOKIE = "openflow_login"
 
+# The shortest password a person may choose.
+PASSWORD_MIN_LENGTH = 8
+
 # Argon2id with the library defaults.
 _PASSWORD_HASHER = PasswordHasher()
 

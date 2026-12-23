@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from openflow.core import audit, error_catalog
 from openflow.core.db import set_org_context, violated_constraint
 from openflow.core.errors import AppError
-from openflow.core.security import hash_password
+from openflow.core.security import PASSWORD_MIN_LENGTH, hash_password
 from openflow.repositories import orgs as orgs_repository
 from openflow.repositories import roles as roles_repository
 from openflow.repositories import users as users_repository
@@ -21,7 +21,6 @@ from openflow.services.usernames import normalize_username
 
 SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SLUG_MAX_LENGTH = 63
-PASSWORD_MIN_LENGTH = 8
 
 # Unique constraint name -> conflict spec; the global unique indexes ignore RLS.
 UNIQUE_CONFLICTS = {

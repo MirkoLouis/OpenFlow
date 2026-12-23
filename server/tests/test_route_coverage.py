@@ -78,6 +78,7 @@ def test_routes_are_actually_discovered(app_variant: FastAPI) -> None:
         "/api/health",
         "/api/auth/login",
         "/api/auth/me",
+        "/api/auth/new-password",
         "/api/jobs",
         "/api/jobs/{job_id}",
         "/api/jobs/{job_id}/team",

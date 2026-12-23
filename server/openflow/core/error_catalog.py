@@ -285,6 +285,13 @@ USER_INVALID_EMAIL = ErrorSpec(
 USER_USERNAME_TAKEN = ErrorSpec(
     "user.username_taken", "conflict", 409, "That username is already taken", "user"
 )
+USER_PASSWORD_UNCHANGED = ErrorSpec(
+    "user.password_unchanged",
+    "validation",
+    422,
+    "Choose a password that differs from the temporary one",
+    "user",
+)
 DEMO_EXISTS = ErrorSpec(
     "demo.exists", "conflict", 409, "Demo data already exists; seed-demo only runs once", "demo"
 )

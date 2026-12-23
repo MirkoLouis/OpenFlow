@@ -16,9 +16,13 @@ from openflow.schemas.auth import (
     MeResponse,
     MfaCodeResponse,
     MfaSetupResponse,
+    NewPasswordRequest,
+    NewPasswordResponse,
     SignedInResponse,
 )
 from openflow.services import auth as auth_service
+from openflow.services import new_password as new_password_service
+from openflow.services.auth import LoginResult
 from openflow.services.login_challenge import ChallengeIssued
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -100,13 +104,43 @@ async def login(
         mfa_required=settings.mfa_required,
         cipher=cipher,
     )
-    # A challenge never sets the session cookie: only the second step can.
+    return answer_sign_in(response, settings, result)
+
+
+@router.post("/new-password", dependencies=[Depends(public_route())])
+async def new_password(
+    body: NewPasswordRequest,
+    request: Request,
+    response: Response,
+    session: DbSession,
+    settings: Annotated[Settings, Depends(app_settings)],
+    cipher: Annotated[SecretCipher, Depends(secret_cipher)],
+) -> LoginResponse:
+    """Replace a temporary password; the login challenge cookie proves it was typed."""
+    result = await new_password_service.choose_password(
+        session,
+        request.cookies.get(LOGIN_CHALLENGE_COOKIE),
+        body.new_password,
+        cipher=cipher,
+        ttl_hours=settings.session_ttl_hours,
+        mfa_required=settings.mfa_required,
+    )
+    return answer_sign_in(response, settings, result)
+
+
+def answer_sign_in(
+    response: Response, settings: Settings, result: LoginResult | ChallengeIssued
+) -> LoginResponse:
+    """Set the cookie that fits the outcome of a password step and build its answer."""
+    # A challenge never sets the session cookie: only a later step can.
     if isinstance(result, ChallengeIssued):
         response.set_cookie(
             value=result.token,
             max_age=result.max_age_seconds,
             **challenge_cookie_attributes(settings),  # pyright: ignore[reportArgumentType]
         )
+        if result.purpose == "password":
+            return NewPasswordResponse()
         if result.secret is None or result.qr_data_uri is None:
             return MfaCodeResponse()
         return MfaSetupResponse(secret=result.secret, qr_data_uri=result.qr_data_uri)

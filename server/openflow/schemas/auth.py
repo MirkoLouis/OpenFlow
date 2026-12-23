@@ -5,6 +5,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from openflow.core.security import PASSWORD_MIN_LENGTH
+
 # Trimmed and not blank. The format is not checked: names from before the username rules may
 # break them. The password is taken verbatim.
 UsernameInput = Annotated[
@@ -18,6 +20,12 @@ class LoginRequest(BaseModel):
 
     username: UsernameInput
     password: PasswordInput
+
+
+class NewPasswordRequest(BaseModel):
+    """The password a user chooses to replace a temporary one."""
+
+    new_password: Annotated[str, StringConstraints(min_length=PASSWORD_MIN_LENGTH, max_length=1024)]
 
 
 class UserOut(BaseModel):
@@ -66,9 +74,16 @@ class MfaSetupResponse(BaseModel):
     qr_data_uri: str
 
 
-# What /api/auth/login answers, told apart by `status`.
+class NewPasswordResponse(BaseModel):
+    """The password was right but temporary; the user must choose their own."""
+
+    status: Literal["new_password"] = "new_password"
+
+
+# What /api/auth/login and /api/auth/new-password answer, told apart by `status`.
 LoginResponse = Annotated[
-    SignedInResponse | MfaCodeResponse | MfaSetupResponse, Field(discriminator="status")
+    SignedInResponse | MfaCodeResponse | MfaSetupResponse | NewPasswordResponse,
+    Field(discriminator="status"),
 ]
 
 # A code is short even with spaces or dashes; the cap keeps hostile input small.
