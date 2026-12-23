@@ -34,7 +34,9 @@ Design: `docs/superpowers/specs/2026-12-15-user-management-design.md`.
 - **It is valid for 7 days, stored as an Argon2id hash and shown once.** It
   opens no session. It leads to a login challenge of 15 minutes, in which the
   user chooses a password of at least 8 characters that differs from it. The
-  authenticator steps of ADR 0015 follow as after any sign-in.
+  authenticator steps of ADR 0015 follow as after any sign-in. Choosing has a
+  limit of its own, five tries in five minutes per user, apart from the
+  sign-in limits.
 - **A new temporary password, a deactivation and a reactivation** end the
   user's sessions and any sign-in in progress. The authenticator and its
   recovery codes stay. A new temporary password does not reactivate anyone.
@@ -49,7 +51,9 @@ Design: `docs/superpowers/specs/2026-12-15-user-management-design.md`.
   organization and the user are locked `FOR NO KEY UPDATE`. Every insert that
   refers to a row takes `KEY SHARE` on it, which `FOR UPDATE` blocks: a
   sign-in that holds its challenge and inserts its session could deadlock with
-  a change that holds the user and deletes that challenge.
+  a change that holds the user and deletes that challenge. A new username still
+  raises the user's lock to `FOR UPDATE`: Postgres does that for an update of
+  a column with a unique index.
 - **Every change is audited** with the admin, the user, the roles before and
   after and, for a creation or an edit, the names of the changed fields. No
   passwords and no email addresses.
@@ -80,9 +84,12 @@ Design: `docs/superpowers/specs/2026-12-15-user-management-design.md`.
   password, and the person notices that their old one no longer works.
 - **Some requests that meet can deadlock.** A change on the account page can
   meet a reset or deactivation of the same user while that user has a second
-  session. Two admins can deactivate or reset each other at the same moment.
-  Postgres ends one request, which answers with the retryable 503
-  `dependency.database_conflict`, or it is refused as signed out.
+  session. A reset or deactivation of an admin can meet any change to users
+  that this admin is making, because their request holds its session row
+  (`last_seen_at`) while it waits for the organization's lock. Two admins who
+  deactivate or reset each other are one case. Postgres ends one request,
+  which answers with the retryable 503 `dependency.database_conflict`, or it
+  is refused as signed out.
 - "Already taken" can reveal that another organization uses a username.
 - There is no email, so the admin hands the temporary password over. A
   password that was not noted down cannot be shown again.
