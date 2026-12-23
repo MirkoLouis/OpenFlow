@@ -94,7 +94,9 @@ Design: `docs/superpowers/specs/2026-12-15-user-management-design.md`.
 - There is no email, so the admin hands the temporary password over. A
   password that was not noted down cannot be shown again.
 - Going back to migration `0009` drops the expiry. A temporary password, even
-  an expired one, then works as an ordinary password.
+  an expired one, then works as an ordinary password. The previous image does
+  not start on the newer schema, because its migration step fails. The old
+  code started without that step would ignore the expiry, too.
 - Not included yet: the MFA setting per user, and resetting MFA from the page.
 
 ## AI Assistance
