@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from openflow.core.config import Settings
 from openflow.core.db import session_factory_for, set_org_context
 from openflow.core.mfa_secrets import SecretCipher, new_totp_secret
+from openflow.core.rate_limit import LoginRateLimiter
 from openflow.core.security import LOGIN_CHALLENGE_COOKIE, SESSION_COOKIE, hash_password
 from openflow.core.temporary_password import (
     TEMPORARY_PASSWORD_DAYS,
@@ -26,6 +27,7 @@ from openflow.core.temporary_password import (
 from openflow.repositories import sessions as sessions_repository
 from openflow.repositories import users as users_repository
 from openflow.services import auth as auth_service
+from openflow.services import new_password as new_password_service
 from tests.concurrency_helpers import FAILSAFE_SECONDS, done_or_blocked, pause_after
 from tests.conftest import TEST_PASSWORD, SeededUser, client_with, seed_user_with_role
 from tests.mfa_helpers import audit_actions, code_for, error_code, login, post_code, rows
@@ -587,6 +589,105 @@ async def test_deactivated_user_cannot_choose_a_password(
     assert SESSION_COOKIE not in client.cookies
     assert await table_count(owner_engine, temporary_a, "sessions") == 0
     assert await rows(owner_engine, temporary_a.org_id, query) == before
+
+
+async def spend_attempts(client: httpx.AsyncClient, count: int = 5) -> None:
+    """Send the unchanged temporary password, which is refused after it counted as a try."""
+    for _ in range(count):
+        response = await choose(client, TEMPORARY)
+        assert error_code(response) == "user.password_unchanged", response.text
+
+
+def assert_limited(response: httpx.Response) -> None:
+    """The answer of a reached limit, with the time to wait."""
+    assert (response.status_code, error_code(response)) == (429, "auth.too_many_attempts")
+    assert int(response.headers["Retry-After"]) > 0
+
+
+async def test_a_blocked_choice_waits_for_no_lock_and_hashes_nothing(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    owner_engine: AsyncEngine,
+    temporary_a: SeededUser,
+) -> None:
+    """The sixth try is refused before the user's row is locked or Argon2 runs."""
+    await login(client, temporary_a)
+    await spend_attempts(client)
+    costly: list[str] = []
+    for name in ("verify_password", "hash_password"):
+        monkeypatch.setattr(
+            new_password_service, name, lambda *args, name=name: costly.append(name)
+        )
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        await set_org_context(session, temporary_a.org_id)
+        await users_repository.lock_user(session, temporary_a.user_id)
+        choosing = asyncio.create_task(choose(client))
+        state = await done_or_blocked(owner_engine, temporary_a.org_id, choosing)
+    assert_limited(await choosing)
+    assert state == "done"
+    assert costly == []
+
+
+async def test_parallel_choices_cannot_pass_the_limit(
+    client: httpx.AsyncClient, temporary_a: SeededUser
+) -> None:
+    """Of eight at once, five are tried."""
+    await login(client, temporary_a)
+    answers = await asyncio.gather(*(choose(client, TEMPORARY) for _ in range(8)))
+    assert sorted(answer.status_code for answer in answers) == [422] * 5 + [429] * 3
+
+
+async def test_a_blocked_choice_works_again_after_the_window(
+    test_settings: Settings, temporary_a: SeededUser
+) -> None:
+    """A refusal by the limit leaves the challenge and the temporary password usable."""
+    now = [1000.0]
+    async with client_with(test_settings, LoginRateLimiter(clock=lambda: now[0])) as client:
+        await login(client, temporary_a)
+        await spend_attempts(client)
+        assert_limited(await choose(client))
+        now[0] += 301
+        assert (await choose(client)).json()["status"] == "signed_in"
+
+
+async def test_the_choice_limit_is_apart_from_signing_in(
+    client: httpx.AsyncClient, temporary_a: SeededUser
+) -> None:
+    """Signing in still works while choosing is blocked, and does not unblock it."""
+    await login(client, temporary_a)
+    await spend_attempts(client)
+    assert_limited(await choose(client))
+    assert (await login(client, temporary_a)).json() == {"status": "new_password"}
+    assert_limited(await choose(client))
+
+
+async def test_the_choice_limit_is_per_user(
+    client: httpx.AsyncClient,
+    owner_engine: AsyncEngine,
+    org_a: SeededUser,
+    temporary_a: SeededUser,
+) -> None:
+    """One user's blocked step does not block another's."""
+    await login(client, temporary_a)
+    await spend_attempts(client)
+    assert_limited(await choose(client))
+    other = await make_temporary(owner_engine, org_a)
+    client.cookies.clear()
+    await login(client, other)
+    assert (await choose(client)).status_code == 200
+
+
+async def test_a_chosen_password_resets_the_limit(
+    client: httpx.AsyncClient, owner_engine: AsyncEngine, temporary_a: SeededUser
+) -> None:
+    """After a success all five tries are there again."""
+    await login(client, temporary_a)
+    await spend_attempts(client, 4)
+    assert (await choose(client)).status_code == 200
+    await make_temporary(owner_engine, temporary_a)
+    client.cookies.clear()
+    await login(client, temporary_a)
+    await spend_attempts(client)
 
 
 async def test_choosing_does_not_block_a_new_session(

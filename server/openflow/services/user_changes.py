@@ -5,7 +5,7 @@ is the only way to reach a write. Lock order: organization, user, MFA credential
 challenge, sessions.
 """
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -55,12 +55,39 @@ class UserChange:
     user: roles_repository.UserAccess
 
 
+# Slow work of a change, such as hashing: it runs for a proven admin and before any lock.
+BeforeLock = Callable[[], Awaitable[None]]
+
+
+class TemporaryPassword:
+    """A new temporary password; its slow hash is made by make_hash."""
+
+    # Left unset until then, so storing it without the hash fails instead of writing a blank.
+    password_hash: str
+
+    def __init__(self) -> None:
+        """Draw the password."""
+        self.password = new_temporary_password()
+
+    async def make_hash(self) -> None:
+        """Hash the password off the event loop."""
+        self.password_hash = await run_in_threadpool(hash_password, self.password)
+
+
 async def start_change(
-    session: AsyncSession, principal: Principal, permission: str, check: PasswordCheck
+    session: AsyncSession,
+    principal: Principal,
+    permission: str,
+    check: PasswordCheck,
+    *,
+    before_lock: BeforeLock | None = None,
 ) -> dict[str, Scope]:
     """Prove the admin's password, lock the organization and return the admin's grants now."""
-    # Before the lock: the password hash is slow to check by design.
+    # Checking and making a password hash are slow by design: nobody waits for the lock
+    # meanwhile, and a refused password pays for no new hash.
     await prove_password(session, principal.user_id, check)
+    if before_lock is not None:
+        await before_lock()
     await orgs_repository.lock_org(session, principal.org_id)
     # What the request was let in with may be outdated by a change that held the lock.
     admin = await find_user(session, principal.org_id, principal.user_id)
@@ -78,9 +105,13 @@ async def start_user_change(
     permission: str,
     check: PasswordCheck,
     user_id: UUID,
+    *,
+    before_lock: BeforeLock | None = None,
 ) -> UserChange:
     """start_change, then lock the user and require that the admin covers their privileges."""
-    admin_grants = await start_change(session, principal, permission, check)
+    admin_grants = await start_change(
+        session, principal, permission, check, before_lock=before_lock
+    )
     await users_repository.lock_user(session, user_id)
     user = await find_user(session, principal.org_id, user_id)
     if user is None:
@@ -96,18 +127,16 @@ async def start_action_on_another_user(
     permission: str,
     check: PasswordCheck,
     user_id: UUID,
+    *,
+    before_lock: BeforeLock | None = None,
 ) -> UserChange:
     """start_user_change for the actions that nobody takes on their own account."""
-    change = await start_user_change(session, principal, permission, check, user_id)
+    change = await start_user_change(
+        session, principal, permission, check, user_id, before_lock=before_lock
+    )
     if user_id == principal.user_id:
         raise AppError(error_catalog.USER_OWN_ACCOUNT)
     return change
-
-
-async def new_hashed_temporary_password() -> tuple[str, str]:
-    """A temporary password and its hash; call before start_change, hashing is slow."""
-    password = new_temporary_password()
-    return password, await run_in_threadpool(hash_password, password)
 
 
 async def end_sign_ins(session: AsyncSession, user_id: UUID) -> None:
@@ -226,8 +255,10 @@ async def create_user(
     mfa_required: bool,
 ) -> CreatedUserOut:
     """Create a user with a temporary password, which is returned only here."""
-    temporary_password, password_hash = await new_hashed_temporary_password()
-    admin_grants = await start_change(session, principal, USER_INVITE_PERMISSION, check)
+    temporary = TemporaryPassword()
+    admin_grants = await start_change(
+        session, principal, USER_INVITE_PERMISSION, check, before_lock=temporary.make_hash
+    )
     profile = checked_profile(fields)
     role_ids = await resolve_roles(session, principal.org_id, admin_grants, fields.role_keys)
     async with unique_conflicts(session):
@@ -237,7 +268,7 @@ async def create_user(
             username=profile.username,
             display_name=profile.display_name,
             email=profile.email,
-            password_hash=password_hash,
+            password_hash=temporary.password_hash,
             valid_days=TEMPORARY_PASSWORD_DAYS,
         )
     await assign_roles(session, principal.org_id, user_id, role_ids)
@@ -245,7 +276,7 @@ async def create_user(
         session, principal, "user.created", user_id, None, profile, list(role_ids)
     )
     user = await present_stored(session, principal, user_id, mfa_required=mfa_required)
-    return CreatedUserOut(user=user, temporary_password=temporary_password)
+    return CreatedUserOut(user=user, temporary_password=temporary.password)
 
 
 async def update_user(
@@ -292,16 +323,21 @@ async def give_temporary_password(
     session: AsyncSession, principal: Principal, user_id: UUID, check: PasswordCheck
 ) -> str:
     """Replace the user's password by a temporary one, which is returned only here."""
-    temporary_password, password_hash = await new_hashed_temporary_password()
+    temporary = TemporaryPassword()
     change = await start_action_on_another_user(
-        session, principal, roles_service.ROLE_MANAGE_PERMISSION, check, user_id
+        session,
+        principal,
+        roles_service.ROLE_MANAGE_PERMISSION,
+        check,
+        user_id,
+        before_lock=temporary.make_hash,
     )
     await users_repository.set_password(
-        session, user_id, password_hash, valid_days=TEMPORARY_PASSWORD_DAYS
+        session, user_id, temporary.password_hash, valid_days=TEMPORARY_PASSWORD_DAYS
     )
     await end_sign_ins(session, user_id)
     await record_account_action(session, principal, "user.temporary_password_set", change.user)
-    return temporary_password
+    return temporary.password
 
 
 async def deactivate_user(

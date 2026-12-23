@@ -27,6 +27,7 @@ from openflow.core.config import Settings
 from openflow.core.db import engine_for, session_factory_for, set_org_context
 from openflow.core.logging import configure_logging
 from openflow.core.mfa_secrets import matched_time_step, new_encryption_key
+from openflow.core.rate_limit import LoginRateLimiter
 from openflow.core.security import hash_password
 from openflow.main import create_app
 from openflow.repositories import roles as roles_repository
@@ -283,9 +284,16 @@ async def evaluator_a(owner_engine: AsyncEngine, org_a: SeededUser) -> SeededUse
 
 
 @asynccontextmanager
-async def client_with(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
-    """A same-origin client on a fresh app built from the settings."""
+async def client_with(
+    settings: Settings, limiter: LoginRateLimiter | None = None
+) -> AsyncIterator[httpx.AsyncClient]:
+    """A same-origin client on a fresh app built from the settings.
+
+    A limiter replaces the app's own, so that a test can move its clock.
+    """
     app = create_app(settings)
+    if limiter is not None:
+        app.state.login_rate_limiter = limiter
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
         base_url=TEST_ORIGIN,

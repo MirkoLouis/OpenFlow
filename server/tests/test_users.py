@@ -20,6 +20,7 @@ from openflow.repositories import orgs as orgs_repository
 from openflow.repositories import roles as roles_repository
 from openflow.repositories import sessions as sessions_repository
 from openflow.repositories import users as users_repository
+from openflow.services import user_changes
 from openflow.services.roles import PRESET_ROLES, permission_catalog
 from tests.concurrency_helpers import FAILSAFE_SECONDS, done_or_blocked, pause_after
 from tests.conftest import (
@@ -477,6 +478,64 @@ async def test_wrong_admin_password_stores_nothing_and_is_limited(
     assert refusal(blocked) == (429, "auth.too_many_attempts")
     assert int(blocked.headers["Retry-After"]) > 0
     assert await stored_state(owner_engine, org_id) == before
+
+
+def record_hashing(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Note each temporary password hash and each organization lock, in order."""
+    events: list[str] = []
+    real_hash, real_lock = user_changes.hash_password, orgs_repository.lock_org
+
+    def hashing(password: str) -> str:
+        """Note the hash, then make it."""
+        events.append("hash")
+        return real_hash(password)
+
+    async def locking(session: AsyncSession, org_id: UUID) -> None:
+        """Note the lock, then take it."""
+        events.append("lock")
+        await real_lock(session, org_id)
+
+    monkeypatch.setattr(user_changes, "hash_password", hashing)
+    monkeypatch.setattr(orgs_repository, "lock_org", locking)
+    return events
+
+
+async def make_temporary_password(
+    change: str, client: httpx.AsyncClient, target: SeededUser, password: str = TEST_PASSWORD
+) -> httpx.Response:
+    """Do one of the two changes that hand out a temporary password."""
+    if change == "create":
+        return await client.post(BASE, json=new_user_body(password=password))
+    return await act(client, target.user_id, "temporary-password", password)
+
+
+@pytest.mark.parametrize("change", ["create", "reset"])
+async def test_a_refused_admin_password_costs_no_hash(
+    change: str, login_as: LoginAs, monkeypatch: pytest.MonkeyPatch, org_users: OrgUsers
+) -> None:
+    """Neither a wrong password nor a reached limit pays for the slow hash."""
+    target = org_users[("a", "recruiter")]
+    admin = await login_as("hr_admin")
+    events = record_hashing(monkeypatch)
+    for _ in range(5):
+        wrong = await make_temporary_password(change, admin, target, "wrong password")
+        assert refusal(wrong) == (401, "auth.invalid_credentials")
+    blocked = await make_temporary_password(change, admin, target)
+    assert refusal(blocked) == (429, "auth.too_many_attempts")
+    assert events == []
+
+
+@pytest.mark.parametrize("change", ["create", "reset"])
+async def test_the_temporary_password_is_hashed_before_the_organization_is_locked(
+    change: str, login_as: LoginAs, monkeypatch: pytest.MonkeyPatch, org_users: OrgUsers
+) -> None:
+    """Hashing is slow, so no other change waits for it."""
+    target = org_users[("a", "recruiter")]
+    admin = await login_as("hr_admin")
+    events = record_hashing(monkeypatch)
+    response = await make_temporary_password(change, admin, target)
+    assert response.status_code in (200, 201), response.text
+    assert events == ["hash", "lock"]
 
 
 # --- editing ---

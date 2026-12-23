@@ -221,6 +221,17 @@ describe("LoginPage new password step", () => {
         expect(count(log, CHOOSE)).toBe(2);
     });
 
+    it("keeps the form and says when to try again after too many attempts", async () => {
+        const blocked = errorReply(429, "auth.too_many_attempts", { "Retry-After": "120" });
+        const { user } = await openStep([blocked]);
+        await choose(user, CHOSEN);
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+            "Too many attempts. Try again in 2 minutes.",
+        );
+        expect(newField()).toHaveValue(CHOSEN);
+        expect(newField()).not.toHaveAttribute("aria-invalid");
+    });
+
     it("keeps what was typed after a server fault and can send it again", async () => {
         const { user } = await openStep([errorReply(500, "internal.unexpected"), SIGNED_IN]);
         await choose(user, CHOSEN);

@@ -114,11 +114,13 @@ async def new_password(
     response: Response,
     session: DbSession,
     settings: Annotated[Settings, Depends(app_settings)],
+    limiter: Annotated[LoginRateLimiter, Depends(login_rate_limiter)],
     cipher: Annotated[SecretCipher, Depends(secret_cipher)],
 ) -> LoginResponse:
     """Replace a temporary password; the login challenge cookie proves it was typed."""
     result = await new_password_service.choose_password(
         session,
+        limiter,
         request.cookies.get(LOGIN_CHALLENGE_COOKIE),
         body.new_password,
         cipher=cipher,
