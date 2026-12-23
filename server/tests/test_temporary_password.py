@@ -12,7 +12,7 @@ import pytest
 import pytest_asyncio
 import structlog.testing
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from openflow.core.config import Settings
 from openflow.core.db import session_factory_for, set_org_context
@@ -23,6 +23,7 @@ from openflow.core.temporary_password import (
     WORDS,
     new_temporary_password,
 )
+from openflow.repositories import login_challenges as challenges_repository
 from openflow.repositories import sessions as sessions_repository
 from openflow.repositories import users as users_repository
 from openflow.services import auth as auth_service
@@ -30,6 +31,7 @@ from tests.conftest import TEST_PASSWORD, SeededUser, client_with, seed_user_wit
 from tests.mfa_helpers import audit_actions, code_for, error_code, login, post_code, rows
 
 TEMPORARY = "mango-river-42"
+NEW_TEMPORARY = "kiwi-otter-17"
 CHOSEN = "my own passphrase"
 # Only a failsafe so that a broken test cannot hang; no assertion depends on it.
 FAILSAFE_SECONDS = 10
@@ -457,7 +459,7 @@ def pause_after(monkeypatch: pytest.MonkeyPatch, name: str) -> tuple[asyncio.Eve
 
 
 async def done_or_blocked(
-    owner_engine: AsyncEngine, user: SeededUser, task: asyncio.Task[None]
+    owner_engine: AsyncEngine, user: SeededUser, task: asyncio.Task[Any]
 ) -> str:
     """Wait until the task has finished or a database session waits for a lock."""
     async with asyncio.timeout(FAILSAFE_SECONDS):
@@ -465,8 +467,9 @@ async def done_or_blocked(
             waiting = await rows(
                 owner_engine,
                 user.org_id,
-                "SELECT 1 FROM pg_stat_activity "
-                "WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                # pg_locks, because the owner role cannot see what the app role waits for.
+                "SELECT 1 FROM pg_locks AS l JOIN pg_stat_activity AS a ON a.pid = l.pid "
+                "WHERE a.datname = current_database() AND NOT l.granted",
             )
             if waiting:
                 return "blocked"
@@ -501,6 +504,125 @@ async def test_password_change_waits_for_a_sign_in_and_ends_its_session(
     assert (await signing_in).status_code == 200
     assert state == "blocked"
     assert await table_count(owner_engine, evaluator_a, "sessions") == 0
+
+
+async def give_new_temporary_password(session: AsyncSession, user: SeededUser) -> None:
+    """The first write of an admin's new temporary password: it needs the user's row."""
+    await set_org_context(session, user.org_id)
+    await users_repository.set_password(
+        session, user.user_id, cached_hash(NEW_TEMPORARY), valid_days=TEMPORARY_PASSWORD_DAYS
+    )
+
+
+async def sign_the_user_out(session: AsyncSession, user: SeededUser) -> None:
+    """The rest of it: any sign-in in progress and every session end."""
+    await challenges_repository.delete_for_user(session, user.user_id)
+    await sessions_repository.delete_sessions_of_user(session, user.user_id)
+
+
+async def assert_only_the_admins_password_works(
+    client: httpx.AsyncClient, owner_engine: AsyncEngine, user: SeededUser
+) -> None:
+    """Nothing from before is left, and only the new temporary password signs in."""
+    assert await table_count(owner_engine, user, "sessions") == 0
+    assert await table_count(owner_engine, user, "login_challenges") == 0
+    client.cookies.clear()
+    for password in (CHOSEN, user.password):
+        refused = await client.post(
+            "/api/auth/login", json={"username": user.username, "password": password}
+        )
+        assert error_code(refused) == "auth.invalid_credentials"
+    accepted = await client.post(
+        "/api/auth/login", json={"username": user.username, "password": NEW_TEMPORARY}
+    )
+    assert accepted.json() == {"status": "new_password"}
+
+
+async def test_new_temporary_password_waits_for_a_choice_and_replaces_it(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    owner_engine: AsyncEngine,
+    temporary_a: SeededUser,
+) -> None:
+    """The choice holds the user's row first: the admin's change comes after it and wins."""
+    await login(client, temporary_a)
+    locked, resume = pause_after(monkeypatch, "lock_for_password_change")
+
+    async def replace_password() -> None:
+        """The admin's whole transaction."""
+        async with session_factory_for(owner_engine)() as session, session.begin():
+            await give_new_temporary_password(session, temporary_a)
+            await sign_the_user_out(session, temporary_a)
+
+    choosing = asyncio.create_task(choose(client))
+    await asyncio.wait_for(locked.wait(), FAILSAFE_SECONDS)
+    replacing = asyncio.create_task(replace_password())
+    state = await done_or_blocked(owner_engine, temporary_a, replacing)
+    resume.set()
+    response = await choosing
+    await replacing
+    assert state == "blocked"
+    assert response.status_code == 200, response.text
+    await assert_only_the_admins_password_works(client, owner_engine, temporary_a)
+
+
+async def test_choice_waits_for_a_new_temporary_password_and_is_refused(
+    client: httpx.AsyncClient, owner_engine: AsyncEngine, temporary_a: SeededUser
+) -> None:
+    """The admin holds the user's row first: the waiting choice changes nothing."""
+    await login(client, temporary_a)
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        await give_new_temporary_password(session, temporary_a)
+        choosing = asyncio.create_task(choose(client))
+        state = await done_or_blocked(owner_engine, temporary_a, choosing)
+        await sign_the_user_out(session, temporary_a)
+    response = await choosing
+    assert state == "blocked"
+    assert (response.status_code, error_code(response)) == (401, "auth.login_challenge_invalid")
+    changes = await audit_actions(owner_engine, temporary_a.org_id, "auth.password_changed")
+    assert changes == []
+    await assert_only_the_admins_password_works(client, owner_engine, temporary_a)
+
+
+@pytest.mark.parametrize("moment", ["between_the_steps", "during_the_choice"])
+async def test_deactivated_user_cannot_choose_a_password(
+    moment: str,
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    owner_engine: AsyncEngine,
+    temporary_a: SeededUser,
+) -> None:
+    """Deactivation after the sign-in leaves the password as it was and opens nothing."""
+    await login(client, temporary_a)
+    query = "SELECT password_hash, password_expires_at FROM users ORDER BY id"
+    before = await rows(owner_engine, temporary_a.org_id, query)
+
+    async def deactivate() -> None:
+        """Turn the user off and commit."""
+        await rows(
+            owner_engine,
+            temporary_a.org_id,
+            "UPDATE users SET is_active = false WHERE id = :user_id",
+            user_id=temporary_a.user_id,
+        )
+
+    if moment == "between_the_steps":
+        await deactivate()
+    else:
+        # After the route has resolved the challenge, before it locks the user.
+        real_lock = users_repository.lock_for_password_change
+
+        async def deactivate_then_lock(*args: Any) -> Any:
+            """Commit the deactivation, then run the real query."""
+            await deactivate()
+            return await real_lock(*args)
+
+        monkeypatch.setattr(users_repository, "lock_for_password_change", deactivate_then_lock)
+    response = await choose(client)
+    assert (response.status_code, error_code(response)) == (401, "auth.login_challenge_invalid")
+    assert SESSION_COOKIE not in client.cookies
+    assert await table_count(owner_engine, temporary_a, "sessions") == 0
+    assert await rows(owner_engine, temporary_a.org_id, query) == before
 
 
 async def test_choosing_does_not_block_a_new_session(
