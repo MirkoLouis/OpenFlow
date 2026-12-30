@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { confirmMfaSetup, type Me, type SignInResult } from "./authApi";
+import { MfaChoiceStep } from "./MfaChoiceStep";
 import { MfaCodeStep } from "./MfaCodeStep";
 import { MfaSetupStep } from "./MfaSetupStep";
 import { NewPasswordStep } from "./NewPasswordStep";
@@ -15,6 +16,7 @@ import { startSession } from "./useSwitchUser";
 type Step =
     | { kind: "password"; notice: string | null; returned: boolean }
     | { kind: "new-password" }
+    | { kind: "mfa-choice" }
     | { kind: "code" }
     | { kind: "setup"; secret: string; qrDataUri: string }
     | { kind: "recovery"; me: Me; codes: string[] };
@@ -53,6 +55,7 @@ export function LoginPage() {
     const onPasswordResult = (result: SignInResult) => {
         if (result.status === "signed_in") return leave(result.me);
         if (result.status === "new_password") return setStep({ kind: "new-password" });
+        if (result.status === "mfa_choice") return setStep({ kind: "mfa-choice" });
         if (result.status === "mfa_code") return setStep({ kind: "code" });
         setStep({ kind: "setup", secret: result.secret, qrDataUri: result.qr_data_uri });
     };
@@ -74,6 +77,13 @@ export function LoginPage() {
             )}
             {step.kind === "new-password" && (
                 <NewPasswordStep
+                    onResult={onPasswordResult}
+                    onRestart={toPassword}
+                    onBack={() => toPassword(null)}
+                />
+            )}
+            {step.kind === "mfa-choice" && (
+                <MfaChoiceStep
                     onResult={onPasswordResult}
                     onRestart={toPassword}
                     onBack={() => toPassword(null)}

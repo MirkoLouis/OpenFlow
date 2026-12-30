@@ -37,7 +37,7 @@ export const PASSWORD_MIN_LENGTH = 8;
 // Mirrors server NewPasswordRequest's max_length (server/openflow/schemas/auth.py).
 export const PASSWORD_MAX_LENGTH = 1024;
 
-// Mirrors server SignedInResponse, MfaCodeResponse, MfaSetupResponse and NewPasswordResponse.
+// Mirrors server LoginResponse (server/openflow/schemas/auth.py).
 const signInResultSchema = z.discriminatedUnion("status", [
     z.object({ status: z.literal("signed_in"), me: meSchema }),
     z.object({ status: z.literal("mfa_code") }),
@@ -47,13 +47,15 @@ const signInResultSchema = z.discriminatedUnion("status", [
         qr_data_uri: qrDataUriSchema,
     }),
     z.object({ status: z.literal("new_password") }),
+    z.object({ status: z.literal("mfa_choice") }),
 ]);
 
 export type SignInResult =
     | { status: "signed_in"; me: Me }
     | { status: "mfa_code" }
     | { status: "mfa_setup"; secret: string; qr_data_uri: string }
-    | { status: "new_password" };
+    | { status: "new_password" }
+    | { status: "mfa_choice" };
 
 const setupResultSchema = z.object({ me: meSchema, recovery_codes: z.array(z.string()) });
 
@@ -75,6 +77,12 @@ export async function chooseNewPassword(password: string): Promise<SignInResult>
     const payload = await apiClient.post<unknown>("/api/auth/new-password", {
         new_password: password,
     });
+    return parseWith(signInResultSchema, payload);
+}
+
+// Answers whether the first owner's own account requires MFA; answers like login.
+export async function chooseMfa(required: boolean): Promise<SignInResult> {
+    const payload = await apiClient.post<unknown>("/api/auth/mfa-choice", { required });
     return parseWith(signInResultSchema, payload);
 }
 
