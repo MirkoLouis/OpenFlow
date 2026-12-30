@@ -1,4 +1,4 @@
-"""User administration endpoints: list, create, edit, new password, deactivate, reactivate."""
+"""User administration endpoints: list, create, edit, new password, reset MFA, turn off and on."""
 
 from typing import Annotated
 from uuid import UUID
@@ -107,6 +107,18 @@ async def give_temporary_password(
         session, principal, user_id, check
     )
     return TemporaryPasswordOut(temporary_password=password)
+
+
+@router.post("/{user_id}/reset-mfa", status_code=204)
+async def reset_mfa(
+    user_id: UUID,
+    session: DbSession,
+    principal: Annotated[Principal, Depends(require(ROLE_MANAGE_PERMISSION))],
+    check: Annotated[PasswordCheck, Depends(step_up_check)],
+) -> Response:
+    """Remove the user's authenticator and recovery codes and end their sessions."""
+    await user_changes_service.reset_mfa(session, principal, user_id, check)
+    return Response(status_code=204)
 
 
 @router.post("/{user_id}/deactivate", status_code=204)

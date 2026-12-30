@@ -45,8 +45,13 @@ from tests.test_mfa_account import unused_code_hashes
 from tests.test_temporary_password import choose, make_temporary
 
 BASE = "/api/users"
-ACTIONS = ("temporary-password", "deactivate", "reactivate")
-ACTION_AUDITS = ("user.temporary_password_set", "user.deactivated", "user.reactivated")
+ACTIONS = ("temporary-password", "reset-mfa", "deactivate", "reactivate")
+ACTION_AUDITS = (
+    "user.temporary_password_set",
+    "auth.mfa_reset",
+    "user.deactivated",
+    "user.reactivated",
+)
 
 
 async def add_custom_role(
@@ -1097,8 +1102,8 @@ async def test_refused_actions_change_nothing(
 @pytest.mark.parametrize(
     ("held", "refused", "allowed"),
     [
-        ("role.manage", ("deactivate", "reactivate"), ("temporary-password",)),
-        ("user.deactivate", ("temporary-password",), ("deactivate", "reactivate")),
+        ("role.manage", ("deactivate", "reactivate"), ("temporary-password", "reset-mfa")),
+        ("user.deactivate", ("temporary-password", "reset-mfa"), ("deactivate", "reactivate")),
     ],
 )
 async def test_each_action_needs_its_permission(
@@ -1232,8 +1237,16 @@ async def test_reset_during_sign_in(
 
 
 @pytest.mark.parametrize("first", ["sign_in", "action"])
-@pytest.mark.parametrize("action", ["temporary-password", "deactivate"])
-@pytest.mark.parametrize("route", ["verify", "setup"])
+@pytest.mark.parametrize(
+    ("route", "action"),
+    [
+        ("verify", "temporary-password"),
+        ("verify", "deactivate"),
+        ("verify", "reset-mfa"),
+        ("setup", "temporary-password"),
+        ("setup", "deactivate"),
+    ],
+)
 async def test_waiting_for_a_code_ends_with_no_session(
     route: str,
     action: str,

@@ -1,4 +1,7 @@
-"""The reset-mfa command: what it removes, whom it leaves alone and how it races sign-in."""
+"""Resetting MFA by command and from the users page.
+
+What it removes, whom it leaves alone, and how it races sign-in and the account page.
+"""
 
 import asyncio
 from typing import Any
@@ -13,7 +16,9 @@ from openflow.core.db import session_factory_for, set_org_context
 from openflow.core.logging import configure_logging
 from openflow.core.mfa_secrets import new_encryption_key
 from openflow.core.security import LOGIN_CHALLENGE_COOKIE
+from openflow.repositories import sessions as sessions_repository
 from openflow.services import mfa as mfa_service
+from tests.concurrency_helpers import FAILSAFE_SECONDS, done_or_blocked, pause_after
 from tests.conftest import SeededUser
 from tests.mfa_helpers import (
     OWNER_USERNAME,
@@ -26,6 +31,9 @@ from tests.mfa_helpers import (
     sign_in_with_mfa,
     user_rows,
 )
+from tests.test_mfa_account import confirm, start
+from tests.test_mfa_per_user import set_policy
+from tests.test_users import act, listed, new_codes, refusal
 
 
 async def run_reset(username: str) -> Result:
@@ -207,6 +215,12 @@ async def test_failed_audit_undoes_the_deletes(
     assert await user_rows(owner_engine, org_a) == before
 
 
+async def reset_in_own_transaction(owner_engine: AsyncEngine, username: str) -> None:
+    """Run the service the way the command does."""
+    async with session_factory_for(owner_engine)() as session, session.begin():
+        await mfa_service.reset(session, username)
+
+
 async def wait_for_lock_waiter(owner_engine: AsyncEngine) -> None:
     """Return once some backend waits for a row lock (the reset reached the credential)."""
     # Bounded poll: a reset that never waits fails the test instead of hanging it.
@@ -236,13 +250,7 @@ async def test_reset_waits_for_a_verify_and_ends_its_session(
             {"user_id": org_a.user_id},
         )
         assert locked.first() is not None
-
-        async def reset_in_own_transaction() -> None:
-            """Run the service the way the command does."""
-            async with session_factory_for(owner_engine)() as session, session.begin():
-                await mfa_service.reset(session, org_a.username)
-
-        resetting = asyncio.create_task(reset_in_own_transaction())
+        resetting = asyncio.create_task(reset_in_own_transaction(owner_engine, org_a.username))
         await wait_for_lock_waiter(owner_engine)
         assert not resetting.done()
         # The "verify" finishes: it consumes its challenge and its session commits when the
@@ -260,3 +268,136 @@ async def test_reset_waits_for_a_verify_and_ends_its_session(
         )
     await asyncio.wait_for(resetting, timeout=10)
     assert set((await user_rows(owner_engine, org_a)).values()) == {0}
+
+
+# --- from the users page ---
+
+
+@pytest.mark.parametrize(
+    ("policy", "next_step"), [("roles", "mfa_setup"), ("not_required", "signed_in")]
+)
+async def test_an_admin_resets_a_user(
+    policy: Any,
+    next_step: str,
+    clients: Any,
+    owner_engine: AsyncEngine,
+    org_a: SeededUser,
+    hr_admin_a: SeededUser,
+) -> None:
+    """Everything goes but the setting; the open page ends, and the admin's own MFA stays."""
+    admin, page, waiting = await clients(), await clients(), await clients()
+    await sign_in_with_mfa(admin, org_a)
+    _, codes = await sign_in_with_mfa(page, hr_admin_a)
+    assert (await login(waiting, hr_admin_a)).json() == {"status": "mfa_code"}
+    await set_policy(owner_engine, hr_admin_a, policy)
+    others = await user_rows(owner_engine, org_a)
+
+    response = await act(admin, hr_admin_a.user_id, "reset-mfa")
+    assert (response.status_code, response.content) == (204, b""), response.text
+    assert response.headers["cache-control"] == "no-store"
+    assert set((await user_rows(owner_engine, hr_admin_a)).values()) == {0}
+    assert await user_rows(owner_engine, org_a) == others
+    assert (await page.get("/api/auth/me")).status_code == 401
+    refused = await post_code(waiting, "verify", codes[0])
+    assert refusal(refused) == (401, "auth.login_challenge_invalid")
+    assert (await listed(admin))[hr_admin_a.username]["mfa_policy"] == policy
+    assert (await login(await clients(), hr_admin_a)).json()["status"] == next_step
+    audited = await rows(
+        owner_engine,
+        org_a.org_id,
+        "SELECT actor_id, entity_id, data FROM audit_log WHERE action = 'auth.mfa_reset'",
+    )
+    assert [tuple(row) for row in audited] == [
+        (org_a.user_id, hr_admin_a.user_id, {"via": "admin"})
+    ]
+
+
+async def test_an_admin_resets_a_user_without_mfa(
+    clients: Any, owner_engine: AsyncEngine, org_a: SeededUser, evaluator_a: SeededUser
+) -> None:
+    """There is nothing to remove, so nobody is signed out and nothing is recorded."""
+    admin, page = await clients(), await clients()
+    await sign_in_with_mfa(admin, org_a)
+    await login(page, evaluator_a)
+    assert (await act(admin, evaluator_a.user_id, "reset-mfa")).status_code == 204
+    assert (await page.get("/api/auth/me")).status_code == 200
+    query = "SELECT 1 FROM audit_log WHERE action = 'auth.mfa_reset'"
+    assert await rows(owner_engine, org_a.org_id, query) == []
+
+
+async def test_an_admin_resets_an_inactive_user(
+    clients: Any, owner_engine: AsyncEngine, org_a: SeededUser, hr_admin_a: SeededUser
+) -> None:
+    """The authenticator goes and the user stays inactive."""
+    admin = await clients()
+    await sign_in_with_mfa(admin, org_a)
+    await enroll_with_codes(await clients(), hr_admin_a)
+    assert (await act(admin, hr_admin_a.user_id, "deactivate")).status_code == 204
+    assert (await act(admin, hr_admin_a.user_id, "reset-mfa")).status_code == 204
+    user = (await listed(admin))[hr_admin_a.username]
+    assert (user["is_active"], user["mfa"]) == (False, "required")
+
+
+# --- against a change on the account page ---
+
+# The user has one session here; ADR 0018 says what happens with a second one.
+
+
+@pytest.mark.parametrize("way", ["page", "command"])
+async def test_reset_meets_a_replacement(
+    way: str,
+    clients: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    owner_engine: AsyncEngine,
+    org_a: SeededUser,
+    hr_admin_a: SeededUser,
+) -> None:
+    """The replacement holds its session and then asks for the credential: both must finish."""
+    admin, target = await clients(), await clients()
+    await sign_in_with_mfa(admin, org_a)
+    _, codes = await sign_in_with_mfa(target, hr_admin_a)
+    secret = (await start(target, codes[0])).json()["secret"]
+    held, resume = pause_after(monkeypatch, sessions_repository, "lock_pending_setup")
+
+    replacing = asyncio.create_task(confirm(target, code_for(secret)))
+    await asyncio.wait_for(held.wait(), FAILSAFE_SECONDS)
+    if way == "page":
+        resetting = asyncio.create_task(act(admin, hr_admin_a.user_id, "reset-mfa"))
+    else:
+        resetting = asyncio.create_task(reset_in_own_transaction(owner_engine, hr_admin_a.username))
+    state = await done_or_blocked(owner_engine, org_a.org_id, resetting)
+    resume.set()
+    replaced, reset = await replacing, await resetting
+
+    assert state == "blocked"
+    assert replaced.status_code == 200, replaced.text
+    if way == "page":
+        assert reset.status_code == 204, reset.text
+    assert set((await user_rows(owner_engine, hr_admin_a)).values()) == {0}
+    assert (await target.get("/api/auth/me")).status_code == 401
+
+
+async def test_an_account_change_that_meets_a_reset_is_refused(
+    clients: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    owner_engine: AsyncEngine,
+    org_a: SeededUser,
+    hr_admin_a: SeededUser,
+) -> None:
+    """A request let in before the reset committed creates no codes afterwards."""
+    admin, target = await clients(), await clients()
+    await sign_in_with_mfa(admin, org_a)
+    _, codes = await sign_in_with_mfa(target, hr_admin_a)
+    deleted, resume = pause_after(monkeypatch, sessions_repository, "delete_sessions_of_user")
+
+    resetting = asyncio.create_task(act(admin, hr_admin_a.user_id, "reset-mfa"))
+    await asyncio.wait_for(deleted.wait(), FAILSAFE_SECONDS)
+    changing = asyncio.create_task(new_codes(target, codes[1]))
+    state = await done_or_blocked(owner_engine, org_a.org_id, changing)
+    resume.set()
+    reset, changed = await resetting, await changing
+
+    assert state == "blocked"
+    assert reset.status_code == 204, reset.text
+    assert refusal(changed) == (409, "auth.mfa_state_changed")
+    assert set((await user_rows(owner_engine, hr_admin_a)).values()) == {0}

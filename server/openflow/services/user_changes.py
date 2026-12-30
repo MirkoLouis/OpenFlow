@@ -1,8 +1,8 @@
-"""Changes to users of an organization: create, edit, new password, deactivate, reactivate.
+"""Changes to users of an organization: create, edit, new password, reset MFA, turn off and on.
 
 Every change to a user starts with start_change (start_user_change for an existing user): it
-is the only way to reach a write. Lock order: organization, user, MFA credential, login
-challenge, sessions.
+is the only way to reach a write. Lock order: organization, user, login challenge, sessions;
+remove_mfa, which also locks the MFA credential, explains its own.
 """
 
 from collections.abc import Awaitable, Callable, Mapping
@@ -20,6 +20,7 @@ from openflow.core.permissions import Scope
 from openflow.core.security import hash_password
 from openflow.core.temporary_password import TEMPORARY_PASSWORD_DAYS, new_temporary_password
 from openflow.repositories import login_challenges as challenges_repository
+from openflow.repositories import mfa as mfa_repository
 from openflow.repositories import orgs as orgs_repository
 from openflow.repositories import roles as roles_repository
 from openflow.repositories import sessions as sessions_repository
@@ -31,6 +32,7 @@ from openflow.schemas.users import (
     UserFields,
     UserUpdate,
 )
+from openflow.services import mfa as mfa_service
 from openflow.services import roles as roles_service
 from openflow.services.orgs import require_valid_email, unique_conflicts
 from openflow.services.step_up import PasswordCheck, prove_password
@@ -385,6 +387,27 @@ async def give_temporary_password(
     await end_sign_ins(session, user_id)
     await record_account_action(session, principal, "user.temporary_password_set", change.user)
     return temporary.password
+
+
+async def reset_mfa(
+    session: AsyncSession, principal: Principal, user_id: UUID, check: PasswordCheck
+) -> None:
+    """Remove a lost authenticator and sign the user out; nothing happens without one."""
+    await start_action_on_another_user(
+        session, principal, roles_service.ROLE_MANAGE_PERMISSION, check, user_id
+    )
+    if not await mfa_repository.has_credential(session, user_id):
+        return
+    await mfa_service.remove_mfa(session, user_id)
+    await audit.record(
+        session,
+        org_id=principal.org_id,
+        actor_id=principal.user_id,
+        action="auth.mfa_reset",
+        entity_type="user",
+        entity_id=user_id,
+        data={"via": "admin"},
+    )
 
 
 async def deactivate_user(

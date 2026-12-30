@@ -253,6 +253,25 @@ async def record_enabled(session: AsyncSession, org_id: UUID, user_id: UUID) -> 
     )
 
 
+async def remove_mfa(session: AsyncSession, user_id: UUID) -> None:
+    """Remove the user's authenticator, recovery codes, challenge and sessions.
+
+    The tenant context must be set. The order lets every request that meets this finish:
+    an account-page request holds its session before it asks for the credential, and a
+    /verify holds the credential before it opens a session.
+    """
+    # Waits for a request on the account page while nothing it may need next is locked.
+    await sessions_repository.delete_sessions_of_user(session, user_id)
+    # Waits for a /verify that holds the credential; a later one finds no credential.
+    await mfa_repository.lock_credential(session, user_id)
+    # Waits for a /setup that holds its challenge, so the credential it stores exists below.
+    await challenges_repository.delete_for_user(session, user_id)
+    await mfa_repository.delete_recovery_codes(session, user_id)
+    await mfa_repository.delete_credential(session, user_id)
+    # The /verify or /setup that was waited for has opened a session.
+    await sessions_repository.delete_sessions_of_user(session, user_id)
+
+
 async def reset(session: AsyncSession, username: str) -> None:
     """Remove a user's authenticator, recovery codes, challenge and sessions, and audit it.
 
@@ -266,16 +285,7 @@ async def reset(session: AsyncSession, username: str) -> None:
         raise AppError(error_catalog.AUTH_USER_NOT_FOUND)
     user_id = candidate.id
     await set_org_context(session, candidate.org_id)
-    # The row lock comes first, as in verify_code: a /verify that holds it finishes and its
-    # session is deleted below; one that waits finds the credential gone. Taking the challenge
-    # first would deadlock with a /verify that holds the credential and then consumes it.
-    await mfa_repository.lock_credential(session, user_id)
-    # Deleting the challenge waits for a /setup that already holds it, so the credential
-    # and session that /setup creates exist before the deletes below look for them.
-    await challenges_repository.delete_for_user(session, user_id)
-    await mfa_repository.delete_recovery_codes(session, user_id)
-    await mfa_repository.delete_credential(session, user_id)
-    await sessions_repository.delete_sessions_of_user(session, user_id)
+    await remove_mfa(session, user_id)
     await audit.record(
         session,
         org_id=candidate.org_id,
