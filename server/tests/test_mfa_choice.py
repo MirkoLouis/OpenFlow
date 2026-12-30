@@ -11,8 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from openflow.core.config import Settings
 from openflow.core.security import LOGIN_CHALLENGE_COOKIE, SESSION_COOKIE
 from openflow.repositories import login_challenges as challenges_repository
+from openflow.repositories import users as users_repository
 from tests.concurrency_helpers import FAILSAFE_SECONDS, done_or_blocked, pause_after
-from tests.conftest import SeededUser, client_with, seed_org
+from tests.conftest import LoginAs, OrgUsers, SeededUser, client_with, seed_org
 from tests.mfa_helpers import (
     audit_actions,
     code_for,
@@ -25,6 +26,7 @@ from tests.mfa_helpers import (
 )
 from tests.test_mfa_per_user import set_policy, stored_policy
 from tests.test_temporary_password import choose, make_temporary
+from tests.test_users import edit, give_roles
 
 ROUTE = "/api/auth/mfa-choice"
 ASKED = {"status": "mfa_choice"}
@@ -161,6 +163,37 @@ async def test_an_admins_decision_wins_over_an_open_question(
     await set_policy(owner_engine, new_owner, "required")
     assert refusal(await answer(page, False)) == INVALID
     assert await policy_of(owner_engine, new_owner) == ("required", False)
+
+
+async def test_an_answer_waits_for_an_admin_who_is_deciding(
+    login_as: LoginAs,
+    clients: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    owner_engine: AsyncEngine,
+    org_users: OrgUsers,
+) -> None:
+    """The admin's change is written but not committed when the answer arrives."""
+    asked = org_users[("a", "owner")]
+    await rows(
+        owner_engine,
+        asked.org_id,
+        "UPDATE users SET mfa_choice_pending = true WHERE id = :id",
+        id=asked.user_id,
+    )
+    await give_roles(owner_engine, org_users[("a", "viewer")], "owner")
+    admin, page = await login_as("viewer"), await clients()
+    assert (await login(page, asked)).json() == ASKED
+    held, resume = pause_after(monkeypatch, users_repository, "set_mfa_policy")
+    saving = asyncio.create_task(edit(admin, asked.user_id, mfa_policy="required"))
+    await asyncio.wait_for(held.wait(), FAILSAFE_SECONDS)
+    answering = asyncio.create_task(answer(page, False))
+    state = await done_or_blocked(owner_engine, asked.org_id, answering)
+    resume.set()
+    saved, refused = await saving, await answering
+    assert state == "blocked"
+    assert saved.status_code == 200, saved.text
+    assert refusal(refused) == INVALID
+    assert await policy_of(owner_engine, asked) == ("required", False)
 
 
 async def test_only_a_live_question_can_be_answered(

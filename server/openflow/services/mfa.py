@@ -256,14 +256,17 @@ async def record_enabled(session: AsyncSession, org_id: UUID, user_id: UUID) -> 
 async def remove_mfa(session: AsyncSession, user_id: UUID) -> None:
     """Remove the user's authenticator, recovery codes, challenge and sessions.
 
-    The tenant context must be set. The order lets every request that meets this finish:
-    an account-page request holds its session before it asks for the credential, and a
-    /verify holds the credential before it opens a session.
+    The tenant context must be set and the user's row locked. The order lets
+    every request that meets this finish: an account-page request holds its session before it
+    asks for the credential, and a /verify holds the credential before it opens a session.
     """
     # Waits for a request on the account page while nothing it may need next is locked.
     await sessions_repository.delete_sessions_of_user(session, user_id)
     # Waits for a /verify that holds the credential; a later one finds no credential.
-    await mfa_repository.lock_credential(session, user_id)
+    if await mfa_repository.lock_credential(session, user_id) is not None:
+        # An owner who turned MFA on before being asked must not lose it to whoever has the
+        # password and declines at the next sign-in.
+        await users_repository.close_mfa_question(session, user_id)
     # Waits for a /setup that holds its challenge, so the credential it stores exists below.
     await challenges_repository.delete_for_user(session, user_id)
     await mfa_repository.delete_recovery_codes(session, user_id)
@@ -285,6 +288,7 @@ async def reset(session: AsyncSession, username: str) -> None:
         raise AppError(error_catalog.AUTH_USER_NOT_FOUND)
     user_id = candidate.id
     await set_org_context(session, candidate.org_id)
+    await users_repository.lock_user(session, user_id)
     await remove_mfa(session, user_id)
     await audit.record(
         session,

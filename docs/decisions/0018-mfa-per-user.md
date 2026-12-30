@@ -31,9 +31,9 @@ Design: `docs/superpowers/specs/2026-12-15-user-management-design.md`.
   the answer is `user.changed` (409).
 - **"Reset MFA" on the edit page** removes the authenticator and recovery
   codes and ends the user's sessions and any sign-in in progress. Without an
-  authenticator it changes nothing. `openflow reset-mfa` stays for the owner
+  authenticator the button is not shown and the route changes nothing. `openflow reset-mfa` stays for the owner
   who has nobody to ask, and both use `remove_mfa`.
-- **Lock order of a reset:** delete the sessions, lock the credential, delete
+- **Lock order of a reset:** lock the user, delete the sessions, lock the credential, delete
   the challenge, recovery codes and credential, delete the sessions again. A
   request on the account page holds its session and then waits for the
   credential, so locking the credential first deadlocked. A code check holds
@@ -43,7 +43,10 @@ Design: `docs/superpowers/specs/2026-12-15-user-management-design.md`.
   challenge with the purpose `mfa_choice`, for 15 minutes, and no session. The
   page suggests no answer. The answer sets `required` or `not_required`, and
   the sign-in goes on with the setup or a session. Until an answer is stored,
-  every sign-in asks again. A setting chosen by another admin also answers it.
+  every sign-in asks again. A change of the setting by another admin also
+  answers it. An owner who already has an authenticator is asked for its code
+  instead, and resetting that authenticator closes the question, so that
+  nobody can decline MFA with the password alone.
 - **`MFA_REQUIRED=false` turns every requirement off**, including `required`,
   and the question waits. The forms say that the setting has no effect.
 - **Audited:** the setting before and after in `user.created` and

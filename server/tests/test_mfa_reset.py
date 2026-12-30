@@ -19,7 +19,7 @@ from openflow.core.security import LOGIN_CHALLENGE_COOKIE
 from openflow.repositories import sessions as sessions_repository
 from openflow.services import mfa as mfa_service
 from tests.concurrency_helpers import FAILSAFE_SECONDS, done_or_blocked, pause_after
-from tests.conftest import SeededUser
+from tests.conftest import SeededUser, seed_org
 from tests.mfa_helpers import (
     OWNER_USERNAME,
     code_for,
@@ -32,7 +32,7 @@ from tests.mfa_helpers import (
     user_rows,
 )
 from tests.test_mfa_account import confirm, start
-from tests.test_mfa_per_user import set_policy
+from tests.test_mfa_per_user import set_policy, stored_policy
 from tests.test_users import act, listed, new_codes, refusal
 
 
@@ -79,6 +79,28 @@ async def test_reset_removes_mfa_and_sessions(
     # The command prints no secret, code or token.
     for sensitive in (secret, token, *codes):
         assert sensitive not in result.output
+
+
+async def test_a_reset_does_not_bring_back_the_first_owners_question(
+    cli_database_env: None, clients: Any, owner_engine: AsyncEngine, org_a: SeededUser
+) -> None:
+    """An owner who turned MFA on before being asked sets it up again; nobody may decline it."""
+    await sign_in_with_mfa(await clients(), org_a)
+    await rows(owner_engine, org_a.org_id, "UPDATE users SET mfa_choice_pending = true")
+    result = await run_reset(org_a.username)
+    assert result.exit_code == 0, result.output
+    assert "If they need MFA, they set it up at the next sign-in." in result.output
+    assert await stored_policy(owner_engine, org_a.org_id, org_a.user_id) == ("roles", False)
+    assert (await login(await clients(), org_a)).json()["status"] == "mfa_setup"
+
+
+async def test_a_reset_without_an_authenticator_leaves_the_question_open(
+    cli_database_env: None, clients: Any, owner_engine: AsyncEngine
+) -> None:
+    """There was nothing to reset, so the new owner is still asked."""
+    owner = await seed_org(owner_engine, slug="org-new", username="ada", answered=False)
+    assert (await run_reset(owner.username)).exit_code == 0
+    assert (await login(await clients(), owner)).json() == {"status": "mfa_choice"}
 
 
 async def test_reset_touches_nobody_else(

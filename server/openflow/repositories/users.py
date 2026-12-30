@@ -196,6 +196,14 @@ async def get_mfa_settings(session: AsyncSession, user_id: UUID) -> MfaSettings:
     return MfaSettings(row.mfa_policy, row.mfa_choice_pending)
 
 
+async def close_mfa_question(session: AsyncSession, user_id: UUID) -> None:
+    """Never ask the first owner about MFA again; the setting stays as it is."""
+    await session.execute(
+        text("UPDATE users SET mfa_choice_pending = false WHERE id = :user_id"),
+        {"user_id": user_id},
+    )
+
+
 async def set_mfa_policy(session: AsyncSession, user_id: UUID, policy: MfaPolicy) -> None:
     """Store the user's MFA setting; whoever decided it, there is nothing left to ask.
 
