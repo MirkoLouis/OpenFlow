@@ -11,7 +11,6 @@ from openflow.core import audit, error_catalog
 from openflow.core.authz import Principal, load_principal
 from openflow.core.db import set_org_context
 from openflow.core.errors import AppError
-from openflow.core.mfa_policy import grants_require_mfa
 from openflow.core.mfa_secrets import SecretCipher
 from openflow.core.rate_limit import LoginRateLimiter
 from openflow.core.security import hash_password, hash_token, verify_password
@@ -116,7 +115,7 @@ async def start_second_step(
         return await login_challenge.issue_code_challenge(
             session, org_id=principal.org_id, user_id=principal.user_id
         )
-    if mfa_required and grants_require_mfa(principal.grants):
+    if mfa_required and principal.requires_mfa():
         profile = await users_repository.get_profile(session, principal.user_id)
         return await login_challenge.issue_setup_challenge(
             session,

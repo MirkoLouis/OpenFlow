@@ -12,10 +12,10 @@ from openflow.core import error_catalog
 from openflow.core.db import DbSession, set_org_context
 from openflow.core.errors import AppError
 from openflow.core.logging import bind_org_id
-from openflow.core.mfa_policy import grants_require_mfa
+from openflow.core.mfa_policy import MfaPolicy, requires_mfa
 from openflow.core.permissions import REGISTRY, Scope
 from openflow.core.security import SESSION_COOKIE, hash_token
-from openflow.repositories import roles, sessions
+from openflow.repositories import roles, sessions, users
 
 # Higher rank means wider scope.
 SCOPE_RANK: dict[str, int] = {"own": 0, "assigned": 1, "all": 2}
@@ -29,6 +29,8 @@ class Principal:
     org_id: UUID
     role_keys: frozenset[str]
     grants: Mapping[str, Scope]
+    # load_principal reads it; the default is for principals that never sign in.
+    mfa_policy: MfaPolicy = "roles"
 
     def has(self, key: str) -> bool:
         """Whether the key is granted at any scope."""
@@ -37,6 +39,10 @@ class Principal:
     def scope(self, key: str) -> Scope | None:
         """The effective scope for the key, or None when not granted."""
         return self.grants.get(key)
+
+    def requires_mfa(self) -> bool:
+        """Whether this user must use a second factor (where the installation requires any)."""
+        return requires_mfa(self.mfa_policy, self.grants)
 
 
 def merge_widest_scope(current: str, candidate: str) -> Scope:
@@ -71,11 +77,12 @@ def not_authenticated() -> AppError:
 
 
 async def load_principal(session: AsyncSession, user_id: UUID, org_id: UUID) -> Principal:
-    """Bind the tenant, then load the user's role keys and merged grants into a Principal."""
+    """Bind the tenant, then load the user's roles, merged grants and MFA setting."""
     await set_org_context(session, org_id)
     role_keys = await roles.load_role_keys(session, user_id)
     grant_rows = await roles.load_grants(session, user_id)
-    return Principal(user_id, org_id, frozenset(role_keys), combine_grants(grant_rows))
+    mfa = await users.get_mfa_settings(session, user_id)
+    return Principal(user_id, org_id, frozenset(role_keys), combine_grants(grant_rows), mfa.policy)
 
 
 async def get_principal(request: Request, session: DbSession) -> Principal:
@@ -90,11 +97,9 @@ async def get_principal(request: Request, session: DbSession) -> Principal:
     # Error logs of this request carry the caller's org.
     bind_org_id(request.scope, resolved.org_id)
     principal = await load_principal(session, resolved.user_id, resolved.org_id)
-    # Grants are read per request, so a role change applies at once. A refused session
-    # looks like none and is not touched.
-    needs_second_factor = request.app.state.settings.mfa_required and grants_require_mfa(
-        principal.grants
-    )
+    # Grants and the MFA setting are read per request, so a change applies at once. A refused
+    # session looks like none and is not touched.
+    needs_second_factor = request.app.state.settings.mfa_required and principal.requires_mfa()
     if needs_second_factor and resolved.mfa_verified_at is None:
         raise not_authenticated()
     await sessions.touch_last_seen(session, token_hash)

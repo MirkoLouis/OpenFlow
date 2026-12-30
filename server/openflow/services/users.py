@@ -6,7 +6,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from openflow.core.authz import Principal, combine_grants, covers
-from openflow.core.mfa_policy import grants_require_mfa
+from openflow.core.mfa_policy import MfaPolicy, requires_mfa
 from openflow.core.permissions import Scope
 from openflow.repositories import mfa as mfa_repository
 from openflow.repositories import roles as roles_repository
@@ -65,17 +65,19 @@ def present(
         grants=dict(grants),
         is_active=user.is_active,
         password_expires_at=user.password_expires_at,
-        mfa=mfa_state(grants, enrolled=enrolled, mfa_required=mfa_required),
+        mfa=mfa_state(user.mfa_policy, grants, enrolled=enrolled, mfa_required=mfa_required),
         is_self=is_self,
         can_manage=can_change and not is_self and covers(principal.grants, grants),
     )
 
 
-def mfa_state(grants: Mapping[str, Scope], *, enrolled: bool, mfa_required: bool) -> MfaState:
+def mfa_state(
+    policy: MfaPolicy, grants: Mapping[str, Scope], *, enrolled: bool, mfa_required: bool
+) -> MfaState:
     """on with an authenticator; required when one is due but not set up; else off."""
     if enrolled:
         return "on"
-    if mfa_required and grants_require_mfa(grants):
+    if mfa_required and requires_mfa(policy, grants):
         return "required"
     return "off"
 

@@ -1,6 +1,13 @@
 """Which permissions make a second factor mandatory."""
 
-from openflow.core.mfa_policy import MFA_REQUIRED_PERMISSIONS, grants_require_mfa
+import pytest
+
+from openflow.core.mfa_policy import (
+    MFA_REQUIRED_PERMISSIONS,
+    MfaPolicy,
+    grants_require_mfa,
+    requires_mfa,
+)
 from openflow.core.permissions import REGISTRY
 from openflow.services.roles import PRESET_ROLES
 
@@ -30,3 +37,15 @@ def test_unlisted_grants_do_not_count() -> None:
 def test_the_user_list_requires_mfa() -> None:
     """It shows who has no MFA and the contact addresses."""
     assert grants_require_mfa({"user.view": "all"}) is True
+
+
+@pytest.mark.parametrize(
+    ("policy", "privileged", "plain"),
+    [("roles", True, False), ("required", True, True), ("not_required", False, False)],
+)
+def test_the_setting_decides_over_the_roles(
+    policy: MfaPolicy, privileged: bool, plain: bool
+) -> None:
+    """Only "roles" looks at the permissions."""
+    assert requires_mfa(policy, {"user.view": "all"}) is privileged
+    assert requires_mfa(policy, {"job.view": "all"}) is plain

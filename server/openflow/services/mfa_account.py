@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from openflow.core import audit, error_catalog
 from openflow.core.authz import Principal, not_authenticated
 from openflow.core.errors import AppError
-from openflow.core.mfa_policy import grants_require_mfa
 from openflow.core.mfa_secrets import (
     SecretCipher,
     hash_recovery_code,
@@ -69,8 +68,8 @@ class NewCodes:
 
 
 def account_for(principal: Principal, token: str, *, mfa_required: bool) -> Account:
-    """Build the Account; mfa_required is the setting, which only binds privileged users."""
-    required = mfa_required and grants_require_mfa(principal.grants)
+    """Build the Account; mfa_required is the installation's setting."""
+    required = mfa_required and principal.requires_mfa()
     return Account(principal, hash_token(token), required)
 
 
