@@ -76,22 +76,26 @@ The Users link in the header opens the list of everyone in your organization, wi
 With the preset roles, `owner` and `hr_admin` see it.
 
 - **Creating:** "Create user" asks for name, username and optionally an email address, then the roles, then your own password. Every other change on these pages asks for your password too.
-- **Limits:** you can assign only roles within your own permissions, and change only users who have nothing you lack. You cannot change your own roles, reset or deactivate yourself, and at least one active owner stays.
+- **Limits:** you can assign only roles within your own permissions, and change only users who have nothing you lack. You cannot change your own roles or MFA setting, reset or deactivate yourself, and at least one active owner stays.
 - **Temporary password:** such as `mango-river-42`. It is shown once, so hand it over before you leave the page; the app sends no email. It is valid for 7 days.
-- **First sign-in:** the user signs in with it and chooses their own password of at least 8 characters, then sets up MFA if their role requires it. Until they have chosen, the temporary password keeps working.
+- **First sign-in:** the user signs in with it and chooses their own password of at least 8 characters, then sets up MFA if they need it. Until they have chosen, the temporary password keeps working.
 - **New temporary password:** "Edit" on the user, then "New temporary password". Use it for a forgotten, lost or expired one. It signs the user out everywhere; an authenticator stays.
 - **Leaving:** "Deactivate" on the same page signs the user out and blocks sign-in; "Reactivate" lets them sign in again with the password they had. Users are not deleted. Inactive users are listed when "Active only" is off.
-- Design: [ADR 0017](docs/decisions/0017-user-management.md).
+- **MFA:** the create and edit forms say whether the user must use it: "Follow the roles" (the default), "Required" or "Not required". A change applies from the user's next request. "Not required" does not remove an authenticator they already have.
+- **Reset MFA:** "Edit" on the user, then "Reset MFA", for a lost phone without recovery codes. It signs the user out everywhere, and if they need MFA they set it up again at the next sign-in.
+- Design: [ADR 0017](docs/decisions/0017-user-management.md) and, for MFA, [ADR 0018](docs/decisions/0018-mfa-per-user.md).
 
 ## Multi-factor sign-in
 
 Users whose role can change access, export data or see the user list sign in with a password and a 6-digit code from an authenticator app (any TOTP app).
 With the preset roles these are `owner`, `hr_admin` and `recruiter`; a custom role counts as soon as it holds one of the permissions in `server/openflow/core/mfa_policy.py`.
+An admin can decide otherwise for each user (see [Users](#users)).
 
+- **New organization:** the owner made by `openflow create-org` is asked at the first sign-in whether their own account needs a code. Afterwards only another admin with the same privileges can change that.
 - **First sign-in:** after the password, the page shows a QR code to scan, asks for the first code and then shows ten recovery codes, once. Save them.
 - **Wrong codes:** five in a row lock the code step for 5 minutes, and every five more double that, up to an hour.
-- **Your own account:** click your name in the header to turn MFA on, move to a new phone, create new recovery codes or turn MFA off (not while your role needs it). Each change asks for your password, and for a code if MFA is on, and signs out your other devices.
-- **Lost phone:** "Use a recovery code" on the code step; each works once. Then replace the authenticator on your account page, with another recovery code. Without recovery codes, whoever runs the server resets the user, who then sets up MFA again at the next sign-in (in `deploy/`, with the server running):
+- **Your own account:** click your name in the header to turn MFA on, move to a new phone, create new recovery codes or turn MFA off (not while your account needs it). Each change asks for your password, and for a code if MFA is on, and signs out your other devices.
+- **Lost phone:** "Use a recovery code" on the code step; each works once. Then replace the authenticator on your account page, with another recovery code. Without recovery codes, an admin uses "Reset MFA" on the user's edit page. If no admin can, whoever runs the server resets the user (in `deploy/`, with the server running):
 
   ```sh
   docker compose exec server openflow reset-mfa --username ada
@@ -101,7 +105,7 @@ With the preset roles these are `owner`, `hr_admin` and `recruiter`; a custom ro
   To replace it, put the new key first and keep the old one after a comma. Keep the old one until everyone who set up MFA with it has replaced their authenticator on the account page.
 - **Upgrading an existing deploy:** copy the `MFA_ENCRYPTION_KEYS` lines from `deploy/.env.example` to your `deploy/.env`, load the new image, run the command shown there and put the key it prints in place of `change-me-mfa-key`. The server does not start with the placeholder. Users who must use MFA are signed out once and set it up at the next sign-in.
 - **Dev and demo** do not ask for it (`MFA_REQUIRED=false`, which the server accepts only with local addresses). To try it in dev: `env MFA_REQUIRED=true nix run .#dev`.
-- Design: [ADR 0015](docs/decisions/0015-multi-factor-sign-in.md).
+- Design: [ADR 0015](docs/decisions/0015-multi-factor-sign-in.md) and [ADR 0018](docs/decisions/0018-mfa-per-user.md).
 
 ## Development
 

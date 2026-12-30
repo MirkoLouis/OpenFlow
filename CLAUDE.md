@@ -38,6 +38,7 @@ All tooling runs inside the Nix dev shell: prefix with `nix develop -c`.
 - Check-then-act on shared in-process state (rate limiter, caches) must not await between the check and the update.
 - Every service write records `core.audit.record` in the same transaction (exceptions: `sessions.last_seen_at` heartbeat, failed logins; login challenges; worker job status changes, whose trail is `background_job_attempts`; see ADR 0004, ADR 0010 and ADR 0015).
 - A new permission that changes access, exports data or is as sensitive goes into `MFA_REQUIRED_PERMISSIONS` (`core/mfa_policy.py`).
+- Whether a user needs MFA is asked only through `Principal.requires_mfa()` or `requires_mfa(policy, grants)`, never from the permissions alone: `users.mfa_policy` can decide otherwise.
 - `get_session` rolls back when a route raises. A route that must keep what it wrote although it answers with an error (wrong-code count) returns `respond(request.scope, error)` instead.
 - Validation errors carry only `loc` and `type`, never the submitted value.
 - When a change ends or alters access, test the affected user's open page too, both idle and on the next click.
