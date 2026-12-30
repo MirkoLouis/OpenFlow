@@ -115,6 +115,14 @@ async def start_second_step(
         return await login_challenge.issue_code_challenge(
             session, org_id=principal.org_id, user_id=principal.user_id
         )
+    # Where MFA is not enforced there is nothing to decide, and the question waits.
+    if (
+        mfa_required
+        and (await users_repository.get_mfa_settings(session, principal.user_id)).choice_pending
+    ):
+        return await login_challenge.issue_choice_challenge(
+            session, org_id=principal.org_id, user_id=principal.user_id
+        )
     if mfa_required and principal.requires_mfa():
         profile = await users_repository.get_profile(session, principal.user_id)
         return await login_challenge.issue_setup_challenge(

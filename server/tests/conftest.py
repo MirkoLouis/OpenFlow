@@ -220,8 +220,13 @@ class SeededUser:
     password: str = TEST_PASSWORD
 
 
-async def seed_org(owner_engine: AsyncEngine, *, slug: str, username: str) -> SeededUser:
-    """Create and commit an org with preset roles and an owner."""
+async def seed_org(
+    owner_engine: AsyncEngine, *, slug: str, username: str, answered: bool = True
+) -> SeededUser:
+    """Create and commit an org with preset roles and an owner.
+
+    Unless answered is False, the owner is past the question of the first sign-in.
+    """
     async with session_factory_for(owner_engine)() as session, session.begin():
         created = await create_org(
             session,
@@ -231,6 +236,8 @@ async def seed_org(owner_engine: AsyncEngine, *, slug: str, username: str) -> Se
             owner_password=TEST_PASSWORD,
             owner_display_name="Owner",
         )
+        if answered:
+            await users_repository.set_mfa_policy(session, created.owner_user_id, "roles")
     return SeededUser(created.org_id, created.owner_user_id, username)
 
 

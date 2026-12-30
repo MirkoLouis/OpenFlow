@@ -3,7 +3,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StrictBool, StringConstraints
 
 from openflow.core.security import PASSWORD_MIN_LENGTH
 
@@ -26,6 +26,12 @@ class NewPasswordRequest(BaseModel):
     """The password a user chooses to replace a temporary one."""
 
     new_password: Annotated[str, StringConstraints(min_length=PASSWORD_MIN_LENGTH, max_length=1024)]
+
+
+class MfaChoiceRequest(BaseModel):
+    """The first owner's answer: whether their own account requires MFA."""
+
+    required: StrictBool
 
 
 class UserOut(BaseModel):
@@ -80,9 +86,15 @@ class NewPasswordResponse(BaseModel):
     status: Literal["new_password"] = "new_password"
 
 
-# What /api/auth/login and /api/auth/new-password answer, told apart by `status`.
+class MfaChoiceResponse(BaseModel):
+    """The password was right; the first owner must decide whether they need MFA."""
+
+    status: Literal["mfa_choice"] = "mfa_choice"
+
+
+# What the password, new password and MFA choice steps answer, told apart by `status`.
 LoginResponse = Annotated[
-    SignedInResponse | MfaCodeResponse | MfaSetupResponse | NewPasswordResponse,
+    SignedInResponse | MfaCodeResponse | MfaSetupResponse | NewPasswordResponse | MfaChoiceResponse,
     Field(discriminator="status"),
 ]
 

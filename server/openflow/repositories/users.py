@@ -21,17 +21,20 @@ async def insert_user(
     password_hash: str,
     email: str | None = None,
     valid_days: int | None = None,
+    ask_about_mfa: bool = False,
 ) -> UUID:
     """Insert an active user and return its id (the tenant context must already be set).
 
-    valid_days makes the password temporary.
+    valid_days makes the password temporary. ask_about_mfa lets the user decide at the first
+    sign-in whether their account requires MFA.
     """
     result = await session.execute(
         text(
             "INSERT INTO users "
-            "(org_id, username, email, display_name, password_hash, password_expires_at) "
+            "(org_id, username, email, display_name, password_hash, password_expires_at, "
+            "mfa_choice_pending) "
             "VALUES (:org_id, :username, :email, :display_name, :password_hash, "
-            f"{EXPIRY_AFTER_VALID_DAYS}) RETURNING id"
+            f"{EXPIRY_AFTER_VALID_DAYS}, :ask_about_mfa) RETURNING id"
         ),
         {
             "org_id": org_id,
@@ -40,6 +43,7 @@ async def insert_user(
             "display_name": display_name,
             "password_hash": password_hash,
             "valid_days": valid_days,
+            "ask_about_mfa": ask_about_mfa,
         },
     )
     return result.scalar_one()

@@ -14,6 +14,8 @@ from openflow.schemas.auth import (
     LoginRequest,
     LoginResponse,
     MeResponse,
+    MfaChoiceRequest,
+    MfaChoiceResponse,
     MfaCodeResponse,
     MfaSetupResponse,
     NewPasswordRequest,
@@ -21,6 +23,7 @@ from openflow.schemas.auth import (
     SignedInResponse,
 )
 from openflow.services import auth as auth_service
+from openflow.services import mfa_choice as mfa_choice_service
 from openflow.services import new_password as new_password_service
 from openflow.services.auth import LoginResult
 from openflow.services.login_challenge import ChallengeIssued
@@ -130,6 +133,27 @@ async def new_password(
     return answer_sign_in(response, settings, result)
 
 
+@router.post("/mfa-choice", dependencies=[Depends(public_route())])
+async def mfa_choice(
+    body: MfaChoiceRequest,
+    request: Request,
+    response: Response,
+    session: DbSession,
+    settings: Annotated[Settings, Depends(app_settings)],
+    cipher: Annotated[SecretCipher, Depends(secret_cipher)],
+) -> LoginResponse:
+    """Store the first owner's answer; the login challenge cookie proves the password."""
+    result = await mfa_choice_service.choose_mfa(
+        session,
+        request.cookies.get(LOGIN_CHALLENGE_COOKIE),
+        body.required,
+        cipher=cipher,
+        ttl_hours=settings.session_ttl_hours,
+        mfa_required=settings.mfa_required,
+    )
+    return answer_sign_in(response, settings, result)
+
+
 def answer_sign_in(
     response: Response, settings: Settings, result: LoginResult | ChallengeIssued
 ) -> LoginResponse:
@@ -143,6 +167,8 @@ def answer_sign_in(
         )
         if result.purpose == "password":
             return NewPasswordResponse()
+        if result.purpose == "mfa_choice":
+            return MfaChoiceResponse()
         if result.secret is None or result.qr_data_uri is None:
             return MfaCodeResponse()
         return MfaSetupResponse(secret=result.secret, qr_data_uri=result.qr_data_uri)

@@ -109,6 +109,8 @@ async def insert_org_rows(
         email=owner_email,
         display_name=owner_display_name,
         password_hash=hash_password(owner_password),
+        # Nobody else could decide it for them yet.
+        ask_about_mfa=True,
     )
     # Built-in pipelines come after the presets: their role keys are validated against them.
     await install_seed_pipelines(session, org_id, owner_user_id)
