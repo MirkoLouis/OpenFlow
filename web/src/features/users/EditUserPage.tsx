@@ -4,8 +4,10 @@ import { Link, useParams } from "react-router";
 import { QueryStatus } from "../../components/QueryStatus";
 import { useMe } from "../auth/useMe";
 import { AccountFields } from "./AccountFields";
+import { MfaFields } from "./MfaFields";
 import { RoleFields, RolePrivileges } from "./RoleFields";
 import { TemporaryPassword } from "./TemporaryPassword";
+import { ActionButtons, ACTIONS, type UserAction } from "./UserActions";
 import { refreshUsers, updateCachedUser } from "./userCache";
 import { USER_CHANGED_MESSAGE, USER_MISSING_MESSAGE, type UserFailure } from "./userErrors";
 import {
@@ -21,16 +23,16 @@ import {
     fetchUsers,
     FORM_OPTIONS_KEY,
     giveTemporaryPassword,
+    resetMfa,
     setUserActive,
     updateUser,
     USERS_KEY,
     type ManagedUser,
+    type OpenedAccess,
     type UserFormOptions,
 } from "./usersApi";
 import { UserStepUp } from "./UserStepUp";
 import { useStepFocus } from "./useStepFocus";
-
-type Action = "save" | "new-password" | "deactivate" | "reactivate";
 
 interface Notice {
     // "status" for what worked, "alert" for what did not.
@@ -41,7 +43,7 @@ interface Notice {
 // What the page shows below its status line.
 type View =
     | { kind: "form"; error: FormError | null; notice: Notice | null }
-    | { kind: "confirm"; action: Action };
+    | { kind: "confirm"; action: UserAction };
 
 // The form, with what went wrong or what happened.
 const formView = (error: FormError | null = null, notice: Notice | null = null): View => ({
@@ -52,10 +54,10 @@ const formView = (error: FormError | null = null, notice: Notice | null = null):
 const alertView = (text: string) => formView(null, { role: "alert", text });
 const doneView = (text: string) => formView(null, { role: "status", text });
 
-// What the form holds, and the roles the user had when it was filled.
+// What the form holds, and the roles and MFA setting the user had when it was filled.
 const openForm = (user: ManagedUser) => ({
     values: formFromUser(user),
-    openedRoles: user.role_keys,
+    opened: { roleKeys: user.role_keys, mfaPolicy: user.mfa_policy } satisfies OpenedAccess,
 });
 
 type FormState = ReturnType<typeof openForm>;
@@ -65,23 +67,6 @@ interface Issued {
     username: string;
     password: string;
 }
-
-// Title and consequence of each change, shown where the password is asked.
-const ACTIONS: Record<Action, { title: (username: string) => string; explanation?: string }> = {
-    save: { title: (username) => `Save changes to ${username}` },
-    "new-password": {
-        title: (username) => `New temporary password for ${username}`,
-        explanation: "Signs this user out everywhere. Their current password stops working.",
-    },
-    deactivate: {
-        title: (username) => `Deactivate ${username}`,
-        explanation: "This user is signed out and cannot sign in until you reactivate them.",
-    },
-    reactivate: {
-        title: (username) => `Reactivate ${username}`,
-        explanation: "This user can sign in again.",
-    },
-};
 
 const SECONDARY = "rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-700";
 const NOTICE = "rounded bg-amber-50 p-2 text-sm text-amber-900";
@@ -96,7 +81,7 @@ interface UserFormProps {
     onSave: () => void;
 }
 
-// Name, username, email address and roles in one form.
+// Name, username, email address, roles and MFA setting in one form.
 function UserForm(props: UserFormProps) {
     const { user, options, values, openedRoles, error } = props;
     // The server refuses every change that keeps a role beyond the caller's own privileges.
@@ -126,6 +111,14 @@ function UserForm(props: UserFormProps) {
                 roleKeys={values.roleKeys}
                 userName={values.displayName}
             />
+            <MfaFields
+                options={options}
+                roleKeys={values.roleKeys}
+                value={values.mfaPolicy}
+                own={user.is_self}
+                hasAuthenticator={user.mfa === "on"}
+                onChange={(mfaPolicy) => props.onChange({ ...values, mfaPolicy })}
+            />
             {blocked && (
                 <p id="user-save-blocked" className="text-sm text-amber-900">
                     You cannot save: this user has a role you cannot assign.
@@ -140,33 +133,6 @@ function UserForm(props: UserFormProps) {
                 Save changes
             </button>
         </form>
-    );
-}
-
-interface ActionButtonsProps {
-    user: ManagedUser;
-    canManage: boolean;
-    canDeactivate: boolean;
-    onAction: (action: Action) => void;
-}
-
-// The changes besides the form, each with the permission of its route.
-function ActionButtons({ user, canManage, canDeactivate, onAction }: ActionButtonsProps) {
-    // One plain button per change.
-    const button = (action: Action, label: string) => (
-        <button type="button" onClick={() => onAction(action)} className={SECONDARY}>
-            {label}
-        </button>
-    );
-
-    return (
-        <div className="flex flex-wrap gap-2">
-            {canManage && button("new-password", "New temporary password")}
-            {canDeactivate &&
-                (user.is_active
-                    ? button("deactivate", "Deactivate")
-                    : button("reactivate", "Reactivate"))}
-        </div>
     );
 }
 
@@ -203,7 +169,7 @@ function EditUser(props: EditUserProps) {
     };
 
     // Carries out the change the password was asked for.
-    const perform = async (action: Action, password: string): Promise<void> => {
+    const perform = async (action: UserAction, password: string): Promise<void> => {
         if (action === "new-password") {
             const temporary = await giveTemporaryPassword(user.id, password);
             refreshUsers(queryClient);
@@ -211,11 +177,18 @@ function EditUser(props: EditUserProps) {
         }
         if (action === "save") {
             const profile = profileFromForm(form.values);
-            const saved = await updateUser(user.id, profile, form.openedRoles, password);
+            const saved = await updateUser(user.id, profile, form.opened, password);
             updateCachedUser(queryClient, user.id, saved);
             refreshUsers(queryClient, user.is_self);
             setForm(openForm(saved));
             return setView(doneView("Changes saved."));
+        }
+        if (action === "reset-mfa") {
+            await resetMfa(user.id, password);
+            // The list that is loaded now says whether they have to set it up again.
+            updateCachedUser(queryClient, user.id, { mfa: "off" });
+            refreshUsers(queryClient);
+            return setView(doneView("MFA reset."));
         }
         const active = action === "reactivate";
         await setUserActive(user.id, active, password);
@@ -243,7 +216,7 @@ function EditUser(props: EditUserProps) {
 
     // Leads to where the failure can be put right.
     const handleFailure = async (
-        action: Action,
+        action: UserAction,
         failure: Exclude<UserFailure, { kind: "password" }>,
     ) => {
         if (failure.kind === "changed") return reload();
@@ -262,7 +235,7 @@ function EditUser(props: EditUserProps) {
     };
 
     // The password form of the change being confirmed.
-    const stepUp = (action: Action) => (
+    const stepUp = (action: UserAction) => (
         <UserStepUp
             title={ACTIONS[action].title(user.username)}
             explanation={ACTIONS[action].explanation}
@@ -303,7 +276,7 @@ function EditUser(props: EditUserProps) {
                                 user={user}
                                 options={options}
                                 values={form.values}
-                                openedRoles={form.openedRoles}
+                                openedRoles={form.opened.roleKeys}
                                 error={error}
                                 onChange={(values) => setForm({ ...form, values })}
                                 onSave={save}

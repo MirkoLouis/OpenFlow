@@ -14,7 +14,7 @@ export type UserFailure =
 
 export const USER_MISSING_MESSAGE = "This user does not exist.";
 export const USER_CHANGED_MESSAGE =
-    "Someone else changed this user. Check the roles and save again.";
+    "Someone else changed this user. Check the roles and the MFA setting and save again.";
 const LOST_MESSAGE =
     "It is not known whether this worked. Check the users list before you try again.";
 
