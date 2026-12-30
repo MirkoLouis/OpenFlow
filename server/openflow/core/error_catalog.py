@@ -131,7 +131,7 @@ AUTH_MFA_STATE_CHANGED = ErrorSpec(
     "auth",
 )
 AUTH_MFA_REQUIRED = ErrorSpec(
-    "auth.mfa_required", "conflict", 409, "Your role needs multi-factor sign-in", "auth"
+    "auth.mfa_required", "conflict", 409, "Your account needs multi-factor sign-in", "auth"
 )
 AUTH_USER_NOT_FOUND = ErrorSpec(
     "auth.user_not_found", "not_found", 404, "No user has this username", "auth"

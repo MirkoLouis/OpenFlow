@@ -179,7 +179,7 @@ async def disable(
     limiter: Annotated[LoginRateLimiter, Depends(login_rate_limiter)],
     cipher: Annotated[SecretCipher, Depends(secret_cipher)],
 ) -> Response | None:
-    """Turn MFA off, unless the user's role needs it."""
+    """Turn MFA off, unless the user must use it."""
     check = PasswordCheck(body.password, client_address(request), limiter)
     result = await mfa_account.turn_off(session, account, check, body.code, cipher)
     if isinstance(result, AppError):

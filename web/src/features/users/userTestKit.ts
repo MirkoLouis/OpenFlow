@@ -30,12 +30,16 @@ const permission = (key: string, label: string) => ({
     depends_on: [],
 });
 
+// Shown as requiring MFA when followed.
+const MFA_ROLES = ["owner", "recruiter"];
+
 // One role of the form; assignable unless said otherwise.
 const role = (key: string, name: string, grants: Record<string, string>, assignable = true) => ({
     key,
     name,
     grants,
     assignable,
+    requires_mfa: MFA_ROLES.includes(key),
 });
 
 export const formOptions = {
@@ -60,6 +64,7 @@ export const formOptions = {
             permissions: [permission("evaluation.view_own", "View own evaluations")],
         },
     ],
+    mfa_enforced: true,
 };
 
 // A listed user; the overrides say what differs.
@@ -73,6 +78,7 @@ export const listedUser = (overrides: Record<string, unknown>) => ({
     is_active: true,
     password_expires_at: null,
     mfa: "off",
+    mfa_policy: "roles",
     is_self: false,
     can_manage: true,
     ...overrides,

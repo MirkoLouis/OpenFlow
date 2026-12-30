@@ -45,8 +45,13 @@ from tests.test_mfa_account import unused_code_hashes
 from tests.test_temporary_password import choose, make_temporary
 
 BASE = "/api/users"
-ACTIONS = ("temporary-password", "deactivate", "reactivate")
-ACTION_AUDITS = ("user.temporary_password_set", "user.deactivated", "user.reactivated")
+ACTIONS = ("temporary-password", "reset-mfa", "deactivate", "reactivate")
+ACTION_AUDITS = (
+    "user.temporary_password_set",
+    "auth.mfa_reset",
+    "user.deactivated",
+    "user.reactivated",
+)
 
 
 async def add_custom_role(
@@ -88,7 +93,7 @@ async def stored_state(owner_engine: AsyncEngine, org_id: UUID) -> Any:
         owner_engine,
         org_id,
         "SELECT u.id, u.username, u.display_name, u.email, u.password_hash, "
-        "u.password_expires_at, u.is_active, "
+        "u.password_expires_at, u.is_active, u.mfa_policy, u.mfa_choice_pending, "
         "ARRAY(SELECT r.key FROM user_roles ur JOIN roles r ON r.id = ur.role_id "
         "WHERE ur.user_id = u.id ORDER BY r.key) AS roles FROM users u ORDER BY u.id",
     )
@@ -128,6 +133,8 @@ async def edit(client: httpx.AsyncClient, user_id: UUID | str, **changes: Any) -
         "email": current["email"],
         "role_keys": current["role_keys"],
         "expected_role_keys": current["role_keys"],
+        "mfa_policy": current["mfa_policy"],
+        "expected_mfa_policy": current["mfa_policy"],
         "password": TEST_PASSWORD,
     }
     return await client.put(f"{BASE}/{user_id}", json=body | changes)
@@ -141,6 +148,8 @@ def edit_body(username: str, role_keys: list[str], **changes: Any) -> dict[str, 
         "email": None,
         "role_keys": role_keys,
         "expected_role_keys": role_keys,
+        "mfa_policy": "roles",
+        "expected_mfa_policy": "roles",
         "password": TEST_PASSWORD,
     }
     return body | changes
@@ -218,6 +227,7 @@ async def test_list_shows_every_user_of_the_organization_only(
         "is_active": False,
         "password_expires_at": None,
         "mfa": "off",
+        "mfa_policy": "roles",
         "is_self": False,
         "can_manage": True,
     }
@@ -292,7 +302,14 @@ async def test_form_options(login_as: LoginAs) -> None:
         "name": "HR Admin",
         "grants": dict(PRESET_ROLES["hr_admin"].grants),
         "assignable": True,
+        "requires_mfa": True,
     }
+    assert {r["key"] for r in options["roles"] if r["requires_mfa"]} == {
+        "owner",
+        "hr_admin",
+        "recruiter",
+    }
+    assert options["mfa_enforced"] is False
     assert options["areas"] == [area.model_dump() for area in permission_catalog()]
 
 
@@ -342,7 +359,9 @@ async def test_create_a_recruiter(
             {
                 "roles_before": [],
                 "roles_after": ["recruiter"],
-                "changed": ["display_name", "email", "role_keys", "username"],
+                "mfa_policy_before": None,
+                "mfa_policy_after": "roles",
+                "changed": ["display_name", "email", "mfa_policy", "role_keys", "username"],
             },
         )
     ]
@@ -579,6 +598,8 @@ async def test_edit_records_roles_and_changed_fields(
         {
             "roles_before": ["evaluator"],
             "roles_after": ["recruiter", "viewer"],
+            "mfa_policy_before": "roles",
+            "mfa_policy_after": "roles",
             "changed": ["display_name", "email", "role_keys", "username"],
         }
     ]
@@ -1081,8 +1102,8 @@ async def test_refused_actions_change_nothing(
 @pytest.mark.parametrize(
     ("held", "refused", "allowed"),
     [
-        ("role.manage", ("deactivate", "reactivate"), ("temporary-password",)),
-        ("user.deactivate", ("temporary-password",), ("deactivate", "reactivate")),
+        ("role.manage", ("deactivate", "reactivate"), ("temporary-password", "reset-mfa")),
+        ("user.deactivate", ("temporary-password", "reset-mfa"), ("deactivate", "reactivate")),
     ],
 )
 async def test_each_action_needs_its_permission(
@@ -1216,8 +1237,16 @@ async def test_reset_during_sign_in(
 
 
 @pytest.mark.parametrize("first", ["sign_in", "action"])
-@pytest.mark.parametrize("action", ["temporary-password", "deactivate"])
-@pytest.mark.parametrize("route", ["verify", "setup"])
+@pytest.mark.parametrize(
+    ("route", "action"),
+    [
+        ("verify", "temporary-password"),
+        ("verify", "deactivate"),
+        ("verify", "reset-mfa"),
+        ("setup", "temporary-password"),
+        ("setup", "deactivate"),
+    ],
+)
 async def test_waiting_for_a_code_ends_with_no_session(
     route: str,
     action: str,

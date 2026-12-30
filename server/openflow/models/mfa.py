@@ -21,7 +21,8 @@ class LoginChallenge(Base):
     __tablename__ = "login_challenges"
     __table_args__ = (
         CheckConstraint(
-            "purpose IN ('code', 'setup', 'password')", name="login_challenges_purpose_valid"
+            "purpose IN ('code', 'setup', 'password', 'mfa_choice')",
+            name="login_challenges_purpose_valid",
         ),
         CheckConstraint(
             "(purpose = 'setup') = (pending_secret IS NOT NULL)",

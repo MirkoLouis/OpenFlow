@@ -29,12 +29,15 @@ import { FORM_OPTIONS_KEY, USERS_KEY } from "./usersApi";
 const SAVE = "PUT /api/users/u-ben";
 const NEW_PASSWORD = "POST /api/users/u-ben/temporary-password";
 const DEACTIVATE = "POST /api/users/u-ben/deactivate";
+const RESET_MFA = "POST /api/users/u-ben/reset-mfa";
 const REACTIVATE = "POST /api/users/u-ben/reactivate";
 const PASSWORD_REPLY = ok({ temporary_password: TEMPORARY_PASSWORD });
 const DONE: Reply = { status: 204 };
-const CHANGED = "Someone else changed this user. Check the roles and save again.";
+const CHANGED =
+    "Someone else changed this user. Check the roles and the MFA setting and save again.";
 const LOST = "It is not known whether this worked. Check the users list before you try again.";
 const inactiveBen = listedUser({ is_active: false });
+const benWithMfa = listedUser({ mfa: "on" });
 
 type User = ReturnType<typeof userEvent.setup>;
 
@@ -65,9 +68,9 @@ async function save(user: User) {
 const bodies = (log: { key: string; body: unknown }[], key: string) =>
     log.filter((entry) => entry.key === key).map((entry) => entry.body);
 
-// The names of the three actions that are offered.
+// The names of the actions that are offered.
 const offeredActions = () =>
-    ["New temporary password", "Deactivate", "Reactivate"].filter((name) =>
+    ["New temporary password", "Reset MFA", "Deactivate", "Reactivate"].filter((name) =>
         screen.queryByRole("button", { name }),
     );
 
@@ -147,6 +150,8 @@ describe("EditUserPage own account", () => {
                 email: null,
                 role_keys: ["recruiter"],
                 expected_role_keys: ["recruiter"],
+                mfa_policy: "roles",
+                expected_mfa_policy: "roles",
                 password: ADMIN_PASSWORD,
             },
         ]);
@@ -194,6 +199,8 @@ describe("EditUserPage saving", () => {
                 email: null,
                 role_keys: ["recruiter", "evaluator"],
                 expected_role_keys: ["recruiter"],
+                mfa_policy: "roles",
+                expected_mfa_policy: "roles",
                 password: ADMIN_PASSWORD,
             },
         ]);
@@ -371,6 +378,88 @@ describe("EditUserPage saving", () => {
     });
 });
 
+describe("EditUserPage MFA", () => {
+    const radio = (name: string) => screen.getByRole("radio", { name });
+
+    it("opens with the stored setting and sends the new one with it", async () => {
+        const before = listedUser({ mfa_policy: "required" });
+        const after = listedUser({ mfa_policy: "not_required" });
+        const { log, user } = await openBen({
+            [USERS]: [ok([before]), ok([after])],
+            [SAVE]: [ok(after)],
+        });
+        expect(radio("Required")).toBeChecked();
+        await user.click(radio("Not required"));
+        await save(user);
+        await screen.findByText("Changes saved.");
+        expect(radio("Not required")).toBeChecked();
+        await save(user);
+        await waitFor(() => expect(count(log, SAVE)).toBe(2));
+        expect(bodies(log, SAVE)).toMatchObject([
+            { mfa_policy: "not_required", expected_mfa_policy: "required" },
+            { mfa_policy: "not_required", expected_mfa_policy: "not_required" },
+        ]);
+    });
+
+    it("shows the setting that someone else chose meanwhile", async () => {
+        const { log, user } = await openBen({
+            [USERS]: [ok([ben]), ok([listedUser({ mfa_policy: "required" })])],
+            [SAVE]: [errorReply(409, "user.changed"), ok(ben)],
+        });
+        await user.click(radio("Not required"));
+        await save(user);
+        expect(await screen.findByRole("alert")).toHaveTextContent(CHANGED);
+        expect(radio("Required")).toBeChecked();
+        await save(user);
+        await screen.findByText("Changes saved.");
+        expect(bodies(log, SAVE)[1]).toMatchObject({
+            mfa_policy: "required",
+            expected_mfa_policy: "required",
+        });
+    });
+
+    it("cannot be changed on one's own account", async () => {
+        openApp("/users/u-ada");
+        await screen.findByLabelText("Name");
+        for (const choice of screen.getAllByRole("radio")) expect(choice).toBeDisabled();
+        expect(screen.getByRole("group", { name: "MFA" })).toHaveAccessibleDescription(
+            "Someone else has to change your MFA setting.",
+        );
+    });
+
+    it("says that an authenticator stays when MFA is no longer required", async () => {
+        const note = "Their authenticator stays on until they turn it off.";
+        const { user } = await openBen({ [USERS]: [ok([benWithMfa])] });
+        expect(screen.queryByText(note)).not.toBeInTheDocument();
+        await user.click(radio("Not required"));
+        expect(screen.getByText(note)).toBeInTheDocument();
+        await user.click(radio("Required"));
+        expect(screen.queryByText(note)).not.toBeInTheDocument();
+    });
+
+    it("says nothing about an authenticator that does not exist", async () => {
+        const { user } = await openBen();
+        await user.click(radio("Not required"));
+        expect(screen.queryByText(/authenticator/)).not.toBeInTheDocument();
+    });
+
+    it("offers a reset for an authenticator", async () => {
+        await openBen({ [USERS]: [ok([benWithMfa])] });
+        expect(offeredActions()).toEqual(["New temporary password", "Reset MFA", "Deactivate"]);
+    });
+
+    it("offers no reset without role.manage", async () => {
+        await openBen({ [USERS]: [ok([benWithMfa])] }, ["user.view", "user.deactivate"]);
+        expect(offeredActions()).toEqual(["Deactivate"]);
+    });
+
+    it("offers no reset on one's own account", async () => {
+        openApp("/users/u-ada", undefined, { [USERS]: [ok([{ ...ada, mfa: "on" }])] });
+        await screen.findByLabelText("Name");
+        expect(offeredActions()).toEqual([]);
+    });
+});
+
 describe("EditUserPage actions", () => {
     it.each([
         [
@@ -379,6 +468,13 @@ describe("EditUserPage actions", () => {
             NEW_PASSWORD,
             PASSWORD_REPLY,
             ben,
+        ],
+        [
+            "Reset MFA",
+            "Removes their authenticator and recovery codes and signs them out everywhere. If they need MFA, they set it up at the next sign-in.",
+            RESET_MFA,
+            DONE,
+            benWithMfa,
         ],
         [
             "Deactivate",
@@ -405,6 +501,7 @@ describe("EditUserPage actions", () => {
     );
 
     it.each([
+        ["Reset MFA", RESET_MFA, benWithMfa, "MFA reset.", "New temporary password"],
         ["Deactivate", DEACTIVATE, ben, "User deactivated.", "Reactivate"],
         ["Reactivate", REACTIVATE, inactiveBen, "User reactivated.", "Deactivate"],
     ])(
@@ -419,6 +516,7 @@ describe("EditUserPage actions", () => {
             await listFailed(queryClient);
             expect(screen.getByRole("status")).toHaveTextContent(notice);
             expect(screen.getByRole("button", { name: next })).toBeInTheDocument();
+            expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
             expect(screen.queryByRole("alert")).not.toBeInTheDocument();
         },
     );

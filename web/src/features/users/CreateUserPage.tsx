@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { QueryStatus } from "../../components/QueryStatus";
 import { useMe } from "../auth/useMe";
 import { AccountFields } from "./AccountFields";
+import { MfaFields, mfaPolicyText } from "./MfaFields";
 import { RoleFields, RolePrivileges, roleNames } from "./RoleFields";
 import { TemporaryPassword } from "./TemporaryPassword";
 import { refreshUsers } from "./userCache";
@@ -20,7 +21,7 @@ import { createUser, fetchFormOptions, FORM_OPTIONS_KEY, type UserFormOptions } 
 import { UserStepUp } from "./UserStepUp";
 import { useStepFocus } from "./useStepFocus";
 
-const STEPS = ["Account", "Roles", "Confirm"] as const;
+const STEPS = ["Account", "Setup", "Confirm"] as const;
 
 type Step = (typeof STEPS)[number];
 
@@ -120,6 +121,10 @@ function Summary({ values, options }: SummaryProps) {
                 <dd>{roleNames(options, profile.role_keys)}</dd>
             </div>
             <div>
+                <dt className="font-medium">MFA</dt>
+                <dd>{mfaPolicyText(options, profile.role_keys, profile.mfa_policy)}</dd>
+            </div>
+            <div>
                 <dt className="font-medium">Privileges</dt>
                 <dd>
                     <RolePrivileges
@@ -135,13 +140,17 @@ function Summary({ values, options }: SummaryProps) {
 
 interface CreateUserProps {
     options: UserFormOptions;
+    // Without role.manage the roles decide about MFA.
+    canChooseMfa: boolean;
     onCreated: (issued: Issued) => void;
 }
 
 // The three steps of a new user.
-function CreateUser({ options, onCreated }: CreateUserProps) {
+function CreateUser({ options, canChooseMfa, onCreated }: CreateUserProps) {
     const queryClient = useQueryClient();
-    const [values, setValues] = useState(EMPTY_FORM);
+    const [typed, setValues] = useState(EMPTY_FORM);
+    // A choice made before the permission was lost must not block the form.
+    const values: UserFormValues = canChooseMfa ? typed : { ...typed, mfaPolicy: "roles" };
     const [view, setView] = useState<View>(atStep("Account"));
     const focusRef = useStepFocus(view);
 
@@ -161,9 +170,9 @@ function CreateUser({ options, onCreated }: CreateUserProps) {
     // Leads to where the failure can be put right.
     const handleFailure = (failure: Exclude<UserFailure, { kind: "password" }>) => {
         if (failure.kind === "form") {
-            const step = failure.error.field === "roles" ? "Roles" : "Account";
+            const step = failure.error.field === "roles" ? "Setup" : "Account";
             // The roles may have changed since they were loaded.
-            if (step === "Roles") {
+            if (step === "Setup") {
                 void queryClient.invalidateQueries({ queryKey: FORM_OPTIONS_KEY });
             }
             return setView(atStep(step, failure.error));
@@ -211,7 +220,7 @@ function CreateUser({ options, onCreated }: CreateUserProps) {
             {step === "Account" && (
                 <StepForm
                     title={step}
-                    onNext={() => next(checkAccount, "Account", "Roles")}
+                    onNext={() => next(checkAccount, "Account", "Setup")}
                     back={
                         <Link to="/users" className={SECONDARY}>
                             Cancel
@@ -221,10 +230,10 @@ function CreateUser({ options, onCreated }: CreateUserProps) {
                     <AccountFields values={values} error={error} onChange={setValues} />
                 </StepForm>
             )}
-            {step === "Roles" && (
+            {step === "Setup" && (
                 <StepForm
                     title={step}
-                    onNext={() => next(checkRoles, "Roles", "Confirm")}
+                    onNext={() => next(checkRoles, "Setup", "Confirm")}
                     back={
                         <button
                             type="button"
@@ -241,9 +250,18 @@ function CreateUser({ options, onCreated }: CreateUserProps) {
                         held={[]}
                         own={false}
                         error={error?.message ?? null}
-                        hideLegend
                         onChange={(roleKeys) => setValues({ ...values, roleKeys })}
                     />
+                    {canChooseMfa && (
+                        <MfaFields
+                            options={options}
+                            roleKeys={values.roleKeys}
+                            value={values.mfaPolicy}
+                            own={false}
+                            hasAuthenticator={false}
+                            onChange={(mfaPolicy) => setValues({ ...values, mfaPolicy })}
+                        />
+                    )}
                 </StepForm>
             )}
             {step === "Confirm" && (
@@ -252,7 +270,7 @@ function CreateUser({ options, onCreated }: CreateUserProps) {
                     title={step}
                     submitLabel="Create user"
                     cancelLabel="Back"
-                    onCancel={() => setView(atStep("Roles"))}
+                    onCancel={() => setView(atStep("Setup"))}
                     onSubmit={create}
                     onFailure={handleFailure}
                     onSessionChanged={() =>
@@ -295,7 +313,13 @@ function CreateUserGate() {
     }
     // Waits for data, not for success, so that a failed reload keeps what was typed.
     if (!options.data) return <QueryStatus query={options} what="roles and permissions" />;
-    return <CreateUser options={options.data} onCreated={setIssued} />;
+    return (
+        <CreateUser
+            options={options.data}
+            canChooseMfa={Boolean(permissions["role.manage"])}
+            onCreated={setIssued}
+        />
+    );
 }
 
 // Create user: keyed by who is signed in, so another person never sees what this one was shown.

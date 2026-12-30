@@ -6,6 +6,8 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from openflow.core.mfa_policy import MfaPolicy
+
 # By the database clock. make_interval is strict: no days gives NULL.
 EXPIRY_AFTER_VALID_DAYS = "now() + make_interval(days => CAST(:valid_days AS integer))"
 
@@ -19,17 +21,20 @@ async def insert_user(
     password_hash: str,
     email: str | None = None,
     valid_days: int | None = None,
+    ask_about_mfa: bool = False,
 ) -> UUID:
     """Insert an active user and return its id (the tenant context must already be set).
 
-    valid_days makes the password temporary.
+    valid_days makes the password temporary. ask_about_mfa lets the user decide at the first
+    sign-in whether their account requires MFA.
     """
     result = await session.execute(
         text(
             "INSERT INTO users "
-            "(org_id, username, email, display_name, password_hash, password_expires_at) "
+            "(org_id, username, email, display_name, password_hash, password_expires_at, "
+            "mfa_choice_pending) "
             "VALUES (:org_id, :username, :email, :display_name, :password_hash, "
-            f"{EXPIRY_AFTER_VALID_DAYS}) RETURNING id"
+            f"{EXPIRY_AFTER_VALID_DAYS}, :ask_about_mfa) RETURNING id"
         ),
         {
             "org_id": org_id,
@@ -38,6 +43,7 @@ async def insert_user(
             "display_name": display_name,
             "password_hash": password_hash,
             "valid_days": valid_days,
+            "ask_about_mfa": ask_about_mfa,
         },
     )
     return result.scalar_one()
@@ -170,3 +176,42 @@ async def get_profile(session: AsyncSession, user_id: UUID) -> UserProfile:
     )
     row = result.one()
     return UserProfile(row.id, row.username, row.display_name)
+
+
+@dataclass(frozen=True)
+class MfaSettings:
+    """Whether the user must use MFA, and whether they are still to be asked themselves."""
+
+    policy: MfaPolicy
+    choice_pending: bool
+
+
+async def get_mfa_settings(session: AsyncSession, user_id: UUID) -> MfaSettings:
+    """Read the user's MFA setting (the tenant context must already be set)."""
+    result = await session.execute(
+        text("SELECT mfa_policy, mfa_choice_pending FROM users WHERE id = :user_id"),
+        {"user_id": user_id},
+    )
+    row = result.one()
+    return MfaSettings(row.mfa_policy, row.mfa_choice_pending)
+
+
+async def close_mfa_question(session: AsyncSession, user_id: UUID) -> None:
+    """Never ask the first owner about MFA again; the setting stays as it is."""
+    await session.execute(
+        text("UPDATE users SET mfa_choice_pending = false WHERE id = :user_id"),
+        {"user_id": user_id},
+    )
+
+
+async def set_mfa_policy(session: AsyncSession, user_id: UUID, policy: MfaPolicy) -> None:
+    """Store the user's MFA setting; whoever decided it, there is nothing left to ask.
+
+    The tenant context must already be set.
+    """
+    await session.execute(
+        text(
+            "UPDATE users SET mfa_policy = :policy, mfa_choice_pending = false WHERE id = :user_id"
+        ),
+        {"user_id": user_id, "policy": policy},
+    )

@@ -395,6 +395,7 @@ describe("TourPanel failed switch", () => {
         ["a code step", { status: "mfa_code" }],
         ["a setup step", { status: "mfa_setup", secret: "S", qr_data_uri: "data:image/svg+xml;x" }],
         ["a new password step", { status: "new_password" }],
+        ["a question about MFA", { status: "mfa_choice" }],
     ])("%s sends the visitor to the login card with the tour message", async (_name, body) => {
         const world = worldAs("recruiter", "demo-a", { loginReply: { status: 200, body } });
         startedAt(4, { done: ["board"] });

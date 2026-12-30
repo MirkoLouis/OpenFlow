@@ -123,6 +123,9 @@ temporary password, Reset MFA, and Deactivate (or Reactivate).
   who now needs MFA and signed in without it signs in again and sets it up.
 - **An admin cannot set up MFA for someone else**, because the code belongs
   on that person's phone. "Reset MFA" removes a lost authenticator.
+- **Nobody changes their own setting or resets their own MFA** (owner's
+  decision, 2026-12-30). With a single owner, the answer from the first
+  sign-in stays until there is a second admin who can change it.
 - "Not required" leaves an existing authenticator in place. The user is still
   asked for a code until they turn it off on their account page.
 - **The first Owner is asked once**, at the first sign-in after `create-org`,

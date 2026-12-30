@@ -23,7 +23,8 @@ owner. Design: `docs/superpowers/specs/2026-12-15-mfa-design.md`.
   sign-in replaces it.
 - **Permissions decide who must use it, never role names.**
   `core/mfa_policy.py` holds the list. With the preset roles that is Owner,
-  HR Admin and Recruiter.
+  HR Admin and Recruiter. Since ADR 0018 this is the default, and an admin can
+  decide otherwise per user.
 - **The requirement is checked on every request.** `sessions.mfa_verified_at`
   records the second factor. `get_principal` refuses a session without one
   as soon as its user holds a listed permission. It looks like no session at
@@ -57,7 +58,8 @@ owner. Design: `docs/superpowers/specs/2026-12-15-mfa-design.md`.
 - **A lost phone needs a recovery code or server access.**
   `openflow reset-mfa --username <name>` removes the authenticator, recovery
   codes, challenge and sessions of one user. It connects as the owner role
-  and does not need the key.
+  and does not need the key. Since ADR 0018 an admin can do the same on the
+  user's edit page.
 - **Users manage their own MFA on the account page** (`/api/auth/mfa`).
   Turning it on asks for the password. Replacing the authenticator, creating
   new recovery codes and turning MFA off ask for the password and a code

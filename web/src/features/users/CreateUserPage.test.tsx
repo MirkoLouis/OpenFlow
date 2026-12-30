@@ -95,14 +95,14 @@ describe("CreateUserPage steps", () => {
         const steps = within(screen.getByRole("list", { name: "Steps" })).getAllByRole("listitem");
         expect(steps.map((item) => item.textContent)).toEqual([
             "1 Account",
-            "2 Roles",
+            "2 Setup",
             "3 Confirm",
         ]);
         expect(currentStep()).toBe("1 Account");
         expect(screen.getByRole("heading", { name: "Account" })).toHaveFocus();
         await fillAccount(user);
-        expect(currentStep()).toBe("2 Roles");
-        expect(screen.getByRole("heading", { name: "Roles" })).toHaveFocus();
+        expect(currentStep()).toBe("2 Setup");
+        expect(screen.getByRole("heading", { name: "Setup" })).toHaveFocus();
         await fillRoles(user);
         expect(currentStep()).toBe("3 Confirm");
         expect(screen.getByRole("heading", { name: "Confirm" })).toHaveFocus();
@@ -127,7 +127,7 @@ describe("CreateUserPage steps", () => {
         await user.click(screen.getByRole("button", { name: "Next" }));
         expect(screen.getByRole("alert")).toHaveTextContent("Choose at least one role.");
         expect(screen.getByRole("group", { name: "Roles" })).toHaveFocus();
-        expect(currentStep()).toBe("2 Roles");
+        expect(currentStep()).toBe("2 Setup");
     });
 
     it("keeps what was typed when going back, but not the admin's password", async () => {
@@ -174,6 +174,81 @@ describe("CreateUserPage steps", () => {
     });
 });
 
+describe("CreateUserPage MFA", () => {
+    const radio = (name: string) => screen.getByRole("radio", { name });
+
+    it("follows the ticked roles unless told otherwise", async () => {
+        const { user } = await openCreate();
+        await fillAccount(user);
+        expect(radio("Follow the roles (now: not required)")).toBeChecked();
+        await user.click(screen.getByRole("checkbox", { name: "Evaluator" }));
+        expect(radio("Follow the roles (now: not required)")).toBeChecked();
+        await user.click(screen.getByRole("checkbox", { name: "Recruiter" }));
+        expect(radio("Follow the roles (now: required)")).toBeChecked();
+        expect(radio("Required")).not.toBeChecked();
+        expect(radio("Not required")).not.toBeChecked();
+        expect(screen.queryByText(/does not require MFA/)).not.toBeInTheDocument();
+    });
+
+    it.each([
+        ["Follow the roles (now: not required)", "Follows the roles (now: not required)", "roles"],
+        ["Required", "Required", "required"],
+        ["Not required", "Not required", "not_required"],
+    ])("repeats and sends %s", async (name, summary, policy) => {
+        const { log, user } = await openCreate();
+        await fillAccount(user);
+        await user.click(radio(name));
+        await fillRoles(user, "Evaluator");
+        expect(screen.getByText("MFA").nextElementSibling).toHaveTextContent(summary);
+        await confirmWith(user, "Create user");
+        await screen.findByText(TEMPORARY_PASSWORD);
+        expect(log.find((entry) => entry.key === CREATE)?.body).toMatchObject({
+            mfa_policy: policy,
+        });
+    });
+
+    it("leaves it to the roles without role.manage", async () => {
+        const { log, user } = openApp("/users/new", ["user.view", "user.invite"], {
+            [CREATE]: [CREATED],
+        });
+        await screen.findByRole("heading", { name: "Account" });
+        await fillAccount(user);
+        expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+        await fillRoles(user);
+        await confirmWith(user, "Create user");
+        await screen.findByText(TEMPORARY_PASSWORD);
+        expect(log.find((entry) => entry.key === CREATE)?.body).toMatchObject({
+            mfa_policy: "roles",
+        });
+    });
+
+    it("sends no choice that the caller may no longer make", async () => {
+        const { log, user, queryClient } = await openCreate([CREATED], {
+            [ME]: [ok(meBody(ALL_PERMISSIONS)), ok(meBody(["user.view", "user.invite"]))],
+        });
+        await fillAccount(user);
+        await user.click(radio("Required"));
+        await reload(queryClient, ME_QUERY_KEY);
+        await waitFor(() => expect(screen.queryByRole("radio")).not.toBeInTheDocument());
+        await fillRoles(user);
+        await confirmWith(user, "Create user");
+        await screen.findByText(TEMPORARY_PASSWORD);
+        expect(log.find((entry) => entry.key === CREATE)?.body).toMatchObject({
+            mfa_policy: "roles",
+        });
+    });
+
+    it("says that the setting has no effect where MFA is not enforced", async () => {
+        const { user } = await openCreate([CREATED], {
+            [OPTIONS]: [ok({ ...formOptions, mfa_enforced: false })],
+        });
+        await fillAccount(user);
+        expect(screen.getByRole("group", { name: "MFA" })).toHaveAccessibleDescription(
+            "This installation does not require MFA, so this setting has no effect.",
+        );
+    });
+});
+
 describe("CreateUserPage saving", () => {
     it("sends trimmed values, no email as null, and the admin's password", async () => {
         const { log, user } = await openCreate();
@@ -186,6 +261,7 @@ describe("CreateUserPage saving", () => {
             display_name: "Nia Tan",
             email: null,
             role_keys: ["recruiter"],
+            mfa_policy: "roles",
             password: ADMIN_PASSWORD,
         });
     });

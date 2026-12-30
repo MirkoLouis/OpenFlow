@@ -197,7 +197,7 @@ function MfaOverview({ status, onAction }: MfaOverviewProps) {
             </div>
             {status.required && (
                 <p className="text-sm text-slate-700">
-                    Your role needs this, so it can&apos;t be turned off.
+                    Your account needs this, so it can&apos;t be turned off.
                 </p>
             )}
         </div>

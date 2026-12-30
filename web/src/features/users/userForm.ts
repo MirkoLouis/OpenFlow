@@ -1,4 +1,4 @@
-import type { Grants, ManagedUser, Scope, UserProfile } from "./usersApi";
+import type { Grants, ManagedUser, MfaPolicy, Scope, UserProfile } from "./usersApi";
 
 // What the user form holds while it is being typed.
 export interface UserFormValues {
@@ -6,6 +6,7 @@ export interface UserFormValues {
     username: string;
     email: string;
     roleKeys: string[];
+    mfaPolicy: MfaPolicy;
 }
 
 export type AccountField = "displayName" | "username" | "email";
@@ -21,6 +22,7 @@ export const EMPTY_FORM: UserFormValues = {
     username: "",
     email: "",
     roleKeys: [],
+    mfaPolicy: "roles",
 };
 
 // Mirrors server SCOPE_RANK (server/openflow/core/authz.py): higher means wider.
@@ -44,6 +46,7 @@ export function formFromUser(user: ManagedUser): UserFormValues {
         username: user.username,
         email: user.email ?? "",
         roleKeys: user.role_keys,
+        mfaPolicy: user.mfa_policy,
     };
 }
 
@@ -54,6 +57,7 @@ export function profileFromForm(values: UserFormValues): UserProfile {
         display_name: values.displayName.trim(),
         email: values.email.trim() || null,
         role_keys: values.roleKeys,
+        mfa_policy: values.mfaPolicy,
     };
 }
 

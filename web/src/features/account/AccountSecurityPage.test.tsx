@@ -89,10 +89,10 @@ describe("AccountSecurityPage overview", () => {
         expect(screen.queryByText("Create new ones before you run out.")).not.toBeInTheDocument();
     });
 
-    it("gives the reason instead of Turn off when the role needs it", async () => {
+    it("gives the reason instead of Turn off when it is required", async () => {
         await openAccount([statusReply(true, 10, true)]);
         expect(
-            screen.getByText("Your role needs this, so it can't be turned off."),
+            screen.getByText("Your account needs this, so it can't be turned off."),
         ).toBeInTheDocument();
         expect(screen.queryByRole("button", { name: "Turn off" })).not.toBeInTheDocument();
     });
@@ -295,7 +295,7 @@ describe("AccountSecurityPage failures", () => {
             await user.click(screen.getByRole("button", { name: "Turn off" }));
             await stepUp(user, "654321");
             expect(
-                await screen.findByText("Your role needs this, so it can't be turned off."),
+                await screen.findByText("Your account needs this, so it can't be turned off."),
             ).toBeInTheDocument();
             expect(screen.getByText("Your sign-in settings have changed.")).toBeInTheDocument();
             expect(count(log, "GET /api/auth/mfa")).toBe(2);

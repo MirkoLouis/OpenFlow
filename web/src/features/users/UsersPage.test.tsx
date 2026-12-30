@@ -29,9 +29,9 @@ const permission = (key: string, label: string) => ({
 
 const formOptions = {
     roles: [
-        { key: "owner", name: "Owner", grants: {}, assignable: true },
-        { key: "recruiter", name: "Recruiter", grants: {}, assignable: true },
-        { key: "evaluator", name: "Evaluator", grants: {}, assignable: true },
+        { key: "owner", name: "Owner", grants: {}, assignable: true, requires_mfa: false },
+        { key: "recruiter", name: "Recruiter", grants: {}, assignable: true, requires_mfa: false },
+        { key: "evaluator", name: "Evaluator", grants: {}, assignable: true, requires_mfa: false },
     ],
     areas: [
         {
@@ -48,6 +48,7 @@ const formOptions = {
         { area: "Reports", permissions: [permission("report.export", "Export reports")] },
         { area: "Administration", permissions: [permission("user.view", "View users")] },
     ],
+    mfa_enforced: true,
 };
 
 // A listed user; the overrides say what differs.
@@ -58,6 +59,7 @@ const user = (overrides: Record<string, unknown>) => ({
     is_active: true,
     password_expires_at: null,
     mfa: "off",
+    mfa_policy: "roles",
     is_self: false,
     can_manage: false,
     ...overrides,
@@ -77,6 +79,7 @@ const ada = user({
         "user.view": "all",
     },
     mfa: "on",
+    mfa_policy: "roles",
     is_self: true,
 });
 const ben = user({
@@ -92,6 +95,7 @@ const ben = user({
         "gone.permission": "all",
     },
     mfa: "required",
+    mfa_policy: "roles",
     can_manage: true,
 });
 const cora = user({

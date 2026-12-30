@@ -1,8 +1,8 @@
-"""Changes to users of an organization: create, edit, new password, deactivate, reactivate.
+"""Changes to users of an organization: create, edit, new password, reset MFA, turn off and on.
 
 Every change to a user starts with start_change (start_user_change for an existing user): it
-is the only way to reach a write. Lock order: organization, user, MFA credential, login
-challenge, sessions.
+is the only way to reach a write. Lock order: organization, user, login challenge, sessions;
+remove_mfa, which also locks the MFA credential, explains its own.
 """
 
 from collections.abc import Awaitable, Callable, Mapping
@@ -15,15 +15,24 @@ from starlette.concurrency import run_in_threadpool
 from openflow.core import audit, error_catalog
 from openflow.core.authz import Principal, combine_grants, covers, not_authenticated
 from openflow.core.errors import AppError
+from openflow.core.mfa_policy import MfaPolicy
 from openflow.core.permissions import Scope
 from openflow.core.security import hash_password
 from openflow.core.temporary_password import TEMPORARY_PASSWORD_DAYS, new_temporary_password
 from openflow.repositories import login_challenges as challenges_repository
+from openflow.repositories import mfa as mfa_repository
 from openflow.repositories import orgs as orgs_repository
 from openflow.repositories import roles as roles_repository
 from openflow.repositories import sessions as sessions_repository
 from openflow.repositories import users as users_repository
-from openflow.schemas.users import CreatedUserOut, ManagedUserOut, UserCreate, UserUpdate
+from openflow.schemas.users import (
+    CreatedUserOut,
+    ManagedUserOut,
+    UserCreate,
+    UserFields,
+    UserUpdate,
+)
+from openflow.services import mfa as mfa_service
 from openflow.services import roles as roles_service
 from openflow.services.orgs import require_valid_email, unique_conflicts
 from openflow.services.step_up import PasswordCheck, prove_password
@@ -94,9 +103,14 @@ async def start_change(
     if admin is None or not admin.is_active:
         raise not_authenticated()
     grants = combine_grants(admin.grants)
+    require_grant(grants, permission)
+    return grants
+
+
+def require_grant(grants: Mapping[str, Scope], permission: str) -> None:
+    """Raise authz.missing_permission when the permission is not among the grants."""
     if permission not in grants:
         raise AppError(error_catalog.AUTHZ_MISSING_PERMISSION, details={"permission": permission})
-    return grants
 
 
 async def start_user_change(
@@ -186,7 +200,7 @@ def checked_username(raw: str, stored: str | None) -> str:
     return normalize_username(raw)
 
 
-def checked_profile(fields: UserCreate, stored_username: str | None = None) -> Profile:
+def checked_profile(fields: UserFields, stored_username: str | None = None) -> Profile:
     """Normalize the profile fields, or raise the matching validation error."""
     username = checked_username(fields.username, stored_username)
     display_name = fields.display_name.strip()
@@ -214,20 +228,27 @@ async def record_user_change(
     before: roles_repository.UserAccess | None,
     after: Profile,
     role_keys: list[str],
+    mfa_policy: MfaPolicy,
 ) -> None:
-    """Audit the roles before and after and the names of the changed fields, never their values."""
+    """Audit roles and MFA setting before and after, and which fields changed.
+
+    The values of the other fields are never recorded.
+    """
+    old_policy = None if before is None else before.mfa_policy
     old_roles = [] if before is None else sorted(before.role_keys)
     new_values = {
         "username": after.username,
         "display_name": after.display_name,
         "email": after.email,
         "role_keys": role_keys,
+        "mfa_policy": mfa_policy,
     }
     old_values = {
         "username": None if before is None else before.username,
         "display_name": None if before is None else before.display_name,
         "email": None if before is None else before.email,
         "role_keys": old_roles,
+        "mfa_policy": old_policy,
     }
     await audit.record(
         session,
@@ -239,6 +260,8 @@ async def record_user_change(
         data={
             "roles_before": old_roles,
             "roles_after": role_keys,
+            "mfa_policy_before": old_policy,
+            "mfa_policy_after": mfa_policy,
             "changed": sorted(
                 name for name, value in new_values.items() if value != old_values[name]
             ),
@@ -259,6 +282,9 @@ async def create_user(
     admin_grants = await start_change(
         session, principal, USER_INVITE_PERMISSION, check, before_lock=temporary.make_hash
     )
+    # Deciding it is an edit's right; an inviter leaves it to the roles.
+    if fields.mfa_policy != "roles":
+        require_grant(admin_grants, roles_service.ROLE_MANAGE_PERMISSION)
     profile = checked_profile(fields)
     role_ids = await resolve_roles(session, principal.org_id, admin_grants, fields.role_keys)
     async with unique_conflicts(session):
@@ -271,9 +297,18 @@ async def create_user(
             password_hash=temporary.password_hash,
             valid_days=TEMPORARY_PASSWORD_DAYS,
         )
+    if fields.mfa_policy != "roles":
+        await users_repository.set_mfa_policy(session, user_id, fields.mfa_policy)
     await assign_roles(session, principal.org_id, user_id, role_ids)
     await record_user_change(
-        session, principal, "user.created", user_id, None, profile, list(role_ids)
+        session,
+        principal,
+        "user.created",
+        user_id,
+        None,
+        profile,
+        list(role_ids),
+        fields.mfa_policy,
     )
     user = await present_stored(session, principal, user_id, mfa_required=mfa_required)
     return CreatedUserOut(user=user, temporary_password=temporary.password)
@@ -288,16 +323,20 @@ async def update_user(
     *,
     mfa_required: bool,
 ) -> ManagedUserOut:
-    """Change a user's profile and roles; nobody changes their own roles."""
+    """Change a user's profile, roles and MFA setting; one's own profile only."""
     change = await start_user_change(
         session, principal, roles_service.ROLE_MANAGE_PERMISSION, check, user_id
     )
     current_keys = set(change.user.role_keys)
     # Before the own-account check, so a stale form of one's own says that it is stale.
-    if set(fields.expected_role_keys) != current_keys:
+    if (
+        set(fields.expected_role_keys) != current_keys
+        or fields.expected_mfa_policy != change.user.mfa_policy
+    ):
         raise AppError(error_catalog.USER_CHANGED)
     roles_change = set(fields.role_keys) != current_keys
-    if roles_change and user_id == principal.user_id:
+    policy_change = fields.mfa_policy != change.user.mfa_policy
+    if (roles_change or policy_change) and user_id == principal.user_id:
         raise AppError(error_catalog.USER_OWN_ACCOUNT)
     profile = checked_profile(fields, change.user.username)
     role_ids = await resolve_roles(session, principal.org_id, change.admin_grants, fields.role_keys)
@@ -309,12 +348,22 @@ async def update_user(
             display_name=profile.display_name,
             email=profile.email,
         )
+    # Only a change: saving a name must not answer the question the first owner is still asked.
+    if policy_change:
+        await users_repository.set_mfa_policy(session, user_id, fields.mfa_policy)
     if roles_change:
         await roles_repository.remove_roles(session, user_id)
         await assign_roles(session, principal.org_id, user_id, role_ids)
     await roles_service.assert_owner_invariant(session, principal.org_id)
     await record_user_change(
-        session, principal, "user.updated", user_id, change.user, profile, list(role_ids)
+        session,
+        principal,
+        "user.updated",
+        user_id,
+        change.user,
+        profile,
+        list(role_ids),
+        fields.mfa_policy,
     )
     return await present_stored(session, principal, user_id, mfa_required=mfa_required)
 
@@ -338,6 +387,27 @@ async def give_temporary_password(
     await end_sign_ins(session, user_id)
     await record_account_action(session, principal, "user.temporary_password_set", change.user)
     return temporary.password
+
+
+async def reset_mfa(
+    session: AsyncSession, principal: Principal, user_id: UUID, check: PasswordCheck
+) -> None:
+    """Remove a lost authenticator and sign the user out; nothing happens without one."""
+    await start_action_on_another_user(
+        session, principal, roles_service.ROLE_MANAGE_PERMISSION, check, user_id
+    )
+    if not await mfa_repository.has_credential(session, user_id):
+        return
+    await mfa_service.remove_mfa(session, user_id)
+    await audit.record(
+        session,
+        org_id=principal.org_id,
+        actor_id=principal.user_id,
+        action="auth.mfa_reset",
+        entity_type="user",
+        entity_id=user_id,
+        data={"via": "admin"},
+    )
 
 
 async def deactivate_user(

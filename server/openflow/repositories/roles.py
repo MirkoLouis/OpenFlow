@@ -7,6 +7,8 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from openflow.core.mfa_policy import MfaPolicy
+
 
 async def load_role_keys(session: AsyncSession, user_id: UUID) -> list[str]:
     """Keys of all roles assigned to the user (tenant context must already be set)."""
@@ -45,6 +47,7 @@ class UserAccess:
     email: str | None
     is_active: bool
     password_expires_at: datetime | None
+    mfa_policy: MfaPolicy
     role_keys: list[str]
     grants: list[tuple[str, str]]
 
@@ -56,7 +59,7 @@ async def list_user_access(
     result = await session.execute(
         text(
             "SELECT users.id, users.username, users.display_name, users.email, "
-            "users.is_active, users.password_expires_at, "
+            "users.is_active, users.password_expires_at, users.mfa_policy, "
             "ARRAY(SELECT roles.key FROM user_roles "
             "JOIN roles ON roles.id = user_roles.role_id AND roles.org_id = user_roles.org_id "
             "WHERE user_roles.user_id = users.id AND user_roles.org_id = users.org_id"
@@ -81,6 +84,7 @@ async def list_user_access(
             row.email,
             row.is_active,
             row.password_expires_at,
+            row.mfa_policy,
             list(row.role_keys),
             [(key, scope) for key, scope in row.grants],
         )

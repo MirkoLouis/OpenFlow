@@ -19,6 +19,7 @@ TOKEN_BYTES = 32
 CODE_LIFETIME_MINUTES = 5
 SETUP_LIFETIME_MINUTES = 15
 PASSWORD_LIFETIME_MINUTES = 15
+CHOICE_LIFETIME_MINUTES = 15
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,19 @@ async def issue_password_challenge(
         user_id=user_id,
         purpose="password",
         lifetime=PASSWORD_LIFETIME_MINUTES,
+    )
+
+
+async def issue_choice_challenge(
+    session: AsyncSession, *, org_id: UUID, user_id: UUID
+) -> ChallengeIssued:
+    """Ask the first owner whether they need MFA (the tenant context must be set)."""
+    return await issue(
+        session,
+        org_id=org_id,
+        user_id=user_id,
+        purpose="mfa_choice",
+        lifetime=CHOICE_LIFETIME_MINUTES,
     )
 
 

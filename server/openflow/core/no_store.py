@@ -10,6 +10,7 @@ SIGN_IN_PATHS = frozenset(
     {
         "/api/auth/login",
         "/api/auth/new-password",
+        "/api/auth/mfa-choice",
         "/api/auth/mfa",
         "/api/auth/mfa/setup",
         "/api/auth/mfa/verify",

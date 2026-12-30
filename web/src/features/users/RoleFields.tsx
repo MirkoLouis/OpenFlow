@@ -36,8 +36,6 @@ interface RoleFieldsProps {
     // One's own roles are shown, not changed.
     own: boolean;
     error: string | null;
-    // Where a heading already says "Roles".
-    hideLegend?: boolean;
     onChange: (roleKeys: string[]) => void;
 }
 
@@ -60,9 +58,7 @@ export function RoleFields(props: RoleFieldsProps) {
             data-error={error ? true : undefined}
             className="space-y-2"
         >
-            <legend className={props.hideLegend ? "sr-only" : "text-sm font-medium text-slate-700"}>
-                Roles
-            </legend>
+            <legend className="text-sm font-medium text-slate-700">Roles</legend>
             {own && (
                 <p id="user-roles-own" className="text-sm text-slate-700">
                     Someone else has to change your roles.

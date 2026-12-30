@@ -1,4 +1,4 @@
-"""User administration endpoints: list, create, edit, new password, deactivate, reactivate."""
+"""User administration endpoints: list, create, edit, new password, reset MFA, turn off and on."""
 
 from typing import Annotated
 from uuid import UUID
@@ -56,9 +56,10 @@ async def list_users(
 async def form_options(
     session: DbSession,
     principal: Annotated[Principal, Depends(require(USER_VIEW_PERMISSION))],
+    settings: Annotated[Settings, Depends(app_settings)],
 ) -> UserFormOptionsOut:
-    """The roles and permission areas of the user form."""
-    return await users_service.form_options(session, principal)
+    """The roles and permission areas of the user form, and whether MFA is enforced."""
+    return await users_service.form_options(session, principal, mfa_required=settings.mfa_required)
 
 
 @router.post("", status_code=201)
@@ -87,7 +88,7 @@ async def update_user(
     settings: Annotated[Settings, Depends(app_settings)],
     limiter: Annotated[LoginRateLimiter, Depends(login_rate_limiter)],
 ) -> ManagedUserOut:
-    """Change a user's username, name, email address and roles."""
+    """Change a user's username, name, email address, roles and MFA setting."""
     check = password_check(body.password, request, limiter)
     return await user_changes_service.update_user(
         session, principal, user_id, body, check, mfa_required=settings.mfa_required
@@ -106,6 +107,18 @@ async def give_temporary_password(
         session, principal, user_id, check
     )
     return TemporaryPasswordOut(temporary_password=password)
+
+
+@router.post("/{user_id}/reset-mfa", status_code=204)
+async def reset_mfa(
+    user_id: UUID,
+    session: DbSession,
+    principal: Annotated[Principal, Depends(require(ROLE_MANAGE_PERMISSION))],
+    check: Annotated[PasswordCheck, Depends(step_up_check)],
+) -> Response:
+    """Remove the user's authenticator and recovery codes and end their sessions."""
+    await user_changes_service.reset_mfa(session, principal, user_id, check)
+    return Response(status_code=204)
 
 
 @router.post("/{user_id}/deactivate", status_code=204)

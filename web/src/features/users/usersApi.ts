@@ -5,6 +5,9 @@ import { parseWith } from "../auth/authApi";
 const scopeSchema = z.enum(["all", "assigned", "own"]);
 const grantsSchema = z.record(z.string(), scopeSchema);
 
+// Mirrors server MfaPolicy (server/openflow/core/mfa_policy.py).
+const mfaPolicySchema = z.enum(["roles", "required", "not_required"]);
+
 // Mirrors server ManagedUserOut (server/openflow/schemas/users.py).
 const managedUserSchema = z.object({
     id: z.string(),
@@ -16,6 +19,7 @@ const managedUserSchema = z.object({
     is_active: z.boolean(),
     password_expires_at: z.string().nullable(),
     mfa: z.enum(["on", "required", "off"]),
+    mfa_policy: mfaPolicySchema,
     is_self: z.boolean(),
     can_manage: z.boolean(),
 });
@@ -41,9 +45,11 @@ const formOptionsSchema = z.object({
             name: z.string(),
             grants: grantsSchema,
             assignable: z.boolean(),
+            requires_mfa: z.boolean(),
         }),
     ),
     areas: z.array(permissionAreaSchema),
+    mfa_enforced: z.boolean(),
 });
 
 // Mirrors server CreatedUserOut and TemporaryPasswordOut (server/openflow/schemas/users.py).
@@ -51,6 +57,7 @@ const temporaryPasswordSchema = z.object({ temporary_password: z.string() });
 const createdUserSchema = temporaryPasswordSchema.extend({ user: managedUserSchema });
 
 export type Scope = z.infer<typeof scopeSchema>;
+export type MfaPolicy = z.infer<typeof mfaPolicySchema>;
 export type Grants = z.infer<typeof grantsSchema>;
 export type ManagedUser = z.infer<typeof managedUserSchema>;
 export type PermissionArea = z.infer<typeof permissionAreaSchema>;
@@ -76,6 +83,13 @@ export interface UserProfile {
     display_name: string;
     email: string | null;
     role_keys: string[];
+    mfa_policy: MfaPolicy;
+}
+
+// What a form was opened with; the server refuses the save when it has changed since.
+export interface OpenedAccess {
+    roleKeys: string[];
+    mfaPolicy: MfaPolicy;
 }
 
 // Creates a user; the temporary password comes only in this answer.
@@ -84,14 +98,19 @@ export async function createUser(profile: UserProfile, password: string) {
     return parseWith(createdUserSchema, payload);
 }
 
-// Changes a user; expectedRoleKeys are the roles the form was opened with.
+// Changes a user, unless their roles or MFA setting differ from what the form was opened with.
 export async function updateUser(
     userId: string,
     profile: UserProfile,
-    expectedRoleKeys: string[],
+    opened: OpenedAccess,
     password: string,
 ): Promise<ManagedUser> {
-    const body = { ...profile, expected_role_keys: expectedRoleKeys, password };
+    const body = {
+        ...profile,
+        expected_role_keys: opened.roleKeys,
+        expected_mfa_policy: opened.mfaPolicy,
+        password,
+    };
     return parseWith(managedUserSchema, await apiClient.put<unknown>(`/api/users/${userId}`, body));
 }
 
@@ -100,6 +119,11 @@ export async function giveTemporaryPassword(userId: string, password: string): P
     const path = `/api/users/${userId}/temporary-password`;
     const payload = await apiClient.post<unknown>(path, { password });
     return parseWith(temporaryPasswordSchema, payload).temporary_password;
+}
+
+// Removes the user's authenticator and recovery codes and signs them out.
+export async function resetMfa(userId: string, password: string): Promise<void> {
+    await apiClient.post<void>(`/api/users/${userId}/reset-mfa`, { password });
 }
 
 // Turns a user off or on again.

@@ -235,7 +235,9 @@ def reset_mfa_command(
         run_command(reset_mfa_in_database(url, username))
     except AppError as error:
         raise fail_with(error) from error
-    typer.echo("MFA reset and all sessions ended; the user sets it up again at the next sign-in.")
+    typer.echo(
+        "MFA reset and all sessions ended. If they need MFA, they set it up at the next sign-in."
+    )
 
 
 def database_url() -> str:
