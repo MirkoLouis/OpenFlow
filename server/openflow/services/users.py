@@ -6,7 +6,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from openflow.core.authz import Principal, combine_grants, covers
-from openflow.core.mfa_policy import MfaPolicy, requires_mfa
+from openflow.core.mfa_policy import MfaPolicy, grants_require_mfa, requires_mfa
 from openflow.core.permissions import Scope
 from openflow.repositories import mfa as mfa_repository
 from openflow.repositories import roles as roles_repository
@@ -66,6 +66,7 @@ def present(
         is_active=user.is_active,
         password_expires_at=user.password_expires_at,
         mfa=mfa_state(user.mfa_policy, grants, enrolled=enrolled, mfa_required=mfa_required),
+        mfa_policy=user.mfa_policy,
         is_self=is_self,
         can_manage=can_change and not is_self and covers(principal.grants, grants),
     )
@@ -92,8 +93,10 @@ async def present_stored(
     return present(principal, user, enrolled=enrolled, mfa_required=mfa_required)
 
 
-async def form_options(session: AsyncSession, principal: Principal) -> UserFormOptionsOut:
-    """The org's roles, which of them the caller may hand out, and the permission areas."""
+async def form_options(
+    session: AsyncSession, principal: Principal, *, mfa_required: bool
+) -> UserFormOptionsOut:
+    """The org's roles, which of them the caller may hand out, the permission areas and MFA."""
     roles = await roles_service.list_roles(session, principal.org_id)
     return UserFormOptionsOut(
         roles=[
@@ -102,14 +105,21 @@ async def form_options(session: AsyncSession, principal: Principal) -> UserFormO
                 name=role.name,
                 grants=role.grants,
                 assignable=is_assignable(principal.grants, role),
+                requires_mfa=grants_require_mfa(role_grants(role)),
             )
             for role in roles
         ],
         areas=roles_service.permission_catalog(),
+        mfa_enforced=mfa_required,
     )
+
+
+def role_grants(role: RoleOut) -> dict[str, Scope]:
+    """The role's grants with typed scopes."""
+    # The scopes come from role_grants, whose check constraint allows only Scope values.
+    return combine_grants(list(role.grants.items()))
 
 
 def is_assignable(admin_grants: Mapping[str, Scope], role: RoleOut) -> bool:
     """Whether the admin covers every grant of the role."""
-    # The scopes come from role_grants, whose check constraint allows only Scope values.
-    return covers(admin_grants, combine_grants(list(role.grants.items())))
+    return covers(admin_grants, role_grants(role))

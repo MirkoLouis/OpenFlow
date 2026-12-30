@@ -88,7 +88,7 @@ async def stored_state(owner_engine: AsyncEngine, org_id: UUID) -> Any:
         owner_engine,
         org_id,
         "SELECT u.id, u.username, u.display_name, u.email, u.password_hash, "
-        "u.password_expires_at, u.is_active, "
+        "u.password_expires_at, u.is_active, u.mfa_policy, u.mfa_choice_pending, "
         "ARRAY(SELECT r.key FROM user_roles ur JOIN roles r ON r.id = ur.role_id "
         "WHERE ur.user_id = u.id ORDER BY r.key) AS roles FROM users u ORDER BY u.id",
     )
@@ -128,6 +128,8 @@ async def edit(client: httpx.AsyncClient, user_id: UUID | str, **changes: Any) -
         "email": current["email"],
         "role_keys": current["role_keys"],
         "expected_role_keys": current["role_keys"],
+        "mfa_policy": current["mfa_policy"],
+        "expected_mfa_policy": current["mfa_policy"],
         "password": TEST_PASSWORD,
     }
     return await client.put(f"{BASE}/{user_id}", json=body | changes)
@@ -141,6 +143,8 @@ def edit_body(username: str, role_keys: list[str], **changes: Any) -> dict[str, 
         "email": None,
         "role_keys": role_keys,
         "expected_role_keys": role_keys,
+        "mfa_policy": "roles",
+        "expected_mfa_policy": "roles",
         "password": TEST_PASSWORD,
     }
     return body | changes
@@ -218,6 +222,7 @@ async def test_list_shows_every_user_of_the_organization_only(
         "is_active": False,
         "password_expires_at": None,
         "mfa": "off",
+        "mfa_policy": "roles",
         "is_self": False,
         "can_manage": True,
     }
@@ -292,7 +297,14 @@ async def test_form_options(login_as: LoginAs) -> None:
         "name": "HR Admin",
         "grants": dict(PRESET_ROLES["hr_admin"].grants),
         "assignable": True,
+        "requires_mfa": True,
     }
+    assert {r["key"] for r in options["roles"] if r["requires_mfa"]} == {
+        "owner",
+        "hr_admin",
+        "recruiter",
+    }
+    assert options["mfa_enforced"] is False
     assert options["areas"] == [area.model_dump() for area in permission_catalog()]
 
 
@@ -342,7 +354,9 @@ async def test_create_a_recruiter(
             {
                 "roles_before": [],
                 "roles_after": ["recruiter"],
-                "changed": ["display_name", "email", "role_keys", "username"],
+                "mfa_policy_before": None,
+                "mfa_policy_after": "roles",
+                "changed": ["display_name", "email", "mfa_policy", "role_keys", "username"],
             },
         )
     ]
@@ -579,6 +593,8 @@ async def test_edit_records_roles_and_changed_fields(
         {
             "roles_before": ["evaluator"],
             "roles_after": ["recruiter", "viewer"],
+            "mfa_policy_before": "roles",
+            "mfa_policy_after": "roles",
             "changed": ["display_name", "email", "role_keys", "username"],
         }
     ]
